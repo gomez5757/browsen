@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy policy · Browsen</title>
+  <link rel="icon" type="image/svg+xml" href="icon.svg">
+  <link rel="stylesheet" href="styles.css">
+  <script src="demo.js" defer></script>
+</head>
+<body>
+  <header class="site-header shell">
+    <a class="wordmark" href="./index.html?lang=en"><img src="icon.svg" alt="" width="28" height="28"> Browsen</a>
+    <button type="button" id="theme" hidden aria-label="Toggle theme">◐</button>
+  </header>
+  <main class="shell policy">
+    <h1>Privacy policy</h1>
+
+    <h2>Local operation</h2>
+    <p>Browsen is MIT-licensed software. By default, the extension and bridge run entirely on your device without an account or subscription. The project does not receive or process personal data from local use on project servers. Depending on the feature you choose, Browsen processes the URL, structure, text, tables or images of authorised tabs on your device to perform the task you request. The extension and local bridge communicate through the browser’s native messaging system.</p>
+    <p>Browsen also keeps on your device the activity log, with masked before and after captures of delicate actions, screen recordings, PDFs and downloads you request, and copies of files you upload. Passwords in the Browsen vault are encrypted with Windows data protection. API keys you copy into a <code>.env</code> file are written there in plain text.</p>
+    <p>The website and demo are static. The demo uses fictional data. The page stores your language and explicit theme choice in the browser’s <code>sessionStorage</code> and runs without cookies, analytics or data collection forms.</p>
+
+    <h2>Optional data collection in Firefox</h2>
+    <p>The Firefox add-on declares two optional categories, website content and technical and interaction data. When you choose to share a summary, Firefox requests permission for both. The add-on sends a structural summary of the selected tab, including counts of main regions, headings, tables and lists, to the bridge on your device. You can decline permission or revoke it in the add-on settings to prevent further transfers. See <a href="https://support.mozilla.org/en-US/kb/extension-data-collection">Mozilla’s information on extension data collection</a>.</p>
+
+    <h2>Optional connections</h2>
+    <p>If you connect an external assistant, its provider may receive the outputs delivered to it by the client. The provider applies its own policy, including retention periods and conditions for international transfers. You can disconnect the assistant to stop further transfers.</p>
+    <p>If you use Bitwarden, Browsen reads the credentials for the active site from your vault and saves new passwords it generates there. These operations go through your Bitwarden account and follow Bitwarden’s privacy policy.</p>
+    <p>If you configure a relay, it routes end-to-end encrypted messages and uses identifiers and routing data to deliver them. The keys and decrypted content stay at the endpoints. For the hosting conditions and retention periods, see the privacy information of the operator of the relay you configure.</p>
+
+    <h2>Retention and deletion</h2>
+    <ul>
+      <li>The bridge temporarily holds the latest summary in memory and clears it when Firefox disconnects, when Panic stop is activated, or when the process ends.</li>
+      <li>The activity log keeps each action for 90 days, then deletes its entries and captures.</li>
+      <li>Preferences, recipes, exports, recordings and downloads you keep on your device remain there until you delete them. You can revoke permissions in your browser.</li>
+      <li>Your language and explicit theme choice are kept in <code>sessionStorage</code> for the duration of the tab session.</li>
+    </ul>
+
+    <h2>Privacy and security</h2>
+    <p>You can consult the <a href="https://github.com/gomez5757/browsen">GitHub repository</a>. To report a vulnerability, follow <a href="https://github.com/gomez5757/browsen/blob/main/SECURITY.md">SECURITY.md</a>. Keep personal or sensitive data out of posts.</p>
+    <p>If you connect an external provider and wish to exercise any applicable rights under the <a href="https://eur-lex.europa.eu/eli/reg/2016/679/oj">General Data Protection Regulation</a>, use the controller contact details in that provider’s privacy policy.</p>
+  </main>
+  <footer class="shell site-footer"><a href="./index.html?lang=en">Back to Browsen</a></footer>
+</body>
+</html>

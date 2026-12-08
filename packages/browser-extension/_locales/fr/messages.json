@@ -1,0 +1,241 @@
+{
+  "permissionLabel": {"message":"Autorisations"},
+  "permissionLevel_read_only": {"message":"Lecture seule"},
+  "permissionLevel_ask_all": {"message":"Demander pour tout"},
+  "permissionLevel_ask_sensitive": {"message":"Demander pour les étapes sensibles"},
+  "permissionLevel_no_ask": {"message":"Ne pas demander"},
+  "permissionTitle": {"message":"Autoriser cette action ?"},
+  "permissionAllow": {"message":"Autoriser"},
+  "permissionCancel": {"message":"Annuler"},
+  "permissionRequest": {"message":"L’agent veut $one$$two$ sur $three$.","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
+  "permissionSchedule": {"message":"Autoriser la recette « $one$ » à s’exécuter seule, y compris ses étapes sensibles ?","placeholders":{"one":{"content":"$1"}}},
+  "permissionAction_click": {"message":"cliquer"},
+  "permissionAction_fill": {"message":"remplir"},
+  "permissionAction_select": {"message":"sélectionner une option"},
+  "permissionAction_choose": {"message":"choisir une option"},
+  "permissionAction_check": {"message":"modifier une case à cocher"},
+  "permissionAction_press": {"message":"appuyer sur une touche"},
+  "permissionAction_drag": {"message":"faire glisser"},
+  "permissionAction_upload": {"message":"importer un fichier"},
+  "permissionAction_download": {"message":"télécharger"},
+  "permissionAction_goto": {"message":"ouvrir une page"},
+  "permissionAction_back": {"message":"revenir à la page précédente"},
+  "permissionAction_forward": {"message":"aller à la page suivante"},
+  "permissionAction_reload": {"message":"recharger la page"},
+  "permissionAction_read": {"message":"copier une clé"},
+  "logOpen": { "message": "Voir le journal" },
+  "logHeading": { "message": "Journal d’activité" },
+  "logDay": { "message": "Jour" },
+  "logReload": { "message": "Actualiser" },
+  "logTime": { "message": "Heure" },
+  "logSite": { "message": "Site" },
+  "logSummary": { "message": "Ce qu’il a fait" },
+  "logOutcome": { "message": "Résultat" },
+  "logPrevious": { "message": "Précédent" },
+  "logNext": { "message": "Suivant" },
+  "logLoading": { "message": "Chargement du journal…" },
+  "logEmpty": { "message": "Aucune activité ce jour-là." },
+  "logSuccess": { "message": "Réussi" },
+  "logBefore": { "message": "Avant" },
+  "logAfter": { "message": "Après" },
+  "logUnavailable": { "message": "Impossible d’ouvrir le journal." },
+  "languageTag": {
+    "message": "fr"
+  },
+  "actionSnapshot": {
+    "message": "Lire la page"
+  },
+  "actionClick": {
+    "message": "Cliquer sur un élément"
+  },
+  "actionFill": {
+    "message": "Saisir du texte"
+  },
+  "actionFillPii": {
+    "message": "Renseigner des données personnelles"
+  },
+  "actionScroll": {
+    "message": "Faire défiler la page"
+  },
+  "actionNavigate": {
+    "message": "Ouvrir une adresse"
+  },
+  "actionPayment": {
+    "message": "Effectuer un paiement"
+  },
+  "actionSend": {
+    "message": "Envoyer"
+  },
+  "actionOauth": {
+    "message": "Associer un compte"
+  },
+  "actionSensitiveChange": {
+    "message": "Effectuer une modification sensible"
+  },
+  "actionNetworkSummary": {
+    "message": "Afficher un résumé des connexions"
+  },
+  "cmdPanicStop": {
+    "message": "Arrêter maintenant"
+  },
+  "cmdPinToPrompt": {
+    "message": "Utiliser cette information"
+  },
+  "approvalTitle": {
+    "message": "Autoriser cette action ?"
+  },
+  "approve": {
+    "message": "Approuver"
+  },
+  "deny": {
+    "message": "Refuser"
+  },
+  "grant": {
+    "message": "Autoriser dans cet onglet"
+  },
+  "site": {
+    "message": "Site"
+  },
+  "action": {
+    "message": "Action"
+  },
+  "recipient": {
+    "message": "Destinataire"
+  },
+  "change": {
+    "message": "Modification"
+  },
+  "address": {
+    "message": "Adresse"
+  },
+  "amount": {
+    "message": "Montant"
+  },
+  "statusActive": {
+    "message": "Session active dans cet onglet"
+  },
+  "statusRevoked": {
+    "message": "Autorisation retirée. Votre accord est nécessaire pour reprendre."
+  },
+  "statusIdle": {
+    "message": "Aucune session dans cet onglet"
+  },
+  "statusDisconnected": {
+    "message": "Browsen est déconnecté"
+  },
+  "modeReadOnly": {
+    "message": "Lecture seule"
+  },
+  "modeInteractive": {
+    "message": "Assistance interactive"
+  },
+  "shortcutUnassigned": {
+    "message": "Aucun raccourci défini"
+  },
+  "statusUnavailable": {
+    "message": "Impossible de vérifier l’état"
+  },
+  "sessionsStopped": {
+    "message": "Sessions arrêtées"
+  },
+  "stepUnavailable": {
+    "message": "Cette étape est indisponible. Vérifiez l’état actuel avant de réessayer."
+  },
+  "changeUnconfirmed": {
+    "message": "La modification n’a pas pu être confirmée. Rouvrez ce panneau et vérifiez si elle a été appliquée avant de réessayer."
+  },
+  "chromeDescription": {
+    "message": "Surveillez et arrêtez l’assistance de Browsen dans le navigateur."
+  },
+  "firefoxDescription": {
+    "message": "Partagez un résumé de la structure de l’onglet sélectionné avec Browsen sur votre ordinateur."
+  },
+  "handoverInstructions": {
+    "message": "À vous de jouer : terminez cette étape, puis cliquez sur Continuer."
+  },
+  "handoverContinue": {
+    "message": "Continuer"
+  },
+  "firefoxIntro": {
+    "message": "Envoyez à Browsen sur votre ordinateur le nombre de sections principales, de titres, de tableaux et de listes de cet onglet, ainsi que les données techniques de connexion."
+  },
+  "firefoxShare": {
+    "message": "Partager le résumé"
+  },
+  "firefoxPermissionDenied": {
+    "message": "Une autorisation est nécessaire. Sélectionnez de nouveau Partager le résumé et autorisez l’accès."
+  },
+  "firefoxDelivered": {
+    "message": "L’application sur votre ordinateur a reçu le résumé."
+  },
+  "firefoxDeliveryFailed": {
+    "message": "Impossible de confirmer la livraison. Vérifiez que le pont local Browsen est installé et en cours d’exécution, puis réessayez."
+  },
+  "resume": {
+    "message": "Reprendre Browsen"
+  },
+  "statusPanicked": {
+    "message": "Arrêté. Les agents ne peuvent pas agir tant que vous ne reprenez pas."
+  },
+  "handoverTitle": {
+    "message": "Browsen a besoin de votre aide"
+  },
+  "handoverDone": {
+    "message": "Terminé"
+  },
+  "handoverCancel": {
+    "message": "Annuler"
+  },
+  "handoverSignIn": {
+    "message": "Connectez-vous, puis cliquez sur Terminé."
+  },
+  "handoverConfirmation": {
+    "message": "Vérifiez la confirmation, puis cliquez sur Terminé."
+  },
+  "handoverBrowserPrompt": {
+    "message": "Répondez à la demande du navigateur, puis cliquez sur Terminé."
+  },
+  "handoverManualStep": {
+    "message": "Terminez l’étape manuelle, puis cliquez sur Terminé."
+  },
+  "handoverAgentSays": {
+    "message": "Agent"
+  },
+  "spacesHeading": {
+    "message": "Espaces de l’agent"
+  },
+  "closeSpace": {
+    "message": "Fermer"
+  },
+  "runningActions": {
+    "message": "Actions en cours"
+  },
+  "spaceClosed": {
+    "message": "Espace fermé"
+  },
+  "closeSpaceLabel": {
+    "message": "Fermer les onglets de l’espace $SPACE$",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      }
+    }
+  },
+  "closeSpaceTabs": {
+    "message": "Fermer les onglets de cet espace"
+  },
+  "closeSpaceConfirm": {
+    "message": "Espace : $SPACE$. Nombre d’onglets à fermer : $COUNT$.",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      },
+      "count": {
+        "content": "$2"
+      }
+    }
+  },
+  "firefoxTabUnavailable": {
+    "message": "Sélectionnez un onglet web en navigation normale et laissez-le ouvert pendant le partage du résumé."
+  }
+}

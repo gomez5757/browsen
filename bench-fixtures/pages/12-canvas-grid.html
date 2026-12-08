@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Canvas grid with no accessible cell text</title>
+  <style>
+
+    #canvas-grid { display: block; width: 90vw; height: 70vh; }
+  </style>
+</head>
+<body>
+<h1>Stockroom map</h1>
+<canvas id="canvas-grid" aria-hidden="true" width="960" height="540"></canvas>
+<script>
+
+  const grid = document.querySelector('#canvas-grid');
+  const context = grid.getContext('2d');
+  const columns = 8;
+  const rows = 6;
+  const width = grid.width / columns;
+  const height = grid.height / rows;
+  context.font = '24px sans-serif';
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < columns; column++) {
+      const x = column * width;
+      const y = row * height;
+      context.fillStyle = (row + column) % 2 ? '#dbeafe' : '#f8fafc';
+      context.fillRect(x, y, width, height);
+      context.strokeRect(x, y, width, height);
+      context.fillStyle = '#0f172a';
+      context.fillText(String.fromCharCode(65 + column) + (row + 1), x + width / 2, y + height / 2);
+    }
+  }
+</script>
+</body>
+</html>

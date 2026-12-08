@@ -1,0 +1,16 @@
+:host { all: initial; }
+.card { position: fixed; z-index: 2147483647; max-width: 320px; box-sizing: border-box; padding: 12px 14px;
+  font: 14px/1.4 system-ui, sans-serif; color: #1b1b1f; background: #fff; border: 1px solid #c9c9d1;
+  border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.18); }
+.title { font-weight: 600; margin: 0 0 4px; }
+.agent, .origin { color: #55555f; font-size: 13px; margin: 4px 0 0; overflow-wrap: anywhere; }
+.row { display: flex; gap: 8px; margin-top: 10px; }
+button { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid #8a8a96; background: #f4f4f6; color: inherit; cursor: pointer; }
+button.done { background: #1a5fd0; border-color: #1a5fd0; color: #fff; }
+button:focus-visible { outline: 2px solid #1a5fd0; outline-offset: 2px; }
+.ring { position: fixed; z-index: 2147483646; pointer-events: none; border: 3px solid #1a5fd0; border-radius: 6px; }
+@media (prefers-color-scheme: dark) {
+  .card { color: #ececf1; background: #22232a; border-color: #4a4b55; }
+  .agent, .origin { color: #b4b4c0; }
+  button { background: #33343d; border-color: #6a6b77; }
+}

@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.14.1'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+      - run: npm run typecheck
+      - run: npm test
+      - name: Package stores and verify reproducibility
+        shell: powershell
+        run: |
+          npm run package:stores
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $checksums = 'dist/releases/SHA256SUMS.txt'
+          $first = (Get-FileHash -LiteralPath $checksums -Algorithm SHA256 -ErrorAction Stop).Hash
+          npm run package:stores
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $second = (Get-FileHash -LiteralPath $checksums -Algorithm SHA256 -ErrorAction Stop).Hash
+          if ($first -cne $second) { throw 'Store checksums changed between packaging runs.' }
+      - run: node scripts/release/audit-stores.mjs --require-archives

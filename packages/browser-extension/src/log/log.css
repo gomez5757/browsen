@@ -1,0 +1,10 @@
+:root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
+main { max-inline-size: 64rem; margin: auto; padding: 1rem; }
+input, button { font: inherit; margin-inline-start: .4rem; }
+table { border-collapse: collapse; inline-size: 100%; }
+th, td { padding: .6rem; border-block-end: 1px solid GrayText; text-align: start; vertical-align: top; overflow-wrap: anywhere; }
+td:first-child { font-variant-numeric: tabular-nums; white-space: nowrap; }
+small { display: block; color: GrayText; }
+figure { display: inline-block; margin: .5rem .5rem 0 0; }
+figure img { display: block; max-inline-size: min(12rem, 100%); max-block-size: 8rem; }
+nav { margin-block-start: 1rem; }

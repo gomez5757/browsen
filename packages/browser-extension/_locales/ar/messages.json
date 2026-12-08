@@ -1,0 +1,241 @@
+{
+  "permissionLabel": {"message":"الأذونات"},
+  "permissionLevel_read_only": {"message":"قراءة فقط"},
+  "permissionLevel_ask_all": {"message":"السؤال عن كل شيء"},
+  "permissionLevel_ask_sensitive": {"message":"السؤال عن الخطوات الحساسة"},
+  "permissionLevel_no_ask": {"message":"عدم السؤال"},
+  "permissionTitle": {"message":"هل تسمح بهذا الإجراء؟"},
+  "permissionAllow": {"message":"سماح"},
+  "permissionCancel": {"message":"إلغاء"},
+  "permissionRequest": {"message":"يريد الوكيل أن $one$$two$ في موقع $three$.","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
+  "permissionSchedule": {"message":"هل تسمح للوصفة «$one$» بأن تعمل وحدها، بما في ذلك خطواتها الحساسة؟","placeholders":{"one":{"content":"$1"}}},
+  "permissionAction_click": {"message":"ينقر"},
+  "permissionAction_fill": {"message":"يملأ"},
+  "permissionAction_select": {"message":"يختار خيارا من قائمة"},
+  "permissionAction_choose": {"message":"يختار خيارا"},
+  "permissionAction_check": {"message":"يغيّر مربع الاختيار"},
+  "permissionAction_press": {"message":"يضغط مفتاحا"},
+  "permissionAction_drag": {"message":"يسحب"},
+  "permissionAction_upload": {"message":"يرفع ملفا"},
+  "permissionAction_download": {"message":"ينزّل"},
+  "permissionAction_goto": {"message":"يفتح صفحة"},
+  "permissionAction_back": {"message":"يعود إلى الصفحة السابقة"},
+  "permissionAction_forward": {"message":"يتقدّم إلى الصفحة التالية"},
+  "permissionAction_reload": {"message":"يعيد تحميل الصفحة"},
+  "permissionAction_read": {"message":"ينسخ مفتاحا"},
+  "logOpen": { "message": "عرض السجل" },
+  "logHeading": { "message": "سجل النشاط" },
+  "logDay": { "message": "اليوم" },
+  "logReload": { "message": "تحديث" },
+  "logTime": { "message": "الوقت" },
+  "logSite": { "message": "الموقع" },
+  "logSummary": { "message": "ما الذي فعله" },
+  "logOutcome": { "message": "النتيجة" },
+  "logPrevious": { "message": "السابق" },
+  "logNext": { "message": "التالي" },
+  "logLoading": { "message": "جارٍ تحميل السجل…" },
+  "logEmpty": { "message": "لا يوجد نشاط في هذا اليوم." },
+  "logSuccess": { "message": "نجاح" },
+  "logBefore": { "message": "قبل" },
+  "logAfter": { "message": "بعد" },
+  "logUnavailable": { "message": "تعذّر فتح السجل." },
+  "languageTag": {
+    "message": "ar"
+  },
+  "actionSnapshot": {
+    "message": "قراءة الصفحة"
+  },
+  "actionClick": {
+    "message": "النقر على عنصر"
+  },
+  "actionFill": {
+    "message": "إدخال نص"
+  },
+  "actionFillPii": {
+    "message": "إدخال البيانات الشخصية"
+  },
+  "actionScroll": {
+    "message": "تمرير الصفحة"
+  },
+  "actionNavigate": {
+    "message": "فتح عنوان"
+  },
+  "actionPayment": {
+    "message": "إجراء عملية دفع"
+  },
+  "actionSend": {
+    "message": "إرسال"
+  },
+  "actionOauth": {
+    "message": "ربط حساب"
+  },
+  "actionSensitiveChange": {
+    "message": "إجراء تغيير حساس"
+  },
+  "actionNetworkSummary": {
+    "message": "عرض ملخّص الاتصالات"
+  },
+  "cmdPanicStop": {
+    "message": "إيقاف الآن"
+  },
+  "cmdPinToPrompt": {
+    "message": "استخدام هذه المعلومة"
+  },
+  "approvalTitle": {
+    "message": "هل تسمح بهذا الإجراء؟"
+  },
+  "approve": {
+    "message": "موافقة"
+  },
+  "deny": {
+    "message": "رفض"
+  },
+  "grant": {
+    "message": "السماح في علامة التبويب هذه"
+  },
+  "site": {
+    "message": "الموقع"
+  },
+  "action": {
+    "message": "الإجراء"
+  },
+  "recipient": {
+    "message": "المستلم"
+  },
+  "change": {
+    "message": "التغيير"
+  },
+  "address": {
+    "message": "العنوان"
+  },
+  "amount": {
+    "message": "المبلغ"
+  },
+  "statusActive": {
+    "message": "توجد جلسة نشطة في علامة التبويب هذه"
+  },
+  "statusRevoked": {
+    "message": "أُلغي الإذن. يلزم الحصول على موافقتك للبدء من جديد."
+  },
+  "statusIdle": {
+    "message": "لا توجد جلسة في علامة التبويب هذه"
+  },
+  "statusDisconnected": {
+    "message": "انقطع اتصال Browsen"
+  },
+  "modeReadOnly": {
+    "message": "للقراءة فقط"
+  },
+  "modeInteractive": {
+    "message": "مساعدة تفاعلية"
+  },
+  "shortcutUnassigned": {
+    "message": "لم يُعيّن اختصار"
+  },
+  "statusUnavailable": {
+    "message": "تعذّر التحقق من الحالة"
+  },
+  "sessionsStopped": {
+    "message": "توقفت الجلسات"
+  },
+  "stepUnavailable": {
+    "message": "هذه الخطوة غير متاحة. تحقّق من الحالة الحالية قبل إعادة المحاولة."
+  },
+  "changeUnconfirmed": {
+    "message": "تعذّر تأكيد التغيير. أعد فتح هذه اللوحة وتحقّق مما إذا طُبّق التغيير قبل إعادة المحاولة."
+  },
+  "chromeDescription": {
+    "message": "راقب مساعدة Browsen في المتصفح وأوقفها عند الحاجة."
+  },
+  "firefoxDescription": {
+    "message": "شارك ملخّص بنية علامة التبويب المحددة مع Browsen على جهاز الكمبيوتر."
+  },
+  "handoverInstructions": {
+    "message": "حان دورك. أكمل هذه الخطوة ثم اضغط على «متابعة»."
+  },
+  "handoverContinue": {
+    "message": "متابعة"
+  },
+  "firefoxIntro": {
+    "message": "أرسل إلى Browsen على جهاز الكمبيوتر عدد الأقسام الرئيسية والعناوين والجداول والقوائم في علامة التبويب هذه، بالإضافة إلى التفاصيل التقنية للاتصال."
+  },
+  "firefoxShare": {
+    "message": "مشاركة الملخّص"
+  },
+  "firefoxPermissionDenied": {
+    "message": "تتطلب المشاركة إذنًا. اختر مشاركة الملخص مرة أخرى واسمح بالوصول."
+  },
+  "firefoxDelivered": {
+    "message": "استلم التطبيق على جهاز الكمبيوتر الملخّص."
+  },
+  "firefoxDeliveryFailed": {
+    "message": "تعذّر تأكيد التسليم. تأكّد من تثبيت جسر Browsen المحلي وتشغيله، ثم أعد المحاولة."
+  },
+  "resume": {
+    "message": "استئناف Browsen"
+  },
+  "statusPanicked": {
+    "message": "متوقف. لا يمكن للوكلاء التصرف حتى تستأنف."
+  },
+  "handoverTitle": {
+    "message": "يحتاج Browsen إلى مساعدتك"
+  },
+  "handoverDone": {
+    "message": "تم"
+  },
+  "handoverCancel": {
+    "message": "إلغاء"
+  },
+  "handoverSignIn": {
+    "message": "سجّل الدخول، ثم انقر على تم."
+  },
+  "handoverConfirmation": {
+    "message": "راجع التأكيد، ثم انقر على تم."
+  },
+  "handoverBrowserPrompt": {
+    "message": "أجب عن طلب المتصفح، ثم انقر على تم."
+  },
+  "handoverManualStep": {
+    "message": "أكمل الخطوة اليدوية، ثم انقر على تم."
+  },
+  "handoverAgentSays": {
+    "message": "الوكيل"
+  },
+  "spacesHeading": {
+    "message": "مساحات الوكيل"
+  },
+  "closeSpace": {
+    "message": "إغلاق"
+  },
+  "runningActions": {
+    "message": "الإجراءات قيد التنفيذ"
+  },
+  "spaceClosed": {
+    "message": "أُغلقت المساحة"
+  },
+  "closeSpaceLabel": {
+    "message": "إغلاق علامات التبويب في المساحة $SPACE$",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      }
+    }
+  },
+  "closeSpaceTabs": {
+    "message": "إغلاق علامات التبويب في هذه المساحة"
+  },
+  "closeSpaceConfirm": {
+    "message": "المساحة: $SPACE$. عدد علامات التبويب التي ستُغلق: $COUNT$.",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      },
+      "count": {
+        "content": "$2"
+      }
+    }
+  },
+  "firefoxTabUnavailable": {
+    "message": "اختر علامة تبويب ويب عادية واتركها مفتوحة أثناء مشاركة الملخص."
+  }
+}

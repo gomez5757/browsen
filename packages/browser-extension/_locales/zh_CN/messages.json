@@ -1,0 +1,241 @@
+{
+  "permissionLabel": {"message":"权限"},
+  "permissionLevel_read_only": {"message":"仅读取"},
+  "permissionLevel_ask_all": {"message":"全部询问"},
+  "permissionLevel_ask_sensitive": {"message":"敏感步骤才询问"},
+  "permissionLevel_no_ask": {"message":"不询问"},
+  "permissionTitle": {"message":"允许此操作吗？"},
+  "permissionAllow": {"message":"允许"},
+  "permissionCancel": {"message":"取消"},
+  "permissionRequest": {"message":"代理想在$three$上$one$$two$。","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
+  "permissionSchedule": {"message":"允许配方“$one$”自动运行，包括其中的敏感步骤吗？","placeholders":{"one":{"content":"$1"}}},
+  "permissionAction_click": {"message":"点击"},
+  "permissionAction_fill": {"message":"填写"},
+  "permissionAction_select": {"message":"选择一个选项"},
+  "permissionAction_choose": {"message":"选一个选项"},
+  "permissionAction_check": {"message":"更改复选框"},
+  "permissionAction_press": {"message":"按下按键"},
+  "permissionAction_drag": {"message":"拖动"},
+  "permissionAction_upload": {"message":"上传文件"},
+  "permissionAction_download": {"message":"下载"},
+  "permissionAction_goto": {"message":"打开页面"},
+  "permissionAction_back": {"message":"后退"},
+  "permissionAction_forward": {"message":"前进"},
+  "permissionAction_reload": {"message":"重新加载页面"},
+  "permissionAction_read": {"message":"复制密钥"},
+  "logOpen": { "message": "查看日志" },
+  "logHeading": { "message": "活动日志" },
+  "logDay": { "message": "日期" },
+  "logReload": { "message": "刷新" },
+  "logTime": { "message": "时间" },
+  "logSite": { "message": "网站" },
+  "logSummary": { "message": "执行内容" },
+  "logOutcome": { "message": "结果" },
+  "logPrevious": { "message": "上一页" },
+  "logNext": { "message": "下一页" },
+  "logLoading": { "message": "正在加载日志…" },
+  "logEmpty": { "message": "这一天没有活动。" },
+  "logSuccess": { "message": "成功" },
+  "logBefore": { "message": "操作前" },
+  "logAfter": { "message": "操作后" },
+  "logUnavailable": { "message": "无法打开日志。" },
+  "languageTag": {
+    "message": "zh-CN"
+  },
+  "actionSnapshot": {
+    "message": "读取页面"
+  },
+  "actionClick": {
+    "message": "点击项目"
+  },
+  "actionFill": {
+    "message": "输入文字"
+  },
+  "actionFillPii": {
+    "message": "填写个人信息"
+  },
+  "actionScroll": {
+    "message": "滚动页面"
+  },
+  "actionNavigate": {
+    "message": "打开网址"
+  },
+  "actionPayment": {
+    "message": "付款"
+  },
+  "actionSend": {
+    "message": "发送"
+  },
+  "actionOauth": {
+    "message": "关联账号"
+  },
+  "actionSensitiveChange": {
+    "message": "进行敏感更改"
+  },
+  "actionNetworkSummary": {
+    "message": "查看连接摘要"
+  },
+  "cmdPanicStop": {
+    "message": "立即停止"
+  },
+  "cmdPinToPrompt": {
+    "message": "使用这条信息"
+  },
+  "approvalTitle": {
+    "message": "允许此操作吗？"
+  },
+  "approve": {
+    "message": "批准"
+  },
+  "deny": {
+    "message": "拒绝"
+  },
+  "grant": {
+    "message": "在此标签页中允许"
+  },
+  "site": {
+    "message": "网站"
+  },
+  "action": {
+    "message": "操作"
+  },
+  "recipient": {
+    "message": "收件人"
+  },
+  "change": {
+    "message": "更改"
+  },
+  "address": {
+    "message": "网址"
+  },
+  "amount": {
+    "message": "金额"
+  },
+  "statusActive": {
+    "message": "此标签页中的会话正在进行"
+  },
+  "statusRevoked": {
+    "message": "权限已撤回。重新开始需要你的许可。"
+  },
+  "statusIdle": {
+    "message": "此标签页中没有会话"
+  },
+  "statusDisconnected": {
+    "message": "Browsen 已断开连接"
+  },
+  "modeReadOnly": {
+    "message": "只读"
+  },
+  "modeInteractive": {
+    "message": "交互式协助"
+  },
+  "shortcutUnassigned": {
+    "message": "未设置快捷键"
+  },
+  "statusUnavailable": {
+    "message": "无法查看状态"
+  },
+  "sessionsStopped": {
+    "message": "会话已停止"
+  },
+  "stepUnavailable": {
+    "message": "此步骤不可用。请先检查当前状态，再重试。"
+  },
+  "changeUnconfirmed": {
+    "message": "无法确认更改。请重新打开此面板，检查更改是否已生效，再重试。"
+  },
+  "chromeDescription": {
+    "message": "在浏览器中查看和停止 Browsen 的协助。"
+  },
+  "firefoxDescription": {
+    "message": "将当前所选标签页的结构摘要分享给电脑上的 Browsen。"
+  },
+  "handoverInstructions": {
+    "message": "轮到你了。完成此步骤后，点击继续。"
+  },
+  "handoverContinue": {
+    "message": "继续"
+  },
+  "firefoxIntro": {
+    "message": "将此标签页中的主要区块、标题、表格和列表的数量以及连接技术信息发送给电脑上的 Browsen。"
+  },
+  "firefoxShare": {
+    "message": "分享摘要"
+  },
+  "firefoxPermissionDenied": {
+    "message": "分享需要授权。请再次选择“分享摘要”并允许访问。"
+  },
+  "firefoxDelivered": {
+    "message": "电脑上的应用已收到摘要。"
+  },
+  "firefoxDeliveryFailed": {
+    "message": "无法确认送达。请检查本地 Browsen 桥接程序是否已安装并正在运行，然后重试。"
+  },
+  "resume": {
+    "message": "恢复 Browsen"
+  },
+  "statusPanicked": {
+    "message": "已停止。在你恢复之前，代理无法执行任何操作。"
+  },
+  "handoverTitle": {
+    "message": "Browsen 需要你的帮助"
+  },
+  "handoverDone": {
+    "message": "完成"
+  },
+  "handoverCancel": {
+    "message": "取消"
+  },
+  "handoverSignIn": {
+    "message": "请登录，然后点击“完成”。"
+  },
+  "handoverConfirmation": {
+    "message": "请检查确认信息，然后点击“完成”。"
+  },
+  "handoverBrowserPrompt": {
+    "message": "请回应浏览器提示，然后点击“完成”。"
+  },
+  "handoverManualStep": {
+    "message": "请完成手动步骤，然后点击“完成”。"
+  },
+  "handoverAgentSays": {
+    "message": "代理"
+  },
+  "spacesHeading": {
+    "message": "代理空间"
+  },
+  "closeSpace": {
+    "message": "关闭"
+  },
+  "runningActions": {
+    "message": "正在执行的操作"
+  },
+  "spaceClosed": {
+    "message": "空间已关闭"
+  },
+  "closeSpaceLabel": {
+    "message": "关闭空间 $SPACE$ 中的标签页",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      }
+    }
+  },
+  "closeSpaceTabs": {
+    "message": "关闭此空间中的标签页"
+  },
+  "closeSpaceConfirm": {
+    "message": "空间：$SPACE$。将关闭的标签页数量：$COUNT$。",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      },
+      "count": {
+        "content": "$2"
+      }
+    }
+  },
+  "firefoxTabUnavailable": {
+    "message": "请选择普通网页标签页，并在分享摘要时保持打开。"
+  }
+}

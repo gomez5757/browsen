@@ -1,0 +1,241 @@
+{
+  "permissionLabel": {"message":"অনুমতি"},
+  "permissionLevel_read_only": {"message":"শুধু পড়া"},
+  "permissionLevel_ask_all": {"message":"সবকিছুতে জিজ্ঞাসা করুন"},
+  "permissionLevel_ask_sensitive": {"message":"সংবেদনশীল ধাপে জিজ্ঞাসা করুন"},
+  "permissionLevel_no_ask": {"message":"জিজ্ঞাসা করবেন না"},
+  "permissionTitle": {"message":"এই কাজের অনুমতি দেবেন?"},
+  "permissionAllow": {"message":"অনুমতি দিন"},
+  "permissionCancel": {"message":"বাতিল"},
+  "permissionRequest": {"message":"এজেন্ট ওয়েবসাইট $three$-এ$two$ $one$ করতে চায়।","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
+  "permissionSchedule": {"message":"রেসিপি “$one$” নিজে নিজে চালাতে দেবেন, এর সংবেদনশীল ধাপসহ?","placeholders":{"one":{"content":"$1"}}},
+  "permissionAction_click": {"message":"ক্লিক"},
+  "permissionAction_fill": {"message":"পূরণ"},
+  "permissionAction_select": {"message":"তালিকা থেকে একটি বিকল্প নির্বাচন"},
+  "permissionAction_choose": {"message":"একটি বিকল্প বাছাই"},
+  "permissionAction_check": {"message":"চেকবক্স পরিবর্তন"},
+  "permissionAction_press": {"message":"একটি কী প্রেস"},
+  "permissionAction_drag": {"message":"ড্র্যাগ"},
+  "permissionAction_upload": {"message":"একটি ফাইল আপলোড"},
+  "permissionAction_download": {"message":"ডাউনলোড"},
+  "permissionAction_goto": {"message":"একটি পেজে নেভিগেট"},
+  "permissionAction_back": {"message":"আগের পেজে নেভিগেট"},
+  "permissionAction_forward": {"message":"পরের পেজে নেভিগেট"},
+  "permissionAction_reload": {"message":"পেজ রিলোড"},
+  "permissionAction_read": {"message":"একটি কী কপি"},
+  "logOpen": { "message": "লগ দেখুন" },
+  "logHeading": { "message": "কার্যকলাপের লগ" },
+  "logDay": { "message": "দিন" },
+  "logReload": { "message": "রিফ্রেশ" },
+  "logTime": { "message": "সময়" },
+  "logSite": { "message": "ওয়েবসাইট" },
+  "logSummary": { "message": "কী করেছে" },
+  "logOutcome": { "message": "ফলাফল" },
+  "logPrevious": { "message": "আগের" },
+  "logNext": { "message": "পরের" },
+  "logLoading": { "message": "লগ লোড হচ্ছে…" },
+  "logEmpty": { "message": "এই দিনে কোনো কার্যকলাপ নেই।" },
+  "logSuccess": { "message": "সফল" },
+  "logBefore": { "message": "আগে" },
+  "logAfter": { "message": "পরে" },
+  "logUnavailable": { "message": "লগ খোলা যায়নি।" },
+  "languageTag": {
+    "message": "bn"
+  },
+  "actionSnapshot": {
+    "message": "পাতাটি পড়ুন"
+  },
+  "actionClick": {
+    "message": "কোনো আইটেমে ক্লিক করুন"
+  },
+  "actionFill": {
+    "message": "লেখা লিখুন"
+  },
+  "actionFillPii": {
+    "message": "ব্যক্তিগত তথ্য পূরণ করুন"
+  },
+  "actionScroll": {
+    "message": "পাতা স্ক্রল করুন"
+  },
+  "actionNavigate": {
+    "message": "ঠিকানা খুলুন"
+  },
+  "actionPayment": {
+    "message": "পেমেন্ট করুন"
+  },
+  "actionSend": {
+    "message": "পাঠান"
+  },
+  "actionOauth": {
+    "message": "অ্যাকাউন্ট যুক্ত করুন"
+  },
+  "actionSensitiveChange": {
+    "message": "সংবেদনশীল পরিবর্তন করুন"
+  },
+  "actionNetworkSummary": {
+    "message": "সংযোগের সারাংশ দেখুন"
+  },
+  "cmdPanicStop": {
+    "message": "এখনই থামান"
+  },
+  "cmdPinToPrompt": {
+    "message": "এই তথ্য ব্যবহার করুন"
+  },
+  "approvalTitle": {
+    "message": "এই কাজটির অনুমতি দেবেন?"
+  },
+  "approve": {
+    "message": "অনুমোদন করুন"
+  },
+  "deny": {
+    "message": "অনুমতি দেবেন না"
+  },
+  "grant": {
+    "message": "এই ট্যাবে অনুমতি দিন"
+  },
+  "site": {
+    "message": "সাইট"
+  },
+  "action": {
+    "message": "কাজ"
+  },
+  "recipient": {
+    "message": "প্রাপক"
+  },
+  "change": {
+    "message": "পরিবর্তন"
+  },
+  "address": {
+    "message": "ঠিকানা"
+  },
+  "amount": {
+    "message": "টাকার পরিমাণ"
+  },
+  "statusActive": {
+    "message": "এই ট্যাবে সেশন চলছে"
+  },
+  "statusRevoked": {
+    "message": "অনুমতি প্রত্যাহার করা হয়েছে। আবার শুরু করতে আপনার অনুমতি লাগবে।"
+  },
+  "statusIdle": {
+    "message": "এই ট্যাবে কোনো সেশন নেই"
+  },
+  "statusDisconnected": {
+    "message": "Browsen-এর সংযোগ বিচ্ছিন্ন হয়েছে"
+  },
+  "modeReadOnly": {
+    "message": "শুধু পড়া"
+  },
+  "modeInteractive": {
+    "message": "কাজ করার অনুমতিসহ সহায়তা"
+  },
+  "shortcutUnassigned": {
+    "message": "কোনো শর্টকাট সেট করা নেই"
+  },
+  "statusUnavailable": {
+    "message": "অবস্থা জানা যায়নি"
+  },
+  "sessionsStopped": {
+    "message": "সেশনগুলো বন্ধ করা হয়েছে"
+  },
+  "stepUnavailable": {
+    "message": "এই ধাপটি উপলব্ধ নেই। আবার চেষ্টা করার আগে বর্তমান অবস্থা দেখুন।"
+  },
+  "changeUnconfirmed": {
+    "message": "পরিবর্তনটি নিশ্চিত করা যায়নি। এই প্যানেল আবার খুলে যাচাই করুন পরিবর্তন হয়েছে কি না, তারপর আবার চেষ্টা করুন।"
+  },
+  "chromeDescription": {
+    "message": "ব্রাউজারে Browsen-এর সহায়তা পর্যবেক্ষণ করুন এবং প্রয়োজনে থামান।"
+  },
+  "firefoxDescription": {
+    "message": "নির্বাচিত ট্যাবের গঠনের সারাংশ আপনার কম্পিউটারের Browsen-এ শেয়ার করুন।"
+  },
+  "handoverInstructions": {
+    "message": "এবার আপনার পালা। এই ধাপটি শেষ করে ‘চালিয়ে যান’ বোতামে ক্লিক করুন।"
+  },
+  "handoverContinue": {
+    "message": "চালিয়ে যান"
+  },
+  "firefoxIntro": {
+    "message": "এই ট্যাবের মূল বিভাগ, শিরোনাম, টেবিল ও তালিকার সংখ্যা এবং সংযোগের কারিগরি তথ্য আপনার কম্পিউটারের Browsen-এ পাঠান।"
+  },
+  "firefoxShare": {
+    "message": "সারাংশ শেয়ার করুন"
+  },
+  "firefoxPermissionDenied": {
+    "message": "শেয়ার করার অনুমতি প্রয়োজন। আবার সারাংশ শেয়ার করুন বেছে নিয়ে অনুমতি দিন।"
+  },
+  "firefoxDelivered": {
+    "message": "আপনার কম্পিউটারের অ্যাপটি সারাংশ পেয়েছে।"
+  },
+  "firefoxDeliveryFailed": {
+    "message": "সারাংশ পৌঁছেছে কি না নিশ্চিত করা যায়নি। স্থানীয় Browsen ব্রিজ ইনস্টল করা আছে এবং চলছে কি না দেখুন, তারপর আবার চেষ্টা করুন।"
+  },
+  "resume": {
+    "message": "Browsen আবার চালু করুন"
+  },
+  "statusPanicked": {
+    "message": "থামানো হয়েছে। আপনি আবার চালু না করা পর্যন্ত এজেন্টরা কিছু করতে পারবে না।"
+  },
+  "handoverTitle": {
+    "message": "Browsen-এর আপনার সাহায্য দরকার"
+  },
+  "handoverDone": {
+    "message": "সম্পন্ন"
+  },
+  "handoverCancel": {
+    "message": "বাতিল"
+  },
+  "handoverSignIn": {
+    "message": "সাইন ইন করুন, তারপর সম্পন্ন-এ ক্লিক করুন।"
+  },
+  "handoverConfirmation": {
+    "message": "নিশ্চিতকরণ দেখে নিন, তারপর সম্পন্ন-এ ক্লিক করুন।"
+  },
+  "handoverBrowserPrompt": {
+    "message": "ব্রাউজারের অনুরোধের উত্তর দিন, তারপর সম্পন্ন-এ ক্লিক করুন।"
+  },
+  "handoverManualStep": {
+    "message": "ম্যানুয়াল ধাপটি শেষ করুন, তারপর সম্পন্ন-এ ক্লিক করুন।"
+  },
+  "handoverAgentSays": {
+    "message": "এজেন্ট"
+  },
+  "spacesHeading": {
+    "message": "এজেন্টের স্পেস"
+  },
+  "closeSpace": {
+    "message": "বন্ধ করুন"
+  },
+  "runningActions": {
+    "message": "চলমান কার্যক্রম"
+  },
+  "spaceClosed": {
+    "message": "স্পেস বন্ধ করা হয়েছে"
+  },
+  "closeSpaceLabel": {
+    "message": "$SPACE$ স্পেসের ট্যাবগুলি বন্ধ করুন",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      }
+    }
+  },
+  "closeSpaceTabs": {
+    "message": "এই স্পেসের ট্যাবগুলি বন্ধ করুন"
+  },
+  "closeSpaceConfirm": {
+    "message": "স্পেস: $SPACE$। যতগুলি ট্যাব বন্ধ হবে: $COUNT$।",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      },
+      "count": {
+        "content": "$2"
+      }
+    }
+  },
+  "firefoxTabUnavailable": {
+    "message": "একটি সাধারণ ওয়েব ট্যাব বেছে নিন এবং সারাংশ শেয়ার করার সময় সেটি খোলা রাখুন।"
+  }
+}

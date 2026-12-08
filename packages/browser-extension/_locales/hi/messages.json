@@ -1,0 +1,241 @@
+{
+  "permissionLabel": {"message":"अनुमतियाँ"},
+  "permissionLevel_read_only": {"message":"केवल पढ़ें"},
+  "permissionLevel_ask_all": {"message":"हर चीज़ के लिए पूछें"},
+  "permissionLevel_ask_sensitive": {"message":"संवेदनशील चरणों के लिए पूछें"},
+  "permissionLevel_no_ask": {"message":"न पूछें"},
+  "permissionTitle": {"message":"क्या यह कार्रवाई करने दें?"},
+  "permissionAllow": {"message":"अनुमति दें"},
+  "permissionCancel": {"message":"रद्द करें"},
+  "permissionRequest": {"message":"एजेंट वेबसाइट $three$ पर$two$ $one$ चाहता है।","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
+  "permissionSchedule": {"message":"क्या रेसिपी “$one$” को अपने आप चलने दें, उसके संवेदनशील चरणों समेत?","placeholders":{"one":{"content":"$1"}}},
+  "permissionAction_click": {"message":"क्लिक करना"},
+  "permissionAction_fill": {"message":"भरना"},
+  "permissionAction_select": {"message":"सूची से विकल्प चुनना"},
+  "permissionAction_choose": {"message":"विकल्प चुनना"},
+  "permissionAction_check": {"message":"चेकबॉक्स बदलना"},
+  "permissionAction_press": {"message":"कुंजी दबाना"},
+  "permissionAction_drag": {"message":"खींचना"},
+  "permissionAction_upload": {"message":"फ़ाइल अपलोड करना"},
+  "permissionAction_download": {"message":"डाउनलोड करना"},
+  "permissionAction_goto": {"message":"पेज खोलना"},
+  "permissionAction_back": {"message":"वापस जाना"},
+  "permissionAction_forward": {"message":"आगे जाना"},
+  "permissionAction_reload": {"message":"पेज फिर से लोड करना"},
+  "permissionAction_read": {"message":"कुंजी कॉपी करना"},
+  "logOpen": { "message": "लॉग देखें" },
+  "logHeading": { "message": "गतिविधि लॉग" },
+  "logDay": { "message": "दिन" },
+  "logReload": { "message": "ताज़ा करें" },
+  "logTime": { "message": "समय" },
+  "logSite": { "message": "वेबसाइट" },
+  "logSummary": { "message": "उसने क्या किया" },
+  "logOutcome": { "message": "परिणाम" },
+  "logPrevious": { "message": "पिछला" },
+  "logNext": { "message": "अगला" },
+  "logLoading": { "message": "लॉग लोड हो रहा है…" },
+  "logEmpty": { "message": "इस दिन कोई गतिविधि नहीं है।" },
+  "logSuccess": { "message": "सफल" },
+  "logBefore": { "message": "पहले" },
+  "logAfter": { "message": "बाद में" },
+  "logUnavailable": { "message": "लॉग नहीं खुल सका।" },
+  "languageTag": {
+    "message": "hi"
+  },
+  "actionSnapshot": {
+    "message": "पेज पढ़ें"
+  },
+  "actionClick": {
+    "message": "किसी आइटम पर क्लिक करें"
+  },
+  "actionFill": {
+    "message": "टेक्स्ट डालें"
+  },
+  "actionFillPii": {
+    "message": "निजी जानकारी भरें"
+  },
+  "actionScroll": {
+    "message": "पेज स्क्रॉल करें"
+  },
+  "actionNavigate": {
+    "message": "पता खोलें"
+  },
+  "actionPayment": {
+    "message": "भुगतान करें"
+  },
+  "actionSend": {
+    "message": "भेजें"
+  },
+  "actionOauth": {
+    "message": "खाता जोड़ें"
+  },
+  "actionSensitiveChange": {
+    "message": "संवेदनशील बदलाव करें"
+  },
+  "actionNetworkSummary": {
+    "message": "कनेक्शन का सारांश देखें"
+  },
+  "cmdPanicStop": {
+    "message": "अभी रोकें"
+  },
+  "cmdPinToPrompt": {
+    "message": "यह जानकारी इस्तेमाल करें"
+  },
+  "approvalTitle": {
+    "message": "इस काम की अनुमति दें?"
+  },
+  "approve": {
+    "message": "मंज़ूर करें"
+  },
+  "deny": {
+    "message": "मना करें"
+  },
+  "grant": {
+    "message": "इस टैब में अनुमति दें"
+  },
+  "site": {
+    "message": "साइट"
+  },
+  "action": {
+    "message": "काम"
+  },
+  "recipient": {
+    "message": "पाने वाला"
+  },
+  "change": {
+    "message": "बदलाव"
+  },
+  "address": {
+    "message": "पता"
+  },
+  "amount": {
+    "message": "रकम"
+  },
+  "statusActive": {
+    "message": "इस टैब में सत्र चल रहा है"
+  },
+  "statusRevoked": {
+    "message": "अनुमति वापस ले ली गई है। दोबारा शुरू करने के लिए आपकी मंज़ूरी चाहिए।"
+  },
+  "statusIdle": {
+    "message": "इस टैब में कोई सत्र नहीं है"
+  },
+  "statusDisconnected": {
+    "message": "Browsen का कनेक्शन टूट गया है"
+  },
+  "modeReadOnly": {
+    "message": "सिर्फ़ पढ़ें"
+  },
+  "modeInteractive": {
+    "message": "कार्रवाई के साथ सहायता"
+  },
+  "shortcutUnassigned": {
+    "message": "कोई शॉर्टकट तय नहीं है"
+  },
+  "statusUnavailable": {
+    "message": "स्थिति की जाँच नहीं हो सकी"
+  },
+  "sessionsStopped": {
+    "message": "सत्र रोक दिए गए"
+  },
+  "stepUnavailable": {
+    "message": "यह चरण उपलब्ध नहीं है। फिर से कोशिश करने से पहले मौजूदा स्थिति जाँचें।"
+  },
+  "changeUnconfirmed": {
+    "message": "बदलाव की पुष्टि नहीं हो सकी। यह पैनल फिर से खोलें और दोबारा कोशिश करने से पहले जाँचें कि बदलाव हुआ है या नहीं।"
+  },
+  "chromeDescription": {
+    "message": "ब्राउज़र में Browsen की मदद पर नज़र रखें और उसे रोकें।"
+  },
+  "firefoxDescription": {
+    "message": "चुने गए टैब की बनावट का सारांश अपने कंप्यूटर पर Browsen के साथ शेयर करें।"
+  },
+  "handoverInstructions": {
+    "message": "अब आपकी बारी है। यह चरण पूरा करें और «जारी रखें» पर क्लिक करें।"
+  },
+  "handoverContinue": {
+    "message": "जारी रखें"
+  },
+  "firefoxIntro": {
+    "message": "इस टैब के मुख्य हिस्सों, शीर्षकों, तालिकाओं और सूचियों की संख्या, साथ ही कनेक्शन की तकनीकी जानकारी, अपने कंप्यूटर पर Browsen को भेजें।"
+  },
+  "firefoxShare": {
+    "message": "सारांश शेयर करें"
+  },
+  "firefoxPermissionDenied": {
+    "message": "साझा करने की अनुमति ज़रूरी है। फिर से सारांश साझा करें चुनें और पहुँच की अनुमति दें।"
+  },
+  "firefoxDelivered": {
+    "message": "आपके कंप्यूटर के ऐप को सारांश मिल गया।"
+  },
+  "firefoxDeliveryFailed": {
+    "message": "डिलीवरी की पुष्टि नहीं हो सकी। जाँचें कि स्थानीय Browsen ब्रिज इंस्टॉल है और चल रहा है, फिर दोबारा कोशिश करें।"
+  },
+  "resume": {
+    "message": "Browsen फिर से शुरू करें"
+  },
+  "statusPanicked": {
+    "message": "रोका गया। जब तक आप फिर से शुरू नहीं करते, एजेंट कुछ नहीं कर सकते।"
+  },
+  "handoverTitle": {
+    "message": "Browsen को आपकी मदद चाहिए"
+  },
+  "handoverDone": {
+    "message": "हो गया"
+  },
+  "handoverCancel": {
+    "message": "रद्द करें"
+  },
+  "handoverSignIn": {
+    "message": "साइन इन करें, फिर हो गया पर क्लिक करें।"
+  },
+  "handoverConfirmation": {
+    "message": "पुष्टि जाँचें, फिर हो गया पर क्लिक करें।"
+  },
+  "handoverBrowserPrompt": {
+    "message": "ब्राउज़र के संकेत का जवाब दें, फिर हो गया पर क्लिक करें।"
+  },
+  "handoverManualStep": {
+    "message": "मैन्युअल चरण पूरा करें, फिर हो गया पर क्लिक करें।"
+  },
+  "handoverAgentSays": {
+    "message": "एजेंट"
+  },
+  "spacesHeading": {
+    "message": "एजेंट के स्पेस"
+  },
+  "closeSpace": {
+    "message": "बंद करें"
+  },
+  "runningActions": {
+    "message": "जारी कार्रवाइयाँ"
+  },
+  "spaceClosed": {
+    "message": "स्पेस बंद हो गया"
+  },
+  "closeSpaceLabel": {
+    "message": "$SPACE$ स्पेस के टैब बंद करें",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      }
+    }
+  },
+  "closeSpaceTabs": {
+    "message": "इस स्पेस के टैब बंद करें"
+  },
+  "closeSpaceConfirm": {
+    "message": "स्पेस: $SPACE$। बंद होने वाले टैब: $COUNT$।",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      },
+      "count": {
+        "content": "$2"
+      }
+    }
+  },
+  "firefoxTabUnavailable": {
+    "message": "कोई सामान्य वेब टैब चुनें और सारांश साझा करते समय उसे खुला रखें।"
+  }
+}

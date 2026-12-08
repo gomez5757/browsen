@@ -1,0 +1,241 @@
+{
+  "permissionLabel": {"message":"הרשאות"},
+  "permissionLevel_read_only": {"message":"קריאה בלבד"},
+  "permissionLevel_ask_all": {"message":"לשאול על הכול"},
+  "permissionLevel_ask_sensitive": {"message":"לשאול על שלבים רגישים"},
+  "permissionLevel_no_ask": {"message":"לא לשאול"},
+  "permissionTitle": {"message":"לאשר את הפעולה הזו?"},
+  "permissionAllow": {"message":"לאשר"},
+  "permissionCancel": {"message":"ביטול"},
+  "permissionRequest": {"message":"הסוכן רוצה $one$$two$ באתר $three$.","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
+  "permissionSchedule": {"message":"לאפשר למתכון “$one$” לפעול לבד, כולל השלבים הרגישים שלו?","placeholders":{"one":{"content":"$1"}}},
+  "permissionAction_click": {"message":"ללחוץ"},
+  "permissionAction_fill": {"message":"למלא"},
+  "permissionAction_select": {"message":"לבחור אפשרות מתוך רשימה"},
+  "permissionAction_choose": {"message":"לבחור אפשרות"},
+  "permissionAction_check": {"message":"לשנות תיבת סימון"},
+  "permissionAction_press": {"message":"ללחוץ על מקש"},
+  "permissionAction_drag": {"message":"לגרור"},
+  "permissionAction_upload": {"message":"להעלות קובץ"},
+  "permissionAction_download": {"message":"להוריד"},
+  "permissionAction_goto": {"message":"לפתוח דף"},
+  "permissionAction_back": {"message":"לחזור אחורה"},
+  "permissionAction_forward": {"message":"להתקדם קדימה"},
+  "permissionAction_reload": {"message":"לרענן את הדף"},
+  "permissionAction_read": {"message":"להעתיק מפתח"},
+  "logOpen": { "message": "הצגת יומן" },
+  "logHeading": { "message": "יומן פעילות" },
+  "logDay": { "message": "יום" },
+  "logReload": { "message": "רענון" },
+  "logTime": { "message": "שעה" },
+  "logSite": { "message": "אתר" },
+  "logSummary": { "message": "מה הוא עשה" },
+  "logOutcome": { "message": "תוצאה" },
+  "logPrevious": { "message": "הקודם" },
+  "logNext": { "message": "הבא" },
+  "logLoading": { "message": "טוען את היומן…" },
+  "logEmpty": { "message": "אין פעילות ביום הזה." },
+  "logSuccess": { "message": "הצלחה" },
+  "logBefore": { "message": "לפני" },
+  "logAfter": { "message": "אחרי" },
+  "logUnavailable": { "message": "לא הצלחנו לפתוח את היומן." },
+  "languageTag": {
+    "message": "he"
+  },
+  "actionSnapshot": {
+    "message": "קריאת הדף"
+  },
+  "actionClick": {
+    "message": "לחיצה על פריט"
+  },
+  "actionFill": {
+    "message": "הקלדת טקסט"
+  },
+  "actionFillPii": {
+    "message": "מילוי פרטים אישיים"
+  },
+  "actionScroll": {
+    "message": "גלילה בדף"
+  },
+  "actionNavigate": {
+    "message": "פתיחת כתובת"
+  },
+  "actionPayment": {
+    "message": "ביצוע תשלום"
+  },
+  "actionSend": {
+    "message": "שליחה"
+  },
+  "actionOauth": {
+    "message": "חיבור חשבון"
+  },
+  "actionSensitiveChange": {
+    "message": "ביצוע שינוי רגיש"
+  },
+  "actionNetworkSummary": {
+    "message": "הצגת סיכום חיבורים"
+  },
+  "cmdPanicStop": {
+    "message": "לעצור עכשיו"
+  },
+  "cmdPinToPrompt": {
+    "message": "להשתמש במידע הזה"
+  },
+  "approvalTitle": {
+    "message": "לאפשר את הפעולה הזו?"
+  },
+  "approve": {
+    "message": "אישור"
+  },
+  "deny": {
+    "message": "דחייה"
+  },
+  "grant": {
+    "message": "לאפשר בכרטיסייה הזו"
+  },
+  "site": {
+    "message": "אתר"
+  },
+  "action": {
+    "message": "פעולה"
+  },
+  "recipient": {
+    "message": "נמען"
+  },
+  "change": {
+    "message": "שינוי"
+  },
+  "address": {
+    "message": "כתובת"
+  },
+  "amount": {
+    "message": "סכום"
+  },
+  "statusActive": {
+    "message": "יש הפעלה פעילה בכרטיסייה הזו"
+  },
+  "statusRevoked": {
+    "message": "ההרשאה בוטלה. נדרש אישור ממך כדי להתחיל מחדש."
+  },
+  "statusIdle": {
+    "message": "אין הפעלה בכרטיסייה הזו"
+  },
+  "statusDisconnected": {
+    "message": "החיבור ל-Browsen נותק"
+  },
+  "modeReadOnly": {
+    "message": "קריאה בלבד"
+  },
+  "modeInteractive": {
+    "message": "סיוע אינטראקטיבי"
+  },
+  "shortcutUnassigned": {
+    "message": "לא הוגדר קיצור מקשים"
+  },
+  "statusUnavailable": {
+    "message": "לא ניתן היה לבדוק את המצב"
+  },
+  "sessionsStopped": {
+    "message": "ההפעלות הופסקו"
+  },
+  "stepUnavailable": {
+    "message": "שלב זה אינו זמין. יש לבדוק את המצב הנוכחי לפני ניסיון נוסף."
+  },
+  "changeUnconfirmed": {
+    "message": "לא ניתן היה לאשר את השינוי. יש לפתוח שוב את החלונית ולבדוק אם השינוי בוצע לפני ניסיון נוסף."
+  },
+  "chromeDescription": {
+    "message": "אפשר לעקוב אחר הסיוע של Browsen בדפדפן ולעצור אותו."
+  },
+  "firefoxDescription": {
+    "message": "אפשר לשתף סיכום של מבנה הכרטיסייה שנבחרה עם Browsen במחשב שלך."
+  },
+  "handoverInstructions": {
+    "message": "עכשיו תורך. יש להשלים את השלב הזה וללחוץ על ״המשך״."
+  },
+  "handoverContinue": {
+    "message": "המשך"
+  },
+  "firefoxIntro": {
+    "message": "אפשר לשלוח ל-Browsen במחשב שלך את מספר האזורים הראשיים, הכותרות, הטבלאות והרשימות בכרטיסייה הזו, לצד פרטים טכניים על החיבור."
+  },
+  "firefoxShare": {
+    "message": "שיתוף סיכום"
+  },
+  "firefoxPermissionDenied": {
+    "message": "נדרשת הרשאה לשיתוף. יש לבחור שוב בשיתוף התקציר ולאפשר גישה."
+  },
+  "firefoxDelivered": {
+    "message": "האפליקציה במחשב שלך קיבלה את הסיכום."
+  },
+  "firefoxDeliveryFailed": {
+    "message": "לא ניתן היה לאשר את המסירה. יש לוודא שהגשר המקומי של Browsen מותקן ופועל, ואז לנסות שוב."
+  },
+  "resume": {
+    "message": "חידוש Browsen"
+  },
+  "statusPanicked": {
+    "message": "הופסק. סוכנים לא יכולים לפעול עד שתחדש."
+  },
+  "handoverTitle": {
+    "message": "Browsen צריך את עזרתך"
+  },
+  "handoverDone": {
+    "message": "סיום"
+  },
+  "handoverCancel": {
+    "message": "ביטול"
+  },
+  "handoverSignIn": {
+    "message": "התחבר ואז לחץ על סיום."
+  },
+  "handoverConfirmation": {
+    "message": "בדוק את האישור ואז לחץ על סיום."
+  },
+  "handoverBrowserPrompt": {
+    "message": "ענה לבקשת הדפדפן ואז לחץ על סיום."
+  },
+  "handoverManualStep": {
+    "message": "השלם את השלב הידני ואז לחץ על סיום."
+  },
+  "handoverAgentSays": {
+    "message": "סוכן"
+  },
+  "spacesHeading": {
+    "message": "מרחבי הסוכן"
+  },
+  "closeSpace": {
+    "message": "סגירה"
+  },
+  "runningActions": {
+    "message": "פעולות בביצוע"
+  },
+  "spaceClosed": {
+    "message": "המרחב נסגר"
+  },
+  "closeSpaceLabel": {
+    "message": "סגירת הכרטיסיות במרחב $SPACE$",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      }
+    }
+  },
+  "closeSpaceTabs": {
+    "message": "סגירת הכרטיסיות במרחב הזה"
+  },
+  "closeSpaceConfirm": {
+    "message": "מרחב: $SPACE$. מספר הכרטיסיות שייסגרו: $COUNT$.",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      },
+      "count": {
+        "content": "$2"
+      }
+    }
+  },
+  "firefoxTabUnavailable": {
+    "message": "יש לבחור כרטיסיית אינטרנט רגילה ולהשאיר אותה פתוחה בזמן שיתוף התקציר."
+  }
+}

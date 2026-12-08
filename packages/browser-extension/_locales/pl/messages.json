@@ -1,0 +1,241 @@
+{
+  "permissionLabel": {"message":"Uprawnienia"},
+  "permissionLevel_read_only": {"message":"Tylko odczyt"},
+  "permissionLevel_ask_all": {"message":"Pytaj o wszystko"},
+  "permissionLevel_ask_sensitive": {"message":"Pytaj o wrażliwe kroki"},
+  "permissionLevel_no_ask": {"message":"Nie pytaj"},
+  "permissionTitle": {"message":"Zezwolić na tę czynność?"},
+  "permissionAllow": {"message":"Zezwól"},
+  "permissionCancel": {"message":"Anuluj"},
+  "permissionRequest": {"message":"Agent chce $one$$two$ na $three$.","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
+  "permissionSchedule": {"message":"Zezwolić, aby scenariusz „$one$” uruchamiał się sam, włącznie z wrażliwymi krokami?","placeholders":{"one":{"content":"$1"}}},
+  "permissionAction_click": {"message":"kliknąć"},
+  "permissionAction_fill": {"message":"wypełnić"},
+  "permissionAction_select": {"message":"wybrać opcję"},
+  "permissionAction_choose": {"message":"wybrać jedną z opcji"},
+  "permissionAction_check": {"message":"zmienić pole wyboru"},
+  "permissionAction_press": {"message":"nacisnąć klawisz"},
+  "permissionAction_drag": {"message":"przeciągnąć"},
+  "permissionAction_upload": {"message":"przesłać plik"},
+  "permissionAction_download": {"message":"pobrać"},
+  "permissionAction_goto": {"message":"otworzyć stronę"},
+  "permissionAction_back": {"message":"cofnąć się"},
+  "permissionAction_forward": {"message":"przejść dalej"},
+  "permissionAction_reload": {"message":"przeładować stronę"},
+  "permissionAction_read": {"message":"skopiować klucz"},
+  "logOpen": { "message": "Pokaż dziennik" },
+  "logHeading": { "message": "Dziennik aktywności" },
+  "logDay": { "message": "Dzień" },
+  "logReload": { "message": "Odśwież" },
+  "logTime": { "message": "Godzina" },
+  "logSite": { "message": "Witryna" },
+  "logSummary": { "message": "Co zrobił" },
+  "logOutcome": { "message": "Wynik" },
+  "logPrevious": { "message": "Poprzednia" },
+  "logNext": { "message": "Następna" },
+  "logLoading": { "message": "Wczytywanie dziennika…" },
+  "logEmpty": { "message": "Tego dnia brak aktywności." },
+  "logSuccess": { "message": "Sukces" },
+  "logBefore": { "message": "Przed" },
+  "logAfter": { "message": "Po" },
+  "logUnavailable": { "message": "Nie udało się otworzyć dziennika." },
+  "languageTag": {
+    "message": "pl"
+  },
+  "actionSnapshot": {
+    "message": "Odczytać stronę"
+  },
+  "actionClick": {
+    "message": "Kliknąć element"
+  },
+  "actionFill": {
+    "message": "Wpisać tekst"
+  },
+  "actionFillPii": {
+    "message": "Wprowadzić dane osobowe"
+  },
+  "actionScroll": {
+    "message": "Przewinąć stronę"
+  },
+  "actionNavigate": {
+    "message": "Otworzyć adres"
+  },
+  "actionPayment": {
+    "message": "Dokonać płatności"
+  },
+  "actionSend": {
+    "message": "Wysłać"
+  },
+  "actionOauth": {
+    "message": "Połączyć konto"
+  },
+  "actionSensitiveChange": {
+    "message": "Wprowadzić istotną zmianę"
+  },
+  "actionNetworkSummary": {
+    "message": "Wyświetlić podsumowanie połączeń"
+  },
+  "cmdPanicStop": {
+    "message": "Zatrzymaj teraz"
+  },
+  "cmdPinToPrompt": {
+    "message": "Użyj tej informacji"
+  },
+  "approvalTitle": {
+    "message": "Zezwolić na to działanie?"
+  },
+  "approve": {
+    "message": "Zatwierdź"
+  },
+  "deny": {
+    "message": "Odrzuć"
+  },
+  "grant": {
+    "message": "Zezwól na tej karcie"
+  },
+  "site": {
+    "message": "Witryna"
+  },
+  "action": {
+    "message": "Działanie"
+  },
+  "recipient": {
+    "message": "Odbiorca"
+  },
+  "change": {
+    "message": "Zmiana"
+  },
+  "address": {
+    "message": "Adres"
+  },
+  "amount": {
+    "message": "Kwota"
+  },
+  "statusActive": {
+    "message": "Aktywna sesja na tej karcie"
+  },
+  "statusRevoked": {
+    "message": "Uprawnienie cofnięto. Ponowne rozpoczęcie wymaga Twojej zgody."
+  },
+  "statusIdle": {
+    "message": "Brak sesji na tej karcie"
+  },
+  "statusDisconnected": {
+    "message": "Browsen jest rozłączony"
+  },
+  "modeReadOnly": {
+    "message": "Tylko odczyt"
+  },
+  "modeInteractive": {
+    "message": "Pomoc interaktywna"
+  },
+  "shortcutUnassigned": {
+    "message": "Nie przypisano skrótu"
+  },
+  "statusUnavailable": {
+    "message": "Nie udało się sprawdzić stanu"
+  },
+  "sessionsStopped": {
+    "message": "Sesje zatrzymane"
+  },
+  "stepUnavailable": {
+    "message": "Ten krok jest niedostępny. Sprawdź bieżący stan przed ponowną próbą."
+  },
+  "changeUnconfirmed": {
+    "message": "Nie udało się potwierdzić zmiany. Otwórz ponownie ten panel i sprawdź, czy zmiana została zastosowana, zanim spróbujesz ponownie."
+  },
+  "chromeDescription": {
+    "message": "Nadzoruj i zatrzymuj pomoc Browsen w przeglądarce."
+  },
+  "firefoxDescription": {
+    "message": "Udostępnij podsumowanie struktury wybranej karty aplikacji Browsen na swoim komputerze."
+  },
+  "handoverInstructions": {
+    "message": "Teraz Twoja kolej. Ukończ ten krok i kliknij Kontynuuj."
+  },
+  "handoverContinue": {
+    "message": "Kontynuuj"
+  },
+  "firefoxIntro": {
+    "message": "Wyślij do Browsen na komputerze liczbę głównych sekcji, nagłówków, tabel i list na tej karcie wraz z danymi technicznymi połączenia."
+  },
+  "firefoxShare": {
+    "message": "Udostępnij podsumowanie"
+  },
+  "firefoxPermissionDenied": {
+    "message": "Udostępnianie wymaga uprawnienia. Ponownie wybierz Udostępnij podsumowanie i zezwól na dostęp."
+  },
+  "firefoxDelivered": {
+    "message": "Aplikacja na komputerze otrzymała podsumowanie."
+  },
+  "firefoxDeliveryFailed": {
+    "message": "Nie udało się potwierdzić dostarczenia. Sprawdź, czy lokalny most Browsen jest zainstalowany i działa, po czym spróbuj ponownie."
+  },
+  "resume": {
+    "message": "Wznów Browsen"
+  },
+  "statusPanicked": {
+    "message": "Zatrzymano. Agenci nie mogą działać, dopóki nie wznowisz."
+  },
+  "handoverTitle": {
+    "message": "Browsen potrzebuje Twojej pomocy"
+  },
+  "handoverDone": {
+    "message": "Gotowe"
+  },
+  "handoverCancel": {
+    "message": "Anuluj"
+  },
+  "handoverSignIn": {
+    "message": "Zaloguj się, a potem kliknij Gotowe."
+  },
+  "handoverConfirmation": {
+    "message": "Sprawdź potwierdzenie, a potem kliknij Gotowe."
+  },
+  "handoverBrowserPrompt": {
+    "message": "Odpowiedz na monit przeglądarki, a potem kliknij Gotowe."
+  },
+  "handoverManualStep": {
+    "message": "Wykonaj krok ręczny, a potem kliknij Gotowe."
+  },
+  "handoverAgentSays": {
+    "message": "Agent"
+  },
+  "spacesHeading": {
+    "message": "Przestrzenie agenta"
+  },
+  "closeSpace": {
+    "message": "Zamknij"
+  },
+  "runningActions": {
+    "message": "Działania w toku"
+  },
+  "spaceClosed": {
+    "message": "Przestrzeń została zamknięta"
+  },
+  "closeSpaceLabel": {
+    "message": "Zamknij karty w przestrzeni $SPACE$",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      }
+    }
+  },
+  "closeSpaceTabs": {
+    "message": "Zamknij karty w tej przestrzeni"
+  },
+  "closeSpaceConfirm": {
+    "message": "Przestrzeń: $SPACE$. Liczba kart do zamknięcia: $COUNT$.",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      },
+      "count": {
+        "content": "$2"
+      }
+    }
+  },
+  "firefoxTabUnavailable": {
+    "message": "Wybierz zwykłą kartę internetową i pozostaw ją otwartą podczas udostępniania podsumowania."
+  }
+}

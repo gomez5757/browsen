@@ -1,0 +1,21 @@
+{
+  "name": "@browsen/native-host",
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist", "windows"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@browsen/core-protocol": "^0.1.0",
+    "zod": "^4.0.0"
+  }
+}

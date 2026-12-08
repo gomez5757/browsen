@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "incognito": "not_allowed",
+  "name": "Browsen",
+  "version": "0.12.0",
+  "default_locale": "en",
+  "description": "__MSG_firefoxDescription__",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "permissions": ["activeTab", "scripting", "nativeMessaging"],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Browsen",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "browsen@browsen.dev",
+      "strict_min_version": "160.0",
+      "data_collection_permissions": { "required": ["none"], "optional": ["websiteContent", "technicalAndInteraction"] }
+    }
+  },
+  "content_security_policy": { "extension_pages": "script-src 'self'; object-src 'none'" }
+}

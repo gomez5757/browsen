@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Virtual list of 10,000 rows</title>
+  <style>
+
+    #virtual-list { height: 560px; overflow: auto; border: 1px solid; }
+    #spacer { position: relative; height: 280000px; }
+    [role="row"] { position: absolute; height: 28px; line-height: 28px; width: 100%; }
+    [role="row"]:nth-child(even) { background: #eef; }
+  </style>
+</head>
+<body>
+<h1 id="rows-heading">Customer records</h1>
+<div id="virtual-list" role="grid" aria-labelledby="rows-heading" aria-rowcount="10000" aria-colcount="1" tabindex="0">
+  <div id="spacer" role="presentation"></div>
+</div>
+<script>
+
+  const list = document.querySelector('#virtual-list');
+  const spacer = document.querySelector('#spacer');
+  const total = Number(list.getAttribute('aria-rowcount'));
+  const rowHeight = 28;
+  const windowSize = 25;
+
+  function render() {
+    const first = Math.min(Math.floor(list.scrollTop / rowHeight), total - windowSize);
+    const rows = Array.from({ length: windowSize }, (_, offset) => {
+      const index = first + offset;
+      const row = document.createElement('div');
+      row.setAttribute('role', 'row');
+      row.setAttribute('aria-rowindex', index + 1);
+      row.style.top = (index * rowHeight) + 'px';
+      const cell = document.createElement('div');
+      cell.setAttribute('role', 'gridcell');
+      cell.textContent = 'Row ' + String(index + 1).padStart(5, '0');
+      row.append(cell);
+      return row;
+    });
+    spacer.replaceChildren(...rows);
+  }
+
+  list.addEventListener('scroll', render);
+  render();
+</script>
+</body>
+</html>

@@ -1,0 +1,241 @@
+{
+  "permissionLabel": {"message":"Berechtigungen"},
+  "permissionLevel_read_only": {"message":"Nur lesen"},
+  "permissionLevel_ask_all": {"message":"Bei allem nachfragen"},
+  "permissionLevel_ask_sensitive": {"message":"Bei heiklen Schritten nachfragen"},
+  "permissionLevel_no_ask": {"message":"Nicht nachfragen"},
+  "permissionTitle": {"message":"Diese Aktion erlauben?"},
+  "permissionAllow": {"message":"Erlauben"},
+  "permissionCancel": {"message":"Abbrechen"},
+  "permissionRequest": {"message":"Der Agent möchte auf $three$ $one$$two$.","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
+  "permissionSchedule": {"message":"Darf das Rezept „$one$“ selbstständig laufen, auch mit seinen heiklen Schritten?","placeholders":{"one":{"content":"$1"}}},
+  "permissionAction_click": {"message":"klicken"},
+  "permissionAction_fill": {"message":"ausfüllen"},
+  "permissionAction_select": {"message":"eine Option auswählen"},
+  "permissionAction_choose": {"message":"eine Option wählen"},
+  "permissionAction_check": {"message":"ein Kontrollkästchen ändern"},
+  "permissionAction_press": {"message":"eine Taste drücken"},
+  "permissionAction_drag": {"message":"ziehen"},
+  "permissionAction_upload": {"message":"eine Datei hochladen"},
+  "permissionAction_download": {"message":"herunterladen"},
+  "permissionAction_goto": {"message":"eine Seite öffnen"},
+  "permissionAction_back": {"message":"zurückgehen"},
+  "permissionAction_forward": {"message":"vorwärtsgehen"},
+  "permissionAction_reload": {"message":"die Seite neu laden"},
+  "permissionAction_read": {"message":"einen Schlüssel kopieren"},
+  "logOpen": { "message": "Protokoll anzeigen" },
+  "logHeading": { "message": "Aktivitätsprotokoll" },
+  "logDay": { "message": "Tag" },
+  "logReload": { "message": "Aktualisieren" },
+  "logTime": { "message": "Uhrzeit" },
+  "logSite": { "message": "Website" },
+  "logSummary": { "message": "Was er getan hat" },
+  "logOutcome": { "message": "Ergebnis" },
+  "logPrevious": { "message": "Zurück" },
+  "logNext": { "message": "Weiter" },
+  "logLoading": { "message": "Protokoll wird geladen…" },
+  "logEmpty": { "message": "An diesem Tag gab es keine Aktivität." },
+  "logSuccess": { "message": "Erfolgreich" },
+  "logBefore": { "message": "Vorher" },
+  "logAfter": { "message": "Nachher" },
+  "logUnavailable": { "message": "Das Protokoll konnte nicht geöffnet werden." },
+  "languageTag": {
+    "message": "de"
+  },
+  "actionSnapshot": {
+    "message": "Seite lesen"
+  },
+  "actionClick": {
+    "message": "Auf ein Element klicken"
+  },
+  "actionFill": {
+    "message": "Text eingeben"
+  },
+  "actionFillPii": {
+    "message": "Persönliche Daten eingeben"
+  },
+  "actionScroll": {
+    "message": "Seite scrollen"
+  },
+  "actionNavigate": {
+    "message": "Adresse öffnen"
+  },
+  "actionPayment": {
+    "message": "Zahlung tätigen"
+  },
+  "actionSend": {
+    "message": "Senden"
+  },
+  "actionOauth": {
+    "message": "Konto verknüpfen"
+  },
+  "actionSensitiveChange": {
+    "message": "Eine sensible Änderung vornehmen"
+  },
+  "actionNetworkSummary": {
+    "message": "Eine Übersicht der Verbindungen anzeigen"
+  },
+  "cmdPanicStop": {
+    "message": "Jetzt stoppen"
+  },
+  "cmdPinToPrompt": {
+    "message": "Diese Information verwenden"
+  },
+  "approvalTitle": {
+    "message": "Diese Aktion erlauben?"
+  },
+  "approve": {
+    "message": "Genehmigen"
+  },
+  "deny": {
+    "message": "Ablehnen"
+  },
+  "grant": {
+    "message": "In diesem Tab erlauben"
+  },
+  "site": {
+    "message": "Website"
+  },
+  "action": {
+    "message": "Aktion"
+  },
+  "recipient": {
+    "message": "Empfänger"
+  },
+  "change": {
+    "message": "Änderung"
+  },
+  "address": {
+    "message": "Adresse"
+  },
+  "amount": {
+    "message": "Betrag"
+  },
+  "statusActive": {
+    "message": "Aktive Sitzung in diesem Tab"
+  },
+  "statusRevoked": {
+    "message": "Berechtigung widerrufen. Zum Neustart ist deine Zustimmung erforderlich."
+  },
+  "statusIdle": {
+    "message": "Keine Sitzung in diesem Tab"
+  },
+  "statusDisconnected": {
+    "message": "Browsen ist nicht verbunden"
+  },
+  "modeReadOnly": {
+    "message": "Nur lesen"
+  },
+  "modeInteractive": {
+    "message": "Interaktive Unterstützung"
+  },
+  "shortcutUnassigned": {
+    "message": "Kein Tastenkürzel festgelegt"
+  },
+  "statusUnavailable": {
+    "message": "Status konnte nicht abgerufen werden"
+  },
+  "sessionsStopped": {
+    "message": "Sitzungen gestoppt"
+  },
+  "stepUnavailable": {
+    "message": "Dieser Schritt ist nicht verfügbar. Prüfen Sie vor einem erneuten Versuch den aktuellen Status."
+  },
+  "changeUnconfirmed": {
+    "message": "Die Änderung konnte nicht bestätigt werden. Öffnen Sie dieses Fenster erneut und prüfen Sie vor einem weiteren Versuch, ob sie durchgeführt wurde."
+  },
+  "chromeDescription": {
+    "message": "Überwache und stoppe die Unterstützung von Browsen im Browser."
+  },
+  "firefoxDescription": {
+    "message": "Teile eine Übersicht über den Aufbau des ausgewählten Tabs mit Browsen auf deinem Computer."
+  },
+  "handoverInstructions": {
+    "message": "Du bist dran: Schließe diesen Schritt ab und klicke auf Weiter."
+  },
+  "handoverContinue": {
+    "message": "Weiter"
+  },
+  "firefoxIntro": {
+    "message": "Sende Browsen auf deinem Computer die Anzahl der Hauptabschnitte, Überschriften, Tabellen und Listen in diesem Tab sowie technische Verbindungsdaten."
+  },
+  "firefoxShare": {
+    "message": "Übersicht teilen"
+  },
+  "firefoxPermissionDenied": {
+    "message": "Zum Teilen ist eine Berechtigung erforderlich. Wählen Sie erneut „Zusammenfassung teilen“ und erlauben Sie den Zugriff."
+  },
+  "firefoxDelivered": {
+    "message": "Die App auf deinem Computer hat die Übersicht erhalten."
+  },
+  "firefoxDeliveryFailed": {
+    "message": "Die Zustellung konnte nicht bestätigt werden. Prüfen Sie, ob die lokale Browsen-Brücke installiert und gestartet ist, und versuchen Sie es erneut."
+  },
+  "resume": {
+    "message": "Browsen fortsetzen"
+  },
+  "statusPanicked": {
+    "message": "Gestoppt. Agenten können nichts tun, bis du fortsetzt."
+  },
+  "handoverTitle": {
+    "message": "Browsen braucht deine Hilfe"
+  },
+  "handoverDone": {
+    "message": "Fertig"
+  },
+  "handoverCancel": {
+    "message": "Abbrechen"
+  },
+  "handoverSignIn": {
+    "message": "Melde dich an und klicke dann auf Fertig."
+  },
+  "handoverConfirmation": {
+    "message": "Prüfe die Bestätigung und klicke dann auf Fertig."
+  },
+  "handoverBrowserPrompt": {
+    "message": "Beantworte die Browser-Abfrage und klicke dann auf Fertig."
+  },
+  "handoverManualStep": {
+    "message": "Erledige den manuellen Schritt und klicke dann auf Fertig."
+  },
+  "handoverAgentSays": {
+    "message": "Agent"
+  },
+  "spacesHeading": {
+    "message": "Bereiche des Agenten"
+  },
+  "closeSpace": {
+    "message": "Schließen"
+  },
+  "runningActions": {
+    "message": "Laufende Aktionen"
+  },
+  "spaceClosed": {
+    "message": "Bereich geschlossen"
+  },
+  "closeSpaceLabel": {
+    "message": "Tabs im Bereich $SPACE$ schließen",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      }
+    }
+  },
+  "closeSpaceTabs": {
+    "message": "Tabs in diesem Bereich schließen"
+  },
+  "closeSpaceConfirm": {
+    "message": "Bereich: $SPACE$. Zu schließende Tabs: $COUNT$.",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      },
+      "count": {
+        "content": "$2"
+      }
+    }
+  },
+  "firefoxTabUnavailable": {
+    "message": "Wählen Sie einen normalen Webtab aus und lassen Sie ihn beim Teilen der Zusammenfassung geöffnet."
+  }
+}

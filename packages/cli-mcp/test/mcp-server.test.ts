@@ -1,0 +1,590 @@
+import { describe, expect, it, vi } from 'vitest';
+import fc from 'fast-check';
+import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
+import { PassThrough } from 'node:stream';
+import { createMcpServer, serveStdio } from '../src/mcp-server.js';
+import { findTool } from '../src/tools.js';
+
+const readTools = [
+  'browsen_tabs', 'browsen_spaces', 'browsen_tree', 'browsen_read', 'browsen_timings', 'browsen_screenshot', 'browsen_diagnostics',
+  'browsen_snapshot', 'browsen_state_peek', 'browsen_extract_table', 'browsen_extract_fields',
+  'browsen_query', 'browsen_page_cursor', 'browsen_reconcile_preview', 'browsen_wait_settled',
+];
+
+it('validates named field selectors and their limit in strict_read', () => {
+  const tool = findTool('strict_read', 'browsen_extract_fields');
+  expect(tool?.readOnly).toBe(true);
+  const schema = tool!.spec[1];
+  const fields = Object.fromEntries(Array.from({ length: 30 }, (_, index) =>
+    [`field${index}`, { label: 'Total', type: 'amount' }]));
+  expect(schema.safeParse({ tabId: 7, fields }).success).toBe(true);
+  expect(schema.safeParse({ tabId: 7, fields: {
+    date: { label: 'Fecha', type: 'date', required: true }, total: { ref: 'e3', type: 'amount' },
+  } }).success).toBe(true);
+  for (const badFields of [
+    { ...fields, extra: { ref: 'e3', type: 'amount' } }, { x: { type: 'text' } },
+    { x: { label: 'Total', ref: 'e3', type: 'text' } }, { x: { label: '   ', type: 'text' } },
+    { x: { label: 'Total', type: 'number' } },
+  ]) expect(schema.safeParse({ tabId: 7, fields: badFields }).success).toBe(false);
+  expect(schema.safeParse({ fields }).success).toBe(false);
+});
+const interactiveTools = [
+  'browsen_open', 'browsen_run', 'browsen_space_close', 'browsen_tab_close', 'browsen_act', 'browsen_batch_act', 'browsen_fetch_in_session',
+  'browsen_handover', 'browsen_download_watch', 'browsen_upload_local', 'browsen_recipe_run',
+];
+
+type Server = ReturnType<typeof createMcpServer>;
+const rpc = (server: Server, method: string, params?: unknown) =>
+  server.handleLine(JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }));
+const initialize = (server: Server, protocolVersion: string) =>
+  rpc(server, 'initialize', { protocolVersion, capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+
+async function ready(server: Server) {
+  await initialize(server, '2025-11-25');
+  expect(await server.handleLine('{"jsonrpc":"2.0","method":"notifications/initialized"}')).toBeUndefined();
+  return server;
+}
+
+describe('MCP', () => {
+  it('reports the package version and validates request IDs in JSON-RPC batches', async () => {
+    const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+    const server = createMcpServer();
+    expect(await initialize(server, '2025-11-25')).toMatchObject({ result: { serverInfo: { name: 'browsen', version } } });
+    expect(await server.handleLine('[]')).toMatchObject({ error: { code: -32600 } });
+    expect(await server.handleLine('[{"jsonrpc":"2.0","method":"notifications/initialized"}]')).toBeUndefined();
+    expect(await server.handleLine('['
+      + '{"jsonrpc":"2.0","method":"ping","id":"ping"},'
+      + '{"jsonrpc":"2.0","method":"ping","id":1.5},'
+      + '{"jsonrpc":"2.0","method":"ping","id":9007199254740993},'
+      + '{"jsonrpc":"2.0","method":"ping","id":1e999},'
+      + '{"jsonrpc":"2.0","method":"ping","i\\u0064":9007199254740991.1},'
+      + '{"jsonrpc":"2.0","method":"ping","id":1e-999},'
+      + '{"jsonrpc":"2.0","method":"ping","id":90071992547409910e-1},'
+      + '{"jsonrpc":"2.0","method":"ping","id":2.0,"params":{"id":1e-999}},'
+      + '{"jsonrpc":"2.0","method":"notifications/ignored"}]')).toMatchObject([
+      { id: 'ping', result: {} },
+      { id: null, error: { code: -32600 } },
+      { id: null, error: { code: -32600 } },
+      { id: null, error: { code: -32600 } },
+      { id: null, error: { code: -32600 } },
+      { id: null, error: { code: -32600 } },
+      { id: 9007199254740991, result: {} },
+      { id: 2, result: {} },
+    ]);
+  });
+
+  it('serves ping and cancellation through stdio while a tool is pending', async () => {
+    let activeSignal: AbortSignal | undefined;
+    const execute = vi.fn((_name, _args, _mode, signal?: AbortSignal) => {
+      activeSignal = signal;
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(new Error('CANCELLED')), { once: true });
+      });
+    });
+    const server = await ready(createMcpServer('strict_read', { execute }));
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const replies: unknown[] = [];
+    output.on('data', chunk => replies.push(JSON.parse(chunk.toString())));
+    const serving = serveStdio(server, input, output);
+    const send = (message: object) => input.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
+    const ping = once(output, 'data');
+    send({ id: 2, method: 'tools/call', params: { name: 'browsen_tree', arguments: { tabId: 7 } } });
+    send({ id: 3, method: 'ping' });
+    await ping;
+    expect(activeSignal?.aborted).toBe(false);
+    const invalidCancellation = '{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2.0000000000000001}}';
+    await server.handleLine(invalidCancellation);
+    expect(activeSignal?.aborted).toBe(false);
+    send({ method: 'notifications/cancelled', params: { requestId: 2 } });
+    input.end();
+    await serving;
+    expect(activeSignal?.aborted).toBe(true);
+    expect(replies).toEqual([{ jsonrpc: '2.0', id: 3, result: {} }]);
+  });
+
+  it('stops pending tool calls when the client closes its input', async () => {
+    let activeSignal: AbortSignal | undefined;
+    const execute = vi.fn((_name, _args, _mode, signal?: AbortSignal) => {
+      activeSignal = signal;
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(new Error('CANCELLED')), { once: true });
+      });
+    });
+    const server = await ready(createMcpServer('strict_read', { execute }));
+    const input = new PassThrough();
+    const serving = serveStdio(server, input, new PassThrough());
+    input.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'browsen_tree', arguments: { tabId: 7 } } }) + String.fromCharCode(10));
+    await vi.waitFor(() => expect(execute).toHaveBeenCalled());
+    input.end();
+    await serving;
+    expect(activeSignal?.aborted).toBe(true);
+  });
+
+  it('preserves partial execution errors without structured content while keeping page metadata', async () => {
+    const result = { ok: false, results: [{ ok: true }, { ok: false, error: 'NOT_CLICKABLE' }] };
+    const server = await ready(createMcpServer('interactive', { execute: vi.fn().mockResolvedValue(result) }));
+    const reply = await rpc(server, 'tools/call', {
+      name: 'browsen_run', arguments: { tabId: 7, steps: [{ do: 'tree' }] },
+    });
+    expect(reply).toMatchObject({ result: {
+      content: [{ type: 'text', text: JSON.stringify(result) }],
+      isError: true, _meta: { untrustedPageContent: true },
+    } });
+    expect((reply as { result: object }).result).not.toHaveProperty('structuredContent');
+  });
+
+  it('marks a wait timeout as an error while preserving the returned steps and results', async () => {
+    const result = { ok: false, error: 'WAIT_TIMEOUT', steps: [{ do: 'wait' }], results: [{ ok: false }] };
+    const server = await ready(createMcpServer('strict_read', { execute: vi.fn().mockResolvedValue(result) }));
+    const reply = await rpc(server, 'tools/call', {
+      name: 'browsen_wait_settled', arguments: { tabId: 7, text: 'Ready' },
+    });
+    expect(reply).toMatchObject({ result: {
+      content: [{ type: 'text', text: JSON.stringify(result) }],
+      isError: true, _meta: { untrustedPageContent: true },
+    } });
+    expect((reply as { result: object }).result).not.toHaveProperty('structuredContent');
+  });
+
+  it('negotiates supported versions and offers a supported fallback', async () => {
+    expect(await initialize(createMcpServer(), '2024-11-05')).toMatchObject({ result: { protocolVersion: '2024-11-05' } });
+    expect(await initialize(createMcpServer(), '2099-01-01')).toMatchObject({ result: { protocolVersion: '2025-11-25' } });
+    expect(await rpc(createMcpServer(), 'tools/list')).toMatchObject({ error: { code: -32002 } });
+  });
+
+  it('only offers a supported version for arbitrary client versions', async () => {
+    const supported = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
+    await fc.assert(fc.asyncProperty(fc.oneof(fc.string(), fc.constantFrom(...supported)), async version => {
+      expect(await initialize(createMcpServer(), version)).toMatchObject({
+        result: { protocolVersion: supported.includes(version) ? version : supported[0] },
+      });
+    }));
+  });
+
+  it('does not leak raw backend errors to the MCP client', async () => {
+    const execute = vi.fn().mockRejectedValue(new Error('private-canary'));
+    const server = await ready(createMcpServer('strict_read', { execute }));
+    const reply = await rpc(server, 'tools/call', { name: 'browsen_snapshot', arguments: { tabId: 7 } });
+    expect(reply).toMatchObject({ result: { isError: true } });
+    expect(JSON.stringify(reply)).not.toContain('private-canary');
+    expect(execute).toHaveBeenCalledExactlyOnceWith('browsen_snapshot', { tabId: 7 }, 'strict_read', expect.any(AbortSignal));
+  });
+
+  it('reports bridge error codes and validates live tool steps before forwarding', async () => {
+    const execute = vi.fn().mockRejectedValueOnce(new Error('REF_UNKNOWN')).mockResolvedValue({ ok: true });
+    const server = await ready(createMcpServer('interactive', { execute }));
+    const failed = await rpc(server, 'tools/call', { name: 'browsen_tree', arguments: { tabId: 7 } });
+    expect(JSON.stringify(failed)).toContain('REF_UNKNOWN');
+    expect(await rpc(server, 'tools/call', { name: 'browsen_run', arguments: { tabId: 7, steps: [{ do: 'eval', code: 'x' }] } }))
+      .toMatchObject({ result: { isError: true } });
+    for (const step of [{ do: 'fill', ref: 'e3' }, { do: 'click' }, { do: 'tree', extra: 1 }, { do: 'drag', ref: 'e3' }]) {
+      expect(await rpc(server, 'tools/call', { name: 'browsen_act', arguments: { tabId: 7, step } }))
+        .toMatchObject({ result: { isError: true } });
+    }
+    await rpc(server, 'tools/call', { name: 'browsen_run', arguments: { tabId: 7, browser: 'chrome', steps: [{ do: 'click', ref: 'e3' }] } });
+    expect(execute).toHaveBeenLastCalledWith('browsen_run', { tabId: 7, browser: 'chrome', steps: [{ do: 'click', ref: 'e3' }] }, 'interactive', expect.any(AbortSignal));
+    expect(execute).toHaveBeenCalledTimes(2);
+  });
+
+  it('forwards a filtered and scoped tree diff request in strict_read', async () => {
+    const execute = vi.fn().mockResolvedValue({ text: '+ [e1] button "Continue"' });
+    const server = await ready(createMcpServer('strict_read', { execute }));
+    const args = { tabId: 7, diff: true, interactiveOnly: true, filter: 'Continue', scope: 'e1' };
+
+    expect(await rpc(server, 'tools/call', { name: 'browsen_tree', arguments: args }))
+      .toMatchObject({ result: { content: [{ type: 'text', text: JSON.stringify({ text: '+ [e1] button "Continue"' }) }] } });
+    expect(execute).toHaveBeenCalledExactlyOnceWith('browsen_tree', args, 'strict_read', expect.any(AbortSignal));
+  });
+
+  it('forwards reading options in strict_read and brings the article length into range', async () => {
+    const article = { text: 'Article content', wordCount: 2, truncated: false };
+    const execute = vi.fn().mockResolvedValue(article);
+    const server = await ready(createMcpServer('strict_read', { execute }));
+    const name = 'browsen_read';
+    const args = { tabId: 7, maxChars: 50_000, scope: 'e1', includeLinks: false, browser: 'brave' };
+    const reply = await rpc(server, 'tools/call', { name, arguments: args });
+    expect(reply).toMatchObject({ result: { content: [{ type: 'text', text: JSON.stringify({ text: 'Article content' }) }],
+      _meta: { untrustedPageContent: true } } });
+    expect((reply as { result: object }).result).not.toHaveProperty('structuredContent');
+    // Limits are not in the wire schema, so an out-of-range length is clamped instead of refused.
+    for (const [asked, sent] of [[100, 500], [50_001, 50_000]]) {
+      expect(await rpc(server, 'tools/call', { name, arguments: { ...args, maxChars: asked } })).not.toMatchObject({ result: { isError: true } });
+      expect(execute).toHaveBeenLastCalledWith(name, { ...args, maxChars: sent }, 'strict_read', expect.any(AbortSignal));
+    }
+    expect(execute).toHaveBeenNthCalledWith(1, name, args, 'strict_read', expect.any(AbortSignal));
+    const { tabId } = args;
+    await rpc(server, 'tools/call', { name, arguments: { tabId, search: '  Released ' } });
+    expect(execute).toHaveBeenLastCalledWith(name, { tabId, search: 'Released' }, 'strict_read', expect.any(AbortSignal));
+    const wrong = await rpc(server, 'tools/call', { name, arguments: { tabId, scope: 7 } });
+    expect(wrong).toMatchObject({ result: { isError: true, content: [{ text: expect.stringMatching(/^Invalid tool arguments \(scope: /) }] } });
+  });
+
+  it('forwards both new wait conditions in strict_read and rejects invalid ones', async () => {
+    const execute = vi.fn().mockResolvedValue({ ok: true });
+    const server = await ready(createMcpServer('strict_read', { execute }));
+    const name = 'browsen_wait_settled';
+    const tabId = 7;
+    const conditions = [{ find: { role: 'button', name: 'Ready', exact: true, nth: 0 } }, { urlContains: '/ready' }];
+    for (const condition of conditions) {
+      expect(await rpc(server, 'tools/call', { name, arguments: { tabId, ...condition } }))
+        .toMatchObject({ result: { content: [{ type: 'text', text: '{"ok":true}' }] } });
+    }
+    for (const condition of [{ find: { name: '' } }, { urlContains: '' }]) {
+      expect(await rpc(server, 'tools/call', { name, arguments: { tabId, ...condition } })).toMatchObject({ result: { isError: true } });
+    }
+    expect(execute.mock.calls).toEqual(conditions.map(condition => [name, { tabId, ...condition }, 'strict_read', expect.any(AbortSignal)]));
+  });
+
+  it('advertises and accepts snapshot arguments with either a tab ID or a document target', async () => {
+    const execute = vi.fn().mockResolvedValue({ text: 'Ready' });
+    const server = await ready(createMcpServer('strict_read', { execute }));
+    const name = 'browsen_snapshot';
+    const target = { document: { tabId: 7, profileId: 'p', frameId: 0, documentId: 'd', generation: 1 },
+      origin: 'https://portal.example.test' };
+    expect(await rpc(server, 'tools/list')).toMatchObject({ result: { tools: expect.arrayContaining([expect.objectContaining({
+      name, inputSchema: expect.objectContaining({
+        type: 'object', additionalProperties: false,
+        properties: expect.objectContaining({
+          tabId: expect.objectContaining({ type: 'integer', minimum: 0 }),
+          target: expect.objectContaining({ type: 'object', required: ['document', 'origin'] }),
+          browser: expect.objectContaining({ enum: ['chrome', 'brave', 'edge', 'firefox'] }),
+          scope: expect.objectContaining({ type: 'string' }),
+          tokenBudget: expect.objectContaining({ type: 'integer' }),
+        }),
+        anyOf: [{ required: ['tabId'] }, { required: ['target'] }],
+      }),
+      description: expect.any(String), annotations: { readOnlyHint: true },
+    })]) } });
+
+    const inputs = [{ tabId: 0 }, { target, browser: 'brave', scope: 'heading', tokenBudget: 600 }];
+    for (const args of inputs) {
+      expect(await rpc(server, 'tools/call', { name, arguments: args }))
+        .toMatchObject({ result: { content: [{ type: 'text', text: '{"text":"Ready"}' }] } });
+    }
+    expect(await rpc(server, 'tools/call', { name, arguments: { browser: 'chrome' } })).toMatchObject({
+      result: { isError: true, content: [{ type: 'text', text: 'Provide tabId or target.document.tabId.' }] },
+    });
+    expect(await rpc(server, 'tools/call', { name, arguments: { tabId: 9, target } })).toMatchObject({
+      result: { isError: true, content: [{ type: 'text', text: 'tabId and target.document.tabId must match.' }] },
+    });
+    expect(execute.mock.calls).toEqual(inputs.map(args => [name, args, 'strict_read', expect.any(AbortSignal)]));
+  });
+
+  it.each([
+    ['browsen_run', { tabId: 7, steps: [
+      { do: 'click', ref: 'e3', button: 'right' },
+      { do: 'click', ref: 'e4', double: true },
+      { do: 'drag', ref: 'e5', toFind: { role: 'list', name: 'Done' }, steps: 8 },
+    ] }],
+    ['browsen_act', { tabId: 7, step: { do: 'drag', find: { name: 'Task' }, toRef: 'e6' } }],
+    ['browsen_act', { tabId: 7, step: { do: 'click', ref: 'e4', button: 'left', double: true, clickCount: 2 } }],
+    ['browsen_batch_act', { tabId: 7, steps: [{ do: 'drag', ref: 'e5', toRef: 'e6' }] }],
+    ['browsen_run', { tabId: 7, steps: [
+      { do: 'back' }, { do: 'forward' }, { do: 'reload', ignoreCache: true },
+      { do: 'wait', urlContains: '/ready' }, { do: 'wait', find: { name: 'Ready' } },
+      { do: 'wait', find: { name: 'Ready' }, state: 'disabled', valueContains: 'Ready' },
+      { do: 'wait', ref: 'e4', state: 'hidden', timeoutMs: 3000 },
+      { do: 'choose', find: { role: 'combobox', name: 'City' }, option: 'York' },
+      { do: 'pdf', name: 'Report' },
+      { do: 'download', ref: 'e4', saveAs: 'Extract', nameContains: 'export' },
+    ] }],
+  ])('forwards step options through %s', async (name, args) => {
+    const execute = vi.fn().mockResolvedValue({ ok: true });
+    const server = await ready(createMcpServer('interactive', { execute }));
+
+    expect(await rpc(server, 'tools/call', { name, arguments: args }))
+      .toMatchObject({ result: { content: [{ type: 'text', text: '{"ok":true}' }] } });
+    expect(execute).toHaveBeenCalledExactlyOnceWith(name, args, 'interactive', expect.any(AbortSignal));
+  });
+
+  it('returns screenshots as MCP images with separate metadata and enables masking by default', async () => {
+    const data = 'iVBORw0KGgo=';
+    const mimeType = 'image/png';
+    const metadata = { tabId: 7, url: 'https://portal.example.test/?token=[REDACTED]', bytes: 123, width: 800, height: 600, annotatedCount: 2 };
+    const execute = vi.fn().mockResolvedValue({ data, mimeType, ...metadata });
+    const server = await ready(createMcpServer('strict_read', { execute }));
+    const args = { tabId: 7, format: 'png', find: { role: 'img', name: 'Chart', exact: true }, annotate: true };
+
+    expect(await rpc(server, 'tools/call', { name: 'browsen_screenshot', arguments: args })).toEqual({
+      jsonrpc: '2.0', id: 1, result: { _meta: { untrustedPageContent: true }, content: [
+        { type: 'image', data, mimeType },
+        { type: 'text', text: JSON.stringify({ url: metadata.url, width: 800, height: 600, annotatedCount: 2 }) },
+      ] },
+    });
+    expect(execute).toHaveBeenCalledExactlyOnceWith('browsen_screenshot', { ...args, maskSensitive: true }, 'strict_read', expect.any(AbortSignal));
+  });
+
+  it.each(['strict_read', 'interactive'] as const)('forwards explicit screenshot masking to the daemon in %s', async mode => {
+    const execute = mode === 'strict_read'
+      ? vi.fn().mockRejectedValue(new Error('ACTION_NOT_ALLOWED'))
+      : vi.fn().mockResolvedValue({ annotatedCount: 2 });
+    const server = await ready(createMcpServer(mode, { execute }));
+    const name = 'browsen_screenshot';
+    const args = { tabId: 7, annotate: true, maskSensitive: false };
+
+    const result = mode === 'strict_read'
+      ? { isError: true, content: [{ type: 'text', text: 'ACTION_NOT_ALLOWED.' }] }
+      : { content: [{ type: 'text', text: '{"annotatedCount":2}' }] };
+    expect(await rpc(server, 'tools/call', { name, arguments: args })).toMatchObject({ result });
+    expect(execute).toHaveBeenCalledExactlyOnceWith(name, args, mode, expect.any(AbortSignal));
+  });
+
+  it('forwards a single-tab close in interactive mode and validates its tab ID', async () => {
+    const closed = { tabId: 7, closed: true };
+    const execute = vi.fn().mockResolvedValue(closed);
+    const server = await ready(createMcpServer('interactive', { execute }));
+    const name = 'browsen_tab_close';
+    const args = { tabId: 7, browser: 'brave' };
+    expect(await rpc(server, 'tools/call', { name, arguments: args }))
+      .toMatchObject({ result: { content: [{ type: 'text', text: JSON.stringify(closed) }] } });
+    expect(await rpc(server, 'tools/call', { name, arguments: { ...args, tabId: -1 } })).toMatchObject({ result: { isError: true } });
+    expect(execute).toHaveBeenCalledExactlyOnceWith(name, args, 'interactive', expect.any(AbortSignal));
+  });
+
+  it('accepts diagnostics in strict_read and brings the collection limits into range', async () => {
+    const diagnostics = { errors: ['Request failed for [REDACTED]'] };
+    const execute = vi.fn().mockResolvedValue(diagnostics);
+    const server = await ready(createMcpServer('strict_read', { execute }));
+    const name = 'browsen_diagnostics';
+    const args = { tabId: 7, listenMs: 1000, slowMs: 500, limit: 10, includeWarnings: true, browser: 'brave' };
+
+    expect(await rpc(server, 'tools/call', { name, arguments: args }))
+      .toMatchObject({ result: { content: [{ type: 'text', text: JSON.stringify(diagnostics) }] } });
+    await rpc(server, 'tools/call', { name, arguments: { ...args, listenMs: 5001 } });
+    expect(execute).toHaveBeenLastCalledWith(name, { ...args, listenMs: 5000 }, 'strict_read', expect.any(AbortSignal));
+    expect(execute).toHaveBeenCalledTimes(2);
+  });
+
+  it('forwards string and object dialog policies in browsen_run steps', async () => {
+    const execute = vi.fn().mockResolvedValue({ ok: true });
+    const server = await ready(createMcpServer('interactive', { execute }));
+    const args = { tabId: 7, steps: [
+      { do: 'click', ref: 'e3', dialog: 'accept' },
+      { do: 'click', ref: 'e4', dialog: { action: 'accept', promptText: 'ok' } },
+    ] };
+
+    expect(await rpc(server, 'tools/call', { name: 'browsen_run', arguments: args }))
+      .toMatchObject({ result: { content: [{ type: 'text', text: '{"ok":true}' }] } });
+    expect(execute).toHaveBeenCalledExactlyOnceWith('browsen_run', args, 'interactive', expect.any(AbortSignal));
+  });
+
+  it('forwards secret step fields and keeps secret summaries in compact replies', async () => {
+    const envFile = 'C:\\Users\\ana\\proyecto\\.env';
+    const reply = { ok: true, results: [{ step: 0, do: 'read', ok: true, secret: { name: 'API_KEY', envFile, length: 40, starts: 'sk-p' } }],
+      account: { username: 'ana', savedIn: ['browsen_vault'] } };
+    const execute = vi.fn().mockResolvedValue(reply);
+    const server = await ready(createMcpServer('interactive', { execute }));
+    const args = { tabId: 7, steps: [
+      { do: 'read', ref: 'e1', saveSecret: { name: 'API_KEY', envFile } },
+      { do: 'click', ref: 'e2', saveSecret: { name: 'API_KEY', envFile } },
+      { do: 'fill', ref: 'e3', fromEnv: { name: 'API_KEY', envFile } },
+      { do: 'fill', ref: 'e4', newPassword: { username: 'ana', length: 32, symbols: false } },
+      { do: 'fill', ref: 'e5', samePassword: true },
+    ] };
+    const result = await rpc(server, 'tools/call', { name: 'browsen_run', arguments: args }) as { result: { content: { text: string }[] } };
+    expect(JSON.parse(result.result.content[0]!.text)).toEqual(reply);
+    expect(execute).toHaveBeenCalledExactlyOnceWith('browsen_run', args, 'interactive', expect.any(AbortSignal));
+    for (const step of [
+      { do: 'fill', ref: 'e1', saveSecret: { name: 'API_KEY', envFile } },
+      { do: 'fill', ref: 'e1', value: 'x', fromEnv: { name: 'API_KEY', envFile } },
+      { do: 'fill', ref: 'e1', samePassword: false },
+      { do: 'fill', ref: 'e1', newPassword: { username: 'ana', length: 8 } },
+      { do: 'read', ref: 'e1', saveSecret: { name: 'api_key', envFile } },
+      { do: 'press', key: 'Enter', saveSecret: { name: 'API_KEY', envFile } },
+    ]) {
+      expect(await rpc(server, 'tools/call', { name: 'browsen_run', arguments: { tabId: 7, steps: [step] } }))
+        .toMatchObject({ result: { isError: true } });
+    }
+    expect(execute).toHaveBeenCalledOnce();
+  });
+
+  it('rejects invalid browsen_run dialog policies before forwarding', async () => {
+    const execute = vi.fn();
+    const server = await ready(createMcpServer('interactive', { execute }));
+
+    for (const dialog of ['ignore', { action: 'other' }, { action: 'accept', extra: 1 }, { action: 'accept', promptText: 'x'.repeat(1001) }]) {
+      expect(await rpc(server, 'tools/call', {
+        name: 'browsen_run', arguments: { tabId: 7, steps: [{ do: 'click', ref: 'e3', dialog }] },
+      })).toMatchObject({ result: { isError: true } });
+    }
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it('advertises exactly the read-only tools and rejects every other tool before dispatch', async () => {
+    const execute = vi.fn();
+    const server = await ready(createMcpServer('strict_read', { execute }));
+    expect(await rpc(server, 'tools/list')).toMatchObject({ result: { tools: readTools.map(name => ({
+      name, annotations: { readOnlyHint: true }, inputSchema: { type: 'object' },
+    })) } });
+    for (const name of [...interactiveTools, 'browsen_click', 'browsen_type', 'browsen_navigate', 'browsen_fetch', 'browsen_eval', 'browsen_raw_cdp', 'constructor']) {
+      expect(await rpc(server, 'tools/call', { name })).toMatchObject({ error: { code: -32602 } });
+    }
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it('publishes compact tool schemas without verbose outputSchema bloat and compacts all-ok runs', async () => {
+    const readServer = await ready(createMcpServer('strict_read'));
+    const readList = await rpc(readServer, 'tools/list') as { result: { tools: Record<string, unknown>[] } };
+    expect(readList.result.tools).toHaveLength(15);
+    expect(readList.result.tools.find(tool => tool.name === 'browsen_extract_fields')).toMatchObject({
+      inputSchema: { properties: { fields: { type: 'object', maxProperties: 30,
+        additionalProperties: { required: ['type'], properties: { label: { type: 'string' }, ref: { type: 'string' } } },
+      } } },
+    });
+    for (const tool of readList.result.tools) expect(tool).not.toHaveProperty('outputSchema');
+
+    const runResult = {
+      tabId: 7, ok: true,
+      results: [{ step: 0, do: 'fill', ok: true, filled: true }, { step: 1, do: 'click', ok: true, via: 'input' }],
+      steps: [{ index: 0, do: 'fill', ok: true }, { index: 1, do: 'click', ok: true }],
+      tree: { url: 'https://portal.test/', title: 'Portal', frames: 1, text: '+ ok', truncated: false, diff: true, savedChars: 500, unchangedLines: 20 },
+    };
+    const idResult = {
+      tabId: 7, ok: true,
+      results: [{ step: 0, do: 'click', ok: true, via: 'input' }, { step: 1, do: 'read', ok: true, text: 'hello' }],
+      steps: [{ index: 0, id: 'btn', do: 'click', ok: true }, { index: 1, do: 'read', ok: true, value: 'hello' }],
+    };
+    const execute = vi.fn().mockResolvedValueOnce(runResult).mockResolvedValueOnce(idResult);
+    const server = await ready(createMcpServer('interactive', { execute }));
+    const interList = await rpc(server, 'tools/list') as { result: { tools: Record<string, unknown>[] } };
+    expect(interList.result.tools).toHaveLength(26);
+    // Raised from 12,000 on 2026-12-07 for recipe recording/schedules, choose/wait and extract_fields (dec in memoria),
+    // and to 13,500 on 2026-12-08 for the secret step fields (saveSecret, fromEnv, newPassword, samePassword).
+    expect(JSON.stringify(interList.result.tools).length).toBeLessThan(13_500);
+    expect(interList.result.tools.find(tool => tool.name === 'browsen_recipe_run')).toMatchObject({
+      inputSchema: { properties: {
+        action: { enum: ['add', 'list', 'remove'] },
+        every: { enum: ['once', 'hourly', 'daily', 'weekdays', 'weekly'] },
+      } },
+    });
+
+    const compactReply = await rpc(server, 'tools/call', {
+      name: 'browsen_run', arguments: { tabId: 7, steps: [{ do: 'fill', ref: 'e1', value: 'a' }, { do: 'click', ref: 'e2' }] },
+    }) as { result: { content: { text: string }[] } };
+    expect(JSON.parse(compactReply.result.content[0]!.text)).toEqual({
+      ok: true, done: 2, tree: { text: '+ ok', diff: true },
+    });
+
+    const semanticReply = await rpc(server, 'tools/call', {
+      name: 'browsen_run', arguments: { tabId: 7, steps: [{ do: 'click', id: 'btn', ref: 'e2' }, { do: 'read', ref: 'e3' }] },
+    }) as { result: { content: { text: string }[] } };
+    expect(JSON.parse(semanticReply.result.content[0]!.text)).toEqual({
+      ok: true,
+      results: [{ id: 'btn', step: 0, do: 'click', ok: true, via: 'input' }, { step: 1, do: 'read', ok: true, text: 'hello' }],
+    });
+  });
+
+  it('sends table rows as value arrays under one column list only when that loses nothing', async () => {
+    const execute = vi.fn()
+      .mockResolvedValueOnce({ matched: 3, rows: [{ Ref: 'A', Amount: 1200 }, { Ref: 'B', Amount: null }], cursor: 'c1' })
+      .mockResolvedValueOnce({ rows: [{ Ref: 'C', Amount: '1.500,00' }], cursor: null })
+      .mockResolvedValueOnce({ matched: 2, rows: [{ Ref: 'A', Amount: 1 }, { Ref: 'B' }] })
+      .mockResolvedValueOnce({ snapshotId: 't_2', columns: ['Ref', 'Ref'], rowCount: 1, preview: [{ Ref: 'x' }] });
+    const server = await ready(createMcpServer('interactive', { execute }));
+    const parse = async (name: string, args: unknown) => {
+      const reply = await rpc(server, 'tools/call', { name, arguments: args }) as { result: { content: { text: string }[] } };
+      return JSON.parse(reply.result.content[0]!.text);
+    };
+
+    expect(await parse('browsen_query', { snapshotId: 't_1' })).toEqual({
+      matched: 3, columns: ['Ref', 'Amount'], rows: [['A', 1200], ['B', null]], cursor: 'c1',
+    });
+    expect(await parse('browsen_page_cursor', { cursor: 'c1' })).toEqual({ columns: ['Ref', 'Amount'], rows: [['C', '1.500,00']], cursor: null });
+    expect(await parse('browsen_query', { snapshotId: 't_1' })).toEqual({ matched: 2, rows: [{ Ref: 'A', Amount: 1 }, { Ref: 'B' }] });
+    expect(await parse('browsen_extract_table', { tabId: 5, index: 0 })).toEqual({ snapshotId: 't_2', columns: ['Ref', 'Ref'], rowCount: 1, preview: [{ Ref: 'x' }] });
+  });
+
+  it('strips echoed fields and duplicate network console errors without dropping substantive data', async () => {
+    const execute = vi.fn()
+      .mockResolvedValueOnce({ id: 5, url: 'https://portal.test/a', title: 'A', active: false, space: 'agente' })
+      .mockResolvedValueOnce({ id: 6, url: 'https://portal.test/b', title: 'B', active: false, space: 'work' })
+      .mockResolvedValueOnce({ url: 'https://portal.test/a', title: 'Portal', frames: 1, text: '# Portal\n[e1] button "Go"', truncated: false })
+      .mockResolvedValueOnce({ url: 'https://portal.test/a', title: 'Portal', frames: 1, text: '(no changes since last read)', diff: true, unchanged: true })
+      .mockResolvedValueOnce({ snapshotId: 't_1', columns: ['A'], rowCount: 10, totalRows: 10, truncated: false, preview: [{ A: '1' }] })
+      .mockResolvedValueOnce({ snapshotId: 't_1', matched: 1, rows: [{ A: '1' }] })
+      .mockResolvedValueOnce({ status: 'all_matched', matched: 5, truncated: false })
+      .mockResolvedValueOnce({ available: true, blocks: [{ block: 0, source: 'next', keys: ['props'] }, { block: 1, source: 'json_ld', keys: ['name'] }] })
+      .mockResolvedValueOnce({ available: true, fields: [{ source: 'next', block: 0, path: ['a'], value: 1 }] })
+      .mockResolvedValueOnce({
+        url: 'https://portal.test/a',
+        console: [
+          { level: 'error', text: 'Failed 500', source: 'network', url: 'https://portal.test/api' },
+          { level: 'error', text: 'APP_ERR', source: 'javascript' },
+        ],
+        failedRequests: [{ url: 'https://portal.test/api', status: 500 }],
+        slowRequests: [],
+        truncated: false,
+      });
+    const server = await ready(createMcpServer('interactive', { execute }));
+    const parse = async (name: string, args: unknown) => {
+      const reply = await rpc(server, 'tools/call', { name, arguments: args }) as { result: { content: { text: string }[] } };
+      return JSON.parse(reply.result.content[0]!.text);
+    };
+
+    expect(await parse('browsen_open', { url: 'https://portal.test/a' })).toEqual({ id: 5, title: 'A', active: false });
+    expect(await parse('browsen_open', { url: 'https://portal.test/other' })).toEqual({ id: 6, url: 'https://portal.test/b', title: 'B', active: false, space: 'work' });
+    expect(await parse('browsen_tree', { tabId: 5 })).toEqual({ url: 'https://portal.test/a', text: '# Portal\n[e1] button "Go"' });
+    expect(await parse('browsen_tree', { tabId: 5, diff: true })).toEqual({ diff: true, unchanged: true });
+    expect(await parse('browsen_extract_table', { tabId: 5, index: 0 })).toEqual({ snapshotId: 't_1', columns: ['A'], rowCount: 10, preview: [['1']] });
+    expect(await parse('browsen_query', { snapshotId: 't_1' })).toEqual({ matched: 1, columns: ['A'], rows: [['1']] });
+    expect(await parse('browsen_reconcile_preview', { left: 't_1', right: 't_2', keyFields: ['A'], compareFields: ['A'] })).toEqual({ status: 'all_matched', matched: 5 });
+    expect(await parse('browsen_state_peek', { tabId: 5 })).toEqual({ available: true, blocks: [{ source: 'next', keys: ['props'] }, { source: 'json_ld', keys: ['name'] }] });
+    expect(await parse('browsen_state_peek', { tabId: 5, sources: ['next'], fields: ['a'] })).toEqual({ available: true, fields: [{ path: ['a'], value: 1 }] });
+    expect(await parse('browsen_diagnostics', { tabId: 5 })).toEqual({
+      url: 'https://portal.test/a',
+      console: [{ level: 'error', text: 'APP_ERR', source: 'javascript' }],
+      failedRequests: [{ url: 'https://portal.test/api', status: 500 }],
+    });
+  });
+
+  it('adds the allowlisted interactive tools and validates parameters before forwarding', async () => {
+    const execute = vi.fn().mockResolvedValue({ paused: true });
+    const server = await ready(createMcpServer('interactive', { execute }));
+    expect(await rpc(server, 'tools/list')).toMatchObject({ result: { tools: [...readTools, ...interactiveTools].map(name => ({ name })) } });
+    expect(await rpc(server, 'tools/call', { name: 'browsen_space_close', arguments: { space: 'agente' } }))
+      .toMatchObject({ result: { content: [{ type: 'text', text: '{"paused":true}' }] } });
+    expect(execute).toHaveBeenCalledWith('browsen_space_close', { space: 'agente' }, 'interactive', expect.any(AbortSignal));
+    expect(await rpc(server, 'tools/call', { name: 'browsen_space_close', arguments: { space: '' } }))
+      .toMatchObject({ result: { isError: true } });
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('extends the recipe tool with two recording modes that require tabId', async () => {
+    const execute = vi.fn().mockResolvedValue({ status: 'recording' });
+    const server = await ready(createMcpServer('interactive', { execute }));
+    const call = (args: object) => rpc(server, 'tools/call', { name: 'browsen_recipe_run', arguments: args });
+    for (const args of [
+      { record: 'start' }, { record: 'pause', tabId: 7 }, { tabId: 7 },
+      { record: 'stop', tabId: 7, values: { field: 'a' } },
+    ]) expect(await call(args)).toMatchObject({ result: { isError: true } });
+    expect(execute).not.toHaveBeenCalled();
+    const args = { record: 'start', tabId: 7, recipeId: 'draft', description: 'Demo' };
+    await call(args);
+    await call({ record: 'stop', tabId: 7 });
+    await call({ recipeId: 'draft', values: { field: 'a' } });
+    expect(execute).toHaveBeenCalledTimes(3);
+    expect(execute).toHaveBeenNthCalledWith(1, 'browsen_recipe_run', args, 'interactive', expect.any(AbortSignal));
+  });
+
+  it('accepts recipe jobs and edits and caps batch inputs at 500 items', async () => {
+    const execute = vi.fn().mockResolvedValue({});
+    const server = await ready(createMcpServer('interactive', { execute }));
+    const call = (args: object) => rpc(server, 'tools/call', { name: 'browsen_recipe_run', arguments: args });
+    await expect(call({ recipeId: 'draft', items: Array.from({ length: 501 }, () => ({})) }))
+      .resolves.toMatchObject({ result: { isError: true } });
+    const jobId = 'c0d17423-57d9-4df0-b328-205d85bbf08d';
+    const requests = [
+      { recipeId: 'draft', items: [{ field: 'a' }], onError: 'stop' },
+      { jobId, resume: true },
+      { recipeId: 'draft', update: { expect: { text: 'Ready' }, steps: [{ do: 'tree' }] } },
+    ];
+    for (const [index, args] of requests.entries()) {
+      await call(args);
+      // Only a run works in a space: it gets the session's own one.
+      const sent = index === 0 ? { ...args, space: 'agente' } : args;
+      expect(execute).toHaveBeenNthCalledWith(index + 1, 'browsen_recipe_run', sent, 'interactive', expect.any(AbortSignal));
+    }
+  });
+});

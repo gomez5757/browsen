@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Renderer busy loop and sticky overlay covering a button</title>
+  <style>
+
+    .report-panel { position: relative; min-height: 120px; }
+    #sticky-overlay {
+      position: sticky; top: 0; z-index: 10; height: 64px;
+      box-sizing: border-box; padding: 10px; background: #dce7ff;
+    }
+    #report { position: absolute; top: 10px; left: 10px; }
+  </style>
+</head>
+<body>
+<h1>Report controls</h1>
+<p><button id="renderer-stall">Run renderer stall</button> <output id="stall-status">Idle</output></p>
+<div class="report-panel">
+  <div id="sticky-overlay"><strong>Pinned toolbar</strong> <button id="dismiss">Dismiss toolbar</button></div>
+  <button id="report">Run report</button>
+</div>
+<p role="status"></p>
+<script>
+
+  document.querySelector('#dismiss').addEventListener('click', () => {
+    document.querySelector('#sticky-overlay').hidden = true;
+  });
+  document.querySelector('#report').addEventListener('click', () => {
+    document.querySelector('[role="status"]').textContent = 'Report ran';
+  });
+  document.querySelector('#renderer-stall').addEventListener('click', () => {
+    const stall = () => {
+      const end = performance.now() + 1500;
+      while (performance.now() < end) {
+        // Keep the renderer busy for a fixed period so the fixture recovers on its own.
+      }
+      document.querySelector('#stall-status').textContent = 'Recovered';
+    };
+    void fetch('/renderer-stall-started').finally(stall);
+  });
+</script>
+</body>
+</html>

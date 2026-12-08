@@ -1,0 +1,241 @@
+{
+  "permissionLabel": {"message":"権限"},
+  "permissionLevel_read_only": {"message":"読み取りのみ"},
+  "permissionLevel_ask_all": {"message":"すべて確認"},
+  "permissionLevel_ask_sensitive": {"message":"慎重な手順のみ確認"},
+  "permissionLevel_no_ask": {"message":"確認しない"},
+  "permissionTitle": {"message":"この操作を許可しますか？"},
+  "permissionAllow": {"message":"許可"},
+  "permissionCancel": {"message":"キャンセル"},
+  "permissionRequest": {"message":"エージェントは$three$で$two$$one$ことを求めています。","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
+  "permissionSchedule": {"message":"慎重な手順を含めて、レシピ「$one$」を自動で実行することを許可しますか？","placeholders":{"one":{"content":"$1"}}},
+  "permissionAction_click": {"message":"クリックする"},
+  "permissionAction_fill": {"message":"入力する"},
+  "permissionAction_select": {"message":"オプションを選択する"},
+  "permissionAction_choose": {"message":"オプションを選ぶ"},
+  "permissionAction_check": {"message":"チェックボックスを変更する"},
+  "permissionAction_press": {"message":"キーを押す"},
+  "permissionAction_drag": {"message":"ドラッグする"},
+  "permissionAction_upload": {"message":"ファイルをアップロードする"},
+  "permissionAction_download": {"message":"ダウンロードする"},
+  "permissionAction_goto": {"message":"ページを開く"},
+  "permissionAction_back": {"message":"前のページに戻る"},
+  "permissionAction_forward": {"message":"次のページに進む"},
+  "permissionAction_reload": {"message":"ページを再読み込みする"},
+  "permissionAction_read": {"message":"キーをコピーする"},
+  "logOpen": { "message": "ログを見る" },
+  "logHeading": { "message": "アクティビティログ" },
+  "logDay": { "message": "日付" },
+  "logReload": { "message": "更新" },
+  "logTime": { "message": "時刻" },
+  "logSite": { "message": "サイト" },
+  "logSummary": { "message": "実行内容" },
+  "logOutcome": { "message": "結果" },
+  "logPrevious": { "message": "前へ" },
+  "logNext": { "message": "次へ" },
+  "logLoading": { "message": "ログを読み込んでいます…" },
+  "logEmpty": { "message": "この日の操作はありません。" },
+  "logSuccess": { "message": "成功" },
+  "logBefore": { "message": "操作前" },
+  "logAfter": { "message": "操作後" },
+  "logUnavailable": { "message": "ログを開けませんでした。" },
+  "languageTag": {
+    "message": "ja"
+  },
+  "actionSnapshot": {
+    "message": "ページを読む"
+  },
+  "actionClick": {
+    "message": "項目をクリックする"
+  },
+  "actionFill": {
+    "message": "テキストを入力する"
+  },
+  "actionFillPii": {
+    "message": "個人情報を入力する"
+  },
+  "actionScroll": {
+    "message": "ページをスクロールする"
+  },
+  "actionNavigate": {
+    "message": "アドレスを開く"
+  },
+  "actionPayment": {
+    "message": "支払いを行う"
+  },
+  "actionSend": {
+    "message": "送信する"
+  },
+  "actionOauth": {
+    "message": "アカウントを連携する"
+  },
+  "actionSensitiveChange": {
+    "message": "重要な変更を行う"
+  },
+  "actionNetworkSummary": {
+    "message": "接続の概要を見る"
+  },
+  "cmdPanicStop": {
+    "message": "今すぐ停止"
+  },
+  "cmdPinToPrompt": {
+    "message": "この情報を使う"
+  },
+  "approvalTitle": {
+    "message": "この操作を許可しますか？"
+  },
+  "approve": {
+    "message": "承認"
+  },
+  "deny": {
+    "message": "拒否"
+  },
+  "grant": {
+    "message": "このタブで許可"
+  },
+  "site": {
+    "message": "サイト"
+  },
+  "action": {
+    "message": "操作"
+  },
+  "recipient": {
+    "message": "宛先"
+  },
+  "change": {
+    "message": "変更内容"
+  },
+  "address": {
+    "message": "アドレス"
+  },
+  "amount": {
+    "message": "金額"
+  },
+  "statusActive": {
+    "message": "このタブでセッションが進行中です"
+  },
+  "statusRevoked": {
+    "message": "許可が取り消されました。再開するには許可が必要です。"
+  },
+  "statusIdle": {
+    "message": "このタブにセッションはありません"
+  },
+  "statusDisconnected": {
+    "message": "Browsen は接続されていません"
+  },
+  "modeReadOnly": {
+    "message": "読み取り専用"
+  },
+  "modeInteractive": {
+    "message": "操作を伴うサポート"
+  },
+  "shortcutUnassigned": {
+    "message": "ショートカット未設定"
+  },
+  "statusUnavailable": {
+    "message": "状態を確認できませんでした"
+  },
+  "sessionsStopped": {
+    "message": "セッションを停止しました"
+  },
+  "stepUnavailable": {
+    "message": "この手順は利用できません。再試行する前に現在の状態を確認してください。"
+  },
+  "changeUnconfirmed": {
+    "message": "変更を確認できませんでした。このパネルを開き直し、変更が反映されたか確認してから再試行してください。"
+  },
+  "chromeDescription": {
+    "message": "ブラウザー内で Browsen のサポートを確認し、停止できます。"
+  },
+  "firefoxDescription": {
+    "message": "選択中のタブの構成の概要をパソコン上の Browsen と共有します。"
+  },
+  "handoverInstructions": {
+    "message": "ここからはご自身で操作してください。この手順が終わったら「続行」をクリックしてください。"
+  },
+  "handoverContinue": {
+    "message": "続行"
+  },
+  "firefoxIntro": {
+    "message": "このタブの主要なセクション、見出し、表、リストの数と、接続に関する技術情報をパソコン上の Browsen に送信します。"
+  },
+  "firefoxShare": {
+    "message": "概要を共有"
+  },
+  "firefoxPermissionDenied": {
+    "message": "共有には許可が必要です。もう一度「概要を共有」を選び、アクセスを許可してください。"
+  },
+  "firefoxDelivered": {
+    "message": "パソコン上のアプリが概要を受信しました。"
+  },
+  "firefoxDeliveryFailed": {
+    "message": "送信結果を確認できませんでした。ローカルの Browsen ブリッジがインストール済みで動作中か確認し、再試行してください。"
+  },
+  "resume": {
+    "message": "Browsen を再開"
+  },
+  "statusPanicked": {
+    "message": "停止中です。再開するまでエージェントは操作できません。"
+  },
+  "handoverTitle": {
+    "message": "Browsen があなたの助けを必要としています"
+  },
+  "handoverDone": {
+    "message": "完了"
+  },
+  "handoverCancel": {
+    "message": "キャンセル"
+  },
+  "handoverSignIn": {
+    "message": "サインインしてから「完了」をクリックしてください。"
+  },
+  "handoverConfirmation": {
+    "message": "確認内容をチェックしてから「完了」をクリックしてください。"
+  },
+  "handoverBrowserPrompt": {
+    "message": "ブラウザーの確認に応答してから「完了」をクリックしてください。"
+  },
+  "handoverManualStep": {
+    "message": "手動の手順を終えてから「完了」をクリックしてください。"
+  },
+  "handoverAgentSays": {
+    "message": "エージェント"
+  },
+  "spacesHeading": {
+    "message": "エージェントのスペース"
+  },
+  "closeSpace": {
+    "message": "閉じる"
+  },
+  "runningActions": {
+    "message": "実行中の操作"
+  },
+  "spaceClosed": {
+    "message": "スペースを閉じました"
+  },
+  "closeSpaceLabel": {
+    "message": "スペース「$SPACE$」のタブを閉じる",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      }
+    }
+  },
+  "closeSpaceTabs": {
+    "message": "このスペースのタブを閉じる"
+  },
+  "closeSpaceConfirm": {
+    "message": "スペース：$SPACE$。閉じるタブの数：$COUNT$。",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      },
+      "count": {
+        "content": "$2"
+      }
+    }
+  },
+  "firefoxTabUnavailable": {
+    "message": "通常のウェブタブを選び、概要の共有中は開いたままにしてください。"
+  }
+}

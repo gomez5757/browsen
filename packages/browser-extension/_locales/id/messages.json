@@ -1,0 +1,241 @@
+{
+  "permissionLabel": {"message":"Izin"},
+  "permissionLevel_read_only": {"message":"Hanya baca"},
+  "permissionLevel_ask_all": {"message":"Tanya untuk semua"},
+  "permissionLevel_ask_sensitive": {"message":"Tanya untuk langkah sensitif"},
+  "permissionLevel_no_ask": {"message":"Jangan tanya"},
+  "permissionTitle": {"message":"Izinkan tindakan ini?"},
+  "permissionAllow": {"message":"Izinkan"},
+  "permissionCancel": {"message":"Batal"},
+  "permissionRequest": {"message":"Agen ingin $one$$two$ di situs $three$.","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
+  "permissionSchedule": {"message":"Izinkan resep “$one$” berjalan sendiri, termasuk langkah sensitifnya?","placeholders":{"one":{"content":"$1"}}},
+  "permissionAction_click": {"message":"mengklik"},
+  "permissionAction_fill": {"message":"mengisi"},
+  "permissionAction_select": {"message":"memilih opsi dari daftar"},
+  "permissionAction_choose": {"message":"memilih opsi"},
+  "permissionAction_check": {"message":"mengubah kotak centang"},
+  "permissionAction_press": {"message":"menekan tombol"},
+  "permissionAction_drag": {"message":"menyeret"},
+  "permissionAction_upload": {"message":"mengunggah file"},
+  "permissionAction_download": {"message":"mengunduh"},
+  "permissionAction_goto": {"message":"membuka halaman"},
+  "permissionAction_back": {"message":"kembali ke halaman sebelumnya"},
+  "permissionAction_forward": {"message":"maju ke halaman berikutnya"},
+  "permissionAction_reload": {"message":"memuat ulang halaman"},
+  "permissionAction_read": {"message":"menyalin kunci"},
+  "logOpen": { "message": "Lihat log" },
+  "logHeading": { "message": "Log aktivitas" },
+  "logDay": { "message": "Hari" },
+  "logReload": { "message": "Segarkan" },
+  "logTime": { "message": "Waktu" },
+  "logSite": { "message": "Situs" },
+  "logSummary": { "message": "Yang dilakukan" },
+  "logOutcome": { "message": "Hasil" },
+  "logPrevious": { "message": "Sebelumnya" },
+  "logNext": { "message": "Berikutnya" },
+  "logLoading": { "message": "Memuat log…" },
+  "logEmpty": { "message": "Tidak ada aktivitas pada hari itu." },
+  "logSuccess": { "message": "Berhasil" },
+  "logBefore": { "message": "Sebelum" },
+  "logAfter": { "message": "Sesudah" },
+  "logUnavailable": { "message": "Log tidak dapat dibuka." },
+  "languageTag": {
+    "message": "id"
+  },
+  "actionSnapshot": {
+    "message": "Baca halaman"
+  },
+  "actionClick": {
+    "message": "Klik item"
+  },
+  "actionFill": {
+    "message": "Masukkan teks"
+  },
+  "actionFillPii": {
+    "message": "Isi data pribadi"
+  },
+  "actionScroll": {
+    "message": "Gulir halaman"
+  },
+  "actionNavigate": {
+    "message": "Buka alamat"
+  },
+  "actionPayment": {
+    "message": "Lakukan pembayaran"
+  },
+  "actionSend": {
+    "message": "Kirim"
+  },
+  "actionOauth": {
+    "message": "Hubungkan akun"
+  },
+  "actionSensitiveChange": {
+    "message": "Lakukan perubahan sensitif"
+  },
+  "actionNetworkSummary": {
+    "message": "Lihat ringkasan koneksi"
+  },
+  "cmdPanicStop": {
+    "message": "Hentikan sekarang"
+  },
+  "cmdPinToPrompt": {
+    "message": "Gunakan informasi ini"
+  },
+  "approvalTitle": {
+    "message": "Izinkan tindakan ini?"
+  },
+  "approve": {
+    "message": "Setujui"
+  },
+  "deny": {
+    "message": "Tolak"
+  },
+  "grant": {
+    "message": "Izinkan di tab ini"
+  },
+  "site": {
+    "message": "Situs"
+  },
+  "action": {
+    "message": "Tindakan"
+  },
+  "recipient": {
+    "message": "Penerima"
+  },
+  "change": {
+    "message": "Perubahan"
+  },
+  "address": {
+    "message": "Alamat"
+  },
+  "amount": {
+    "message": "Jumlah"
+  },
+  "statusActive": {
+    "message": "Sesi aktif di tab ini"
+  },
+  "statusRevoked": {
+    "message": "Izin telah dicabut. Persetujuan Anda diperlukan untuk memulai lagi."
+  },
+  "statusIdle": {
+    "message": "Tidak ada sesi di tab ini"
+  },
+  "statusDisconnected": {
+    "message": "Browsen terputus"
+  },
+  "modeReadOnly": {
+    "message": "Hanya baca"
+  },
+  "modeInteractive": {
+    "message": "Bantuan interaktif"
+  },
+  "shortcutUnassigned": {
+    "message": "Belum ada pintasan"
+  },
+  "statusUnavailable": {
+    "message": "Tidak dapat memeriksa status"
+  },
+  "sessionsStopped": {
+    "message": "Sesi dihentikan"
+  },
+  "stepUnavailable": {
+    "message": "Langkah ini tidak tersedia. Periksa status saat ini sebelum mencoba lagi."
+  },
+  "changeUnconfirmed": {
+    "message": "Perubahan tidak dapat dikonfirmasi. Buka kembali panel ini dan periksa apakah perubahan sudah diterapkan sebelum mencoba lagi."
+  },
+  "chromeDescription": {
+    "message": "Pantau dan hentikan bantuan Browsen di browser."
+  },
+  "firefoxDescription": {
+    "message": "Bagikan ringkasan susunan tab yang dipilih dengan Browsen di komputer Anda."
+  },
+  "handoverInstructions": {
+    "message": "Giliran Anda. Selesaikan langkah ini, lalu klik Lanjutkan."
+  },
+  "handoverContinue": {
+    "message": "Lanjutkan"
+  },
+  "firefoxIntro": {
+    "message": "Kirim jumlah bagian utama, judul, tabel, dan daftar di tab ini serta detail teknis koneksi ke Browsen di komputer Anda."
+  },
+  "firefoxShare": {
+    "message": "Bagikan ringkasan"
+  },
+  "firefoxPermissionDenied": {
+    "message": "Izin diperlukan untuk berbagi. Pilih Bagikan ringkasan lagi dan izinkan akses."
+  },
+  "firefoxDelivered": {
+    "message": "Aplikasi di komputer Anda telah menerima ringkasan."
+  },
+  "firefoxDeliveryFailed": {
+    "message": "Pengiriman tidak dapat dikonfirmasi. Pastikan penghubung lokal Browsen terpasang dan berjalan, lalu coba lagi."
+  },
+  "resume": {
+    "message": "Lanjutkan Browsen"
+  },
+  "statusPanicked": {
+    "message": "Dihentikan. Agen tidak dapat bertindak sampai Anda melanjutkan."
+  },
+  "handoverTitle": {
+    "message": "Browsen membutuhkan bantuan Anda"
+  },
+  "handoverDone": {
+    "message": "Selesai"
+  },
+  "handoverCancel": {
+    "message": "Batal"
+  },
+  "handoverSignIn": {
+    "message": "Masuk, lalu klik Selesai."
+  },
+  "handoverConfirmation": {
+    "message": "Periksa konfirmasi, lalu klik Selesai."
+  },
+  "handoverBrowserPrompt": {
+    "message": "Jawab permintaan browser, lalu klik Selesai."
+  },
+  "handoverManualStep": {
+    "message": "Selesaikan langkah manual, lalu klik Selesai."
+  },
+  "handoverAgentSays": {
+    "message": "Agen"
+  },
+  "spacesHeading": {
+    "message": "Ruang agen"
+  },
+  "closeSpace": {
+    "message": "Tutup"
+  },
+  "runningActions": {
+    "message": "Tindakan yang sedang berjalan"
+  },
+  "spaceClosed": {
+    "message": "Ruang ditutup"
+  },
+  "closeSpaceLabel": {
+    "message": "Tutup tab di ruang $SPACE$",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      }
+    }
+  },
+  "closeSpaceTabs": {
+    "message": "Tutup tab di ruang ini"
+  },
+  "closeSpaceConfirm": {
+    "message": "Ruang: $SPACE$. Jumlah tab yang akan ditutup: $COUNT$.",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      },
+      "count": {
+        "content": "$2"
+      }
+    }
+  },
+  "firefoxTabUnavailable": {
+    "message": "Pilih tab web biasa dan biarkan tab tersebut terbuka saat membagikan ringkasan."
+  }
+}

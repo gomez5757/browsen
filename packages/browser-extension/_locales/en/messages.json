@@ -1,0 +1,241 @@
+{
+  "permissionLabel": { "message": "Permissions" },
+  "permissionLevel_read_only": { "message": "Read only" },
+  "permissionLevel_ask_all": { "message": "Ask for everything" },
+  "permissionLevel_ask_sensitive": { "message": "Ask for sensitive steps" },
+  "permissionLevel_no_ask": { "message": "Don't ask" },
+  "permissionTitle": { "message": "Allow this action?" },
+  "permissionAllow": { "message": "Allow" },
+  "permissionCancel": { "message": "Cancel" },
+  "permissionRequest": { "message": "The agent wants to $one$$two$ on $three$.", "placeholders": { "one": { "content": "$1" }, "two": { "content": "$2" }, "three": { "content": "$3" } } },
+  "permissionSchedule": { "message": "Allow the recipe “$one$” to run on its own, including its sensitive steps?", "placeholders": { "one": { "content": "$1" } } },
+  "permissionAction_click": { "message": "click" },
+  "permissionAction_fill": { "message": "fill in" },
+  "permissionAction_select": { "message": "select an option" },
+  "permissionAction_choose": { "message": "choose an option" },
+  "permissionAction_check": { "message": "change a checkbox" },
+  "permissionAction_press": { "message": "press a key" },
+  "permissionAction_drag": { "message": "drag" },
+  "permissionAction_upload": { "message": "upload a file" },
+  "permissionAction_download": { "message": "download" },
+  "permissionAction_goto": { "message": "open a page" },
+  "permissionAction_back": { "message": "go back" },
+  "permissionAction_forward": { "message": "go forward" },
+  "permissionAction_reload": { "message": "reload the page" },
+  "permissionAction_read": {"message":"copy a key"},
+  "logOpen": { "message": "View log" },
+  "logHeading": { "message": "Activity log" },
+  "logDay": { "message": "Day" },
+  "logReload": { "message": "Refresh" },
+  "logTime": { "message": "Time" },
+  "logSite": { "message": "Site" },
+  "logSummary": { "message": "What it did" },
+  "logOutcome": { "message": "Result" },
+  "logPrevious": { "message": "Previous" },
+  "logNext": { "message": "Next" },
+  "logLoading": { "message": "Loading the log…" },
+  "logEmpty": { "message": "No activity on this day." },
+  "logSuccess": { "message": "Success" },
+  "logBefore": { "message": "Before" },
+  "logAfter": { "message": "After" },
+  "logUnavailable": { "message": "Couldn't open the log." },
+  "languageTag": {
+    "message": "en"
+  },
+  "actionSnapshot": {
+    "message": "Read the page"
+  },
+  "actionClick": {
+    "message": "Click an item"
+  },
+  "actionFill": {
+    "message": "Enter text"
+  },
+  "actionFillPii": {
+    "message": "Fill in personal data"
+  },
+  "actionScroll": {
+    "message": "Scroll the page"
+  },
+  "actionNavigate": {
+    "message": "Open an address"
+  },
+  "actionPayment": {
+    "message": "Make a payment"
+  },
+  "actionSend": {
+    "message": "Send"
+  },
+  "actionOauth": {
+    "message": "Connect an account"
+  },
+  "actionSensitiveChange": {
+    "message": "Make a sensitive change"
+  },
+  "actionNetworkSummary": {
+    "message": "View a connection summary"
+  },
+  "cmdPanicStop": {
+    "message": "Stop now"
+  },
+  "cmdPinToPrompt": {
+    "message": "Use this detail"
+  },
+  "approvalTitle": {
+    "message": "Allow this action?"
+  },
+  "approve": {
+    "message": "Approve"
+  },
+  "deny": {
+    "message": "Deny"
+  },
+  "grant": {
+    "message": "Allow in this tab"
+  },
+  "site": {
+    "message": "Site"
+  },
+  "action": {
+    "message": "Action"
+  },
+  "recipient": {
+    "message": "Recipient"
+  },
+  "change": {
+    "message": "Change"
+  },
+  "address": {
+    "message": "Address"
+  },
+  "amount": {
+    "message": "Amount"
+  },
+  "statusActive": {
+    "message": "Session active in this tab"
+  },
+  "statusRevoked": {
+    "message": "Permission withdrawn. Your approval is needed to start again."
+  },
+  "statusIdle": {
+    "message": "No session in this tab"
+  },
+  "statusDisconnected": {
+    "message": "Browsen is disconnected"
+  },
+  "modeReadOnly": {
+    "message": "Read only"
+  },
+  "modeInteractive": {
+    "message": "Interactive assistance"
+  },
+  "shortcutUnassigned": {
+    "message": "No shortcut assigned"
+  },
+  "statusUnavailable": {
+    "message": "Could not check the status"
+  },
+  "sessionsStopped": {
+    "message": "Sessions stopped"
+  },
+  "stepUnavailable": {
+    "message": "This step is unavailable. Check the current status before trying again."
+  },
+  "changeUnconfirmed": {
+    "message": "Could not confirm the change. Reopen this popup and check whether it was applied before trying again."
+  },
+  "chromeDescription": {
+    "message": "Monitor and stop Browsen’s assistance in the browser."
+  },
+  "firefoxDescription": {
+    "message": "Share a summary of the selected tab’s structure with Browsen on your computer."
+  },
+  "handoverInstructions": {
+    "message": "Your turn: finish this step and click Continue."
+  },
+  "handoverContinue": {
+    "message": "Continue"
+  },
+  "firefoxIntro": {
+    "message": "Send Browsen on your computer the counts of main sections, headings, tables and lists in this tab, along with technical connection details."
+  },
+  "firefoxShare": {
+    "message": "Share summary"
+  },
+  "firefoxPermissionDenied": {
+    "message": "Sharing permission is required. Select Share summary again and allow access."
+  },
+  "firefoxDelivered": {
+    "message": "The app on your computer received the summary."
+  },
+  "firefoxDeliveryFailed": {
+    "message": "Could not confirm delivery. Check that the local Browsen bridge is installed and running, then try again."
+  },
+  "resume": {
+    "message": "Resume Browsen"
+  },
+  "statusPanicked": {
+    "message": "Stopped. Agents cannot act until you resume."
+  },
+  "handoverTitle": {
+    "message": "Browsen needs your help"
+  },
+  "handoverDone": {
+    "message": "Done"
+  },
+  "handoverCancel": {
+    "message": "Cancel"
+  },
+  "handoverSignIn": {
+    "message": "Sign in, then click Done."
+  },
+  "handoverConfirmation": {
+    "message": "Check the confirmation, then click Done."
+  },
+  "handoverBrowserPrompt": {
+    "message": "Answer the browser prompt, then click Done."
+  },
+  "handoverManualStep": {
+    "message": "Finish the manual step, then click Done."
+  },
+  "handoverAgentSays": {
+    "message": "Agent"
+  },
+  "spacesHeading": {
+    "message": "Agent spaces"
+  },
+  "closeSpace": {
+    "message": "Close"
+  },
+  "runningActions": {
+    "message": "Running actions"
+  },
+  "spaceClosed": {
+    "message": "Space closed"
+  },
+  "closeSpaceLabel": {
+    "message": "Close the tabs in space $SPACE$",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      }
+    }
+  },
+  "closeSpaceTabs": {
+    "message": "Close the tabs in this space"
+  },
+  "closeSpaceConfirm": {
+    "message": "Space: $SPACE$. Tabs to close: $COUNT$.",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      },
+      "count": {
+        "content": "$2"
+      }
+    }
+  },
+  "firefoxTabUnavailable": {
+    "message": "Select a regular web tab and keep it open while sharing the summary."
+  }
+}

@@ -1,0 +1,241 @@
+{
+  "permissionLabel": {"message":"Oprávnění"},
+  "permissionLevel_read_only": {"message":"Jen číst"},
+  "permissionLevel_ask_all": {"message":"Ptát se na všechno"},
+  "permissionLevel_ask_sensitive": {"message":"Ptát se na citlivé kroky"},
+  "permissionLevel_no_ask": {"message":"Neptat se"},
+  "permissionTitle": {"message":"Povolit tuto akci?"},
+  "permissionAllow": {"message":"Povolit"},
+  "permissionCancel": {"message":"Zrušit"},
+  "permissionRequest": {"message":"Agent chce $one$$two$ na $three$.","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
+  "permissionSchedule": {"message":"Povolit, aby se scénář „$one$“ spouštěl sám, včetně citlivých kroků?","placeholders":{"one":{"content":"$1"}}},
+  "permissionAction_click": {"message":"kliknout"},
+  "permissionAction_fill": {"message":"vyplnit"},
+  "permissionAction_select": {"message":"vybrat možnost"},
+  "permissionAction_choose": {"message":"zvolit možnost"},
+  "permissionAction_check": {"message":"změnit zaškrtávací políčko"},
+  "permissionAction_press": {"message":"stisknout klávesu"},
+  "permissionAction_drag": {"message":"přetáhnout"},
+  "permissionAction_upload": {"message":"nahrát soubor"},
+  "permissionAction_download": {"message":"stáhnout"},
+  "permissionAction_goto": {"message":"otevřít stránku"},
+  "permissionAction_back": {"message":"vrátit se zpět"},
+  "permissionAction_forward": {"message":"jít vpřed"},
+  "permissionAction_reload": {"message":"znovu načíst stránku"},
+  "permissionAction_read": {"message":"zkopírovat klíč"},
+  "logOpen": { "message": "Zobrazit záznam" },
+  "logHeading": { "message": "Záznam aktivity" },
+  "logDay": { "message": "Den" },
+  "logReload": { "message": "Obnovit" },
+  "logTime": { "message": "Čas" },
+  "logSite": { "message": "Web" },
+  "logSummary": { "message": "Co udělal" },
+  "logOutcome": { "message": "Výsledek" },
+  "logPrevious": { "message": "Předchozí" },
+  "logNext": { "message": "Další" },
+  "logLoading": { "message": "Načítání záznamu…" },
+  "logEmpty": { "message": "V tento den nebyla žádná aktivita." },
+  "logSuccess": { "message": "Úspěch" },
+  "logBefore": { "message": "Před" },
+  "logAfter": { "message": "Po" },
+  "logUnavailable": { "message": "Záznam se nepodařilo otevřít." },
+  "languageTag": {
+    "message": "cs"
+  },
+  "actionSnapshot": {
+    "message": "Přečíst stránku"
+  },
+  "actionClick": {
+    "message": "Kliknout na prvek"
+  },
+  "actionFill": {
+    "message": "Zadat text"
+  },
+  "actionFillPii": {
+    "message": "Vyplnit osobní údaje"
+  },
+  "actionScroll": {
+    "message": "Posunout stránku"
+  },
+  "actionNavigate": {
+    "message": "Otevřít adresu"
+  },
+  "actionPayment": {
+    "message": "Provést platbu"
+  },
+  "actionSend": {
+    "message": "Odeslat"
+  },
+  "actionOauth": {
+    "message": "Připojit účet"
+  },
+  "actionSensitiveChange": {
+    "message": "Provést citlivou změnu"
+  },
+  "actionNetworkSummary": {
+    "message": "Zobrazit přehled připojení"
+  },
+  "cmdPanicStop": {
+    "message": "Zastavit hned"
+  },
+  "cmdPinToPrompt": {
+    "message": "Použít tento údaj"
+  },
+  "approvalTitle": {
+    "message": "Povolit tuto akci?"
+  },
+  "approve": {
+    "message": "Schválit"
+  },
+  "deny": {
+    "message": "Zamítnout"
+  },
+  "grant": {
+    "message": "Povolit na této kartě"
+  },
+  "site": {
+    "message": "Web"
+  },
+  "action": {
+    "message": "Akce"
+  },
+  "recipient": {
+    "message": "Příjemce"
+  },
+  "change": {
+    "message": "Změna"
+  },
+  "address": {
+    "message": "Adresa"
+  },
+  "amount": {
+    "message": "Částka"
+  },
+  "statusActive": {
+    "message": "Na této kartě probíhá relace"
+  },
+  "statusRevoked": {
+    "message": "Oprávnění bylo odvoláno. K novému spuštění je nutný váš souhlas."
+  },
+  "statusIdle": {
+    "message": "Na této kartě neprobíhá žádná relace"
+  },
+  "statusDisconnected": {
+    "message": "Browsen je odpojený"
+  },
+  "modeReadOnly": {
+    "message": "Pouze čtení"
+  },
+  "modeInteractive": {
+    "message": "Interaktivní pomoc"
+  },
+  "shortcutUnassigned": {
+    "message": "Klávesová zkratka není nastavena"
+  },
+  "statusUnavailable": {
+    "message": "Stav se nepodařilo zjistit"
+  },
+  "sessionsStopped": {
+    "message": "Relace byly zastaveny"
+  },
+  "stepUnavailable": {
+    "message": "Tento krok není dostupný. Před dalším pokusem zkontrolujte aktuální stav."
+  },
+  "changeUnconfirmed": {
+    "message": "Změnu se nepodařilo potvrdit. Znovu otevřete tento panel a před dalším pokusem ověřte, zda se změna provedla."
+  },
+  "chromeDescription": {
+    "message": "Sledujte a zastavujte činnost Browsen v prohlížeči."
+  },
+  "firefoxDescription": {
+    "message": "Sdílejte přehled struktury vybrané karty s aplikací Browsen v počítači."
+  },
+  "handoverInstructions": {
+    "message": "Teď jste na řadě. Dokončete tento krok a klikněte na Pokračovat."
+  },
+  "handoverContinue": {
+    "message": "Pokračovat"
+  },
+  "firefoxIntro": {
+    "message": "Odešlete do aplikace Browsen v počítači počty hlavních oddílů, nadpisů, tabulek a seznamů na této kartě a technické údaje o připojení."
+  },
+  "firefoxShare": {
+    "message": "Sdílet přehled"
+  },
+  "firefoxPermissionDenied": {
+    "message": "Ke sdílení je potřeba oprávnění. Znovu vyberte Sdílet souhrn a povolte přístup."
+  },
+  "firefoxDelivered": {
+    "message": "Aplikace v počítači přehled přijala."
+  },
+  "firefoxDeliveryFailed": {
+    "message": "Doručení se nepodařilo potvrdit. Ověřte, že je místní můstek Browsen nainstalovaný a spuštěný, a zkuste to znovu."
+  },
+  "resume": {
+    "message": "Obnovit Browsen"
+  },
+  "statusPanicked": {
+    "message": "Zastaveno. Agenti nemohou jednat, dokud neobnovíte."
+  },
+  "handoverTitle": {
+    "message": "Browsen potřebuje vaši pomoc"
+  },
+  "handoverDone": {
+    "message": "Hotovo"
+  },
+  "handoverCancel": {
+    "message": "Zrušit"
+  },
+  "handoverSignIn": {
+    "message": "Přihlaste se a pak klikněte na Hotovo."
+  },
+  "handoverConfirmation": {
+    "message": "Zkontrolujte potvrzení a pak klikněte na Hotovo."
+  },
+  "handoverBrowserPrompt": {
+    "message": "Odpovězte na dotaz prohlížeče a pak klikněte na Hotovo."
+  },
+  "handoverManualStep": {
+    "message": "Dokončete ruční krok a pak klikněte na Hotovo."
+  },
+  "handoverAgentSays": {
+    "message": "Agent"
+  },
+  "spacesHeading": {
+    "message": "Prostory agenta"
+  },
+  "closeSpace": {
+    "message": "Zavřít"
+  },
+  "runningActions": {
+    "message": "Probíhající akce"
+  },
+  "spaceClosed": {
+    "message": "Prostor byl zavřen"
+  },
+  "closeSpaceLabel": {
+    "message": "Zavřít karty v prostoru $SPACE$",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      }
+    }
+  },
+  "closeSpaceTabs": {
+    "message": "Zavřít karty v tomto prostoru"
+  },
+  "closeSpaceConfirm": {
+    "message": "Prostor: $SPACE$. Počet karet k zavření: $COUNT$.",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      },
+      "count": {
+        "content": "$2"
+      }
+    }
+  },
+  "firefoxTabUnavailable": {
+    "message": "Vyberte běžnou webovou kartu a nechte ji při sdílení souhrnu otevřenou."
+  }
+}

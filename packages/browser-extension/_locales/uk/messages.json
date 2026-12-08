@@ -1,0 +1,241 @@
+{
+  "permissionLabel": {"message":"Дозволи"},
+  "permissionLevel_read_only": {"message":"Лише читання"},
+  "permissionLevel_ask_all": {"message":"Питати про все"},
+  "permissionLevel_ask_sensitive": {"message":"Питати про важливі кроки"},
+  "permissionLevel_no_ask": {"message":"Не питати"},
+  "permissionTitle": {"message":"Дозволити цю дію?"},
+  "permissionAllow": {"message":"Дозволити"},
+  "permissionCancel": {"message":"Скасувати"},
+  "permissionRequest": {"message":"Агент хоче $one$$two$ на $three$.","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
+  "permissionSchedule": {"message":"Дозволити сценарію «$one$» виконуватися самостійно, включно з його важливими кроками?","placeholders":{"one":{"content":"$1"}}},
+  "permissionAction_click": {"message":"натиснути"},
+  "permissionAction_fill": {"message":"заповнити"},
+  "permissionAction_select": {"message":"вибрати варіант"},
+  "permissionAction_choose": {"message":"вибрати один із варіантів"},
+  "permissionAction_check": {"message":"змінити прапорець"},
+  "permissionAction_press": {"message":"натиснути клавішу"},
+  "permissionAction_drag": {"message":"перетягнути"},
+  "permissionAction_upload": {"message":"надіслати файл"},
+  "permissionAction_download": {"message":"завантажити"},
+  "permissionAction_goto": {"message":"відкрити сторінку"},
+  "permissionAction_back": {"message":"повернутися назад"},
+  "permissionAction_forward": {"message":"перейти вперед"},
+  "permissionAction_reload": {"message":"оновити сторінку"},
+  "permissionAction_read": {"message":"скопіювати ключ"},
+  "logOpen": { "message": "Переглянути журнал" },
+  "logHeading": { "message": "Журнал активності" },
+  "logDay": { "message": "День" },
+  "logReload": { "message": "Оновити" },
+  "logTime": { "message": "Час" },
+  "logSite": { "message": "Сайт" },
+  "logSummary": { "message": "Що зробив" },
+  "logOutcome": { "message": "Результат" },
+  "logPrevious": { "message": "Попередня" },
+  "logNext": { "message": "Наступна" },
+  "logLoading": { "message": "Завантаження журналу…" },
+  "logEmpty": { "message": "За цей день активності немає." },
+  "logSuccess": { "message": "Успішно" },
+  "logBefore": { "message": "До" },
+  "logAfter": { "message": "Після" },
+  "logUnavailable": { "message": "Не вдалося відкрити журнал." },
+  "languageTag": {
+    "message": "uk"
+  },
+  "actionSnapshot": {
+    "message": "Прочитати сторінку"
+  },
+  "actionClick": {
+    "message": "Натиснути елемент"
+  },
+  "actionFill": {
+    "message": "Ввести текст"
+  },
+  "actionFillPii": {
+    "message": "Ввести особисті дані"
+  },
+  "actionScroll": {
+    "message": "Прокрутити сторінку"
+  },
+  "actionNavigate": {
+    "message": "Відкрити адресу"
+  },
+  "actionPayment": {
+    "message": "Здійснити платіж"
+  },
+  "actionSend": {
+    "message": "Надіслати"
+  },
+  "actionOauth": {
+    "message": "Під’єднати обліковий запис"
+  },
+  "actionSensitiveChange": {
+    "message": "Внести важливу зміну"
+  },
+  "actionNetworkSummary": {
+    "message": "Переглянути зведення підключень"
+  },
+  "cmdPanicStop": {
+    "message": "Зупинити зараз"
+  },
+  "cmdPinToPrompt": {
+    "message": "Використати ці відомості"
+  },
+  "approvalTitle": {
+    "message": "Дозволити цю дію?"
+  },
+  "approve": {
+    "message": "Схвалити"
+  },
+  "deny": {
+    "message": "Відхилити"
+  },
+  "grant": {
+    "message": "Дозволити в цій вкладці"
+  },
+  "site": {
+    "message": "Сайт"
+  },
+  "action": {
+    "message": "Дія"
+  },
+  "recipient": {
+    "message": "Одержувач"
+  },
+  "change": {
+    "message": "Зміна"
+  },
+  "address": {
+    "message": "Адреса"
+  },
+  "amount": {
+    "message": "Сума"
+  },
+  "statusActive": {
+    "message": "У цій вкладці триває сеанс"
+  },
+  "statusRevoked": {
+    "message": "Дозвіл відкликано. Щоб почати знову, потрібна ваша згода."
+  },
+  "statusIdle": {
+    "message": "У цій вкладці немає сеансу"
+  },
+  "statusDisconnected": {
+    "message": "Browsen від’єднано"
+  },
+  "modeReadOnly": {
+    "message": "Лише читання"
+  },
+  "modeInteractive": {
+    "message": "Інтерактивна допомога"
+  },
+  "shortcutUnassigned": {
+    "message": "Комбінацію клавіш не призначено"
+  },
+  "statusUnavailable": {
+    "message": "Не вдалося перевірити стан"
+  },
+  "sessionsStopped": {
+    "message": "Сеанси зупинено"
+  },
+  "stepUnavailable": {
+    "message": "Цей крок недоступний. Перевірте поточний стан перед повторною спробою."
+  },
+  "changeUnconfirmed": {
+    "message": "Не вдалося підтвердити зміну. Знову відкрийте цю панель і перевірте, чи застосовано зміну, перш ніж повторити спробу."
+  },
+  "chromeDescription": {
+    "message": "Стежте за роботою Browsen у браузері та зупиняйте її за потреби."
+  },
+  "firefoxDescription": {
+    "message": "Надішліть зведення про структуру вибраної вкладки до Browsen на вашому комп’ютері."
+  },
+  "handoverInstructions": {
+    "message": "Тепер ваша черга. Завершіть цей крок і натисніть «Продовжити»."
+  },
+  "handoverContinue": {
+    "message": "Продовжити"
+  },
+  "firefoxIntro": {
+    "message": "Надішліть до Browsen на вашому комп’ютері кількість основних розділів, заголовків, таблиць і списків у цій вкладці та технічні відомості про підключення."
+  },
+  "firefoxShare": {
+    "message": "Поділитися зведенням"
+  },
+  "firefoxPermissionDenied": {
+    "message": "Для надсилання потрібен дозвіл. Знову виберіть «Поділитися зведенням» і дозвольте доступ."
+  },
+  "firefoxDelivered": {
+    "message": "Застосунок на вашому комп’ютері отримав зведення."
+  },
+  "firefoxDeliveryFailed": {
+    "message": "Не вдалося підтвердити доставку. Перевірте, чи встановлено й запущено локальний міст Browsen, і спробуйте ще раз."
+  },
+  "resume": {
+    "message": "Відновити Browsen"
+  },
+  "statusPanicked": {
+    "message": "Зупинено. Агенти не можуть діяти, доки ви не відновите роботу."
+  },
+  "handoverTitle": {
+    "message": "Browsen потрібна ваша допомога"
+  },
+  "handoverDone": {
+    "message": "Готово"
+  },
+  "handoverCancel": {
+    "message": "Скасувати"
+  },
+  "handoverSignIn": {
+    "message": "Увійдіть в обліковий запис і натисніть «Готово»."
+  },
+  "handoverConfirmation": {
+    "message": "Перевірте підтвердження і натисніть «Готово»."
+  },
+  "handoverBrowserPrompt": {
+    "message": "Дайте відповідь на запит браузера і натисніть «Готово»."
+  },
+  "handoverManualStep": {
+    "message": "Виконайте ручний крок і натисніть «Готово»."
+  },
+  "handoverAgentSays": {
+    "message": "Агент"
+  },
+  "spacesHeading": {
+    "message": "Простори агента"
+  },
+  "closeSpace": {
+    "message": "Закрити"
+  },
+  "runningActions": {
+    "message": "Дії, що виконуються"
+  },
+  "spaceClosed": {
+    "message": "Простір закрито"
+  },
+  "closeSpaceLabel": {
+    "message": "Закрити вкладки в просторі $SPACE$",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      }
+    }
+  },
+  "closeSpaceTabs": {
+    "message": "Закрити вкладки в цьому просторі"
+  },
+  "closeSpaceConfirm": {
+    "message": "Простір: $SPACE$. Кількість вкладок, які буде закрито: $COUNT$.",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      },
+      "count": {
+        "content": "$2"
+      }
+    }
+  },
+  "firefoxTabUnavailable": {
+    "message": "Виберіть звичайну вебвкладку й залиште її відкритою під час надсилання зведення."
+  }
+}

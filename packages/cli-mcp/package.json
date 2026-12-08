@@ -1,0 +1,20 @@
+{
+  "name": "browsen",
+  "version": "0.1.0",
+  "description": "Browsen CLI and MCP stdio server",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/gomez5757/browsen.git" },
+  "type": "module",
+  "bin": { "browsen": "./dist/bin.js" },
+  "files": ["dist"],
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@browsen/core-protocol": "^0.1.0",
+    "@browsen/relay-bridge": "^0.1.0",
+    "zod": "^4.0.0"
+  }
+}

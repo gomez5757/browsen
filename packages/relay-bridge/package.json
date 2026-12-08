@@ -1,0 +1,21 @@
+{
+  "name": "@browsen/relay-bridge",
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
+    "./daemon": { "types": "./dist/daemon.d.ts", "import": "./dist/daemon.js" },
+    "./auth": { "types": "./dist/auth/password-managers.d.ts", "import": "./dist/auth/password-managers.js" }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@browsen/core-protocol": "^0.1.0",
+    "@browsen/native-host": "^0.1.0",
+    "zod": "^4.0.0"
+  }
+}

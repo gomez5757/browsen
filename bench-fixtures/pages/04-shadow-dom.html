@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nested open shadow roots with input and action</title>
+</head>
+<body>
+<h1>Project settings</h1>
+<shadow-panel></shadow-panel>
+<script>
+
+  customElements.define('shadow-controls', class extends HTMLElement {
+    connectedCallback() {
+      const root = this.attachShadow({ mode: 'open' });
+      root.innerHTML = '<form><label>Project name <input required></label> <button>Save project</button></form><p role="status"></p>';
+      root.querySelector('form').addEventListener('submit', event => {
+        event.preventDefault();
+        root.querySelector('[role="status"]').textContent = 'Saved: ' + root.querySelector('input').value;
+      });
+    }
+  });
+  customElements.define('shadow-panel', class extends HTMLElement {
+    connectedCallback() {
+      this.attachShadow({ mode: 'open' }).innerHTML = '<section><h2>Project</h2><shadow-controls></shadow-controls></section>';
+    }
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,361 @@
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { lstat, readFile } from 'node:fs/promises';
+import { uptime } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { HandshakeResponseSchema, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION } from '@browsen/core-protocol';
+import { z } from 'zod';
+import type { AuthorityMode } from '@browsen/core-protocol';
+import type { ToolName } from './tools.js';
+
+export const browsers = ['chrome', 'brave', 'edge', 'firefox'] as const;
+export type Browser = typeof browsers[number];
+type ExtensionIds = Record<Browser, string>;
+interface NativePeer {
+  messages: AsyncGenerator<unknown>;
+  send(message: unknown): Promise<void>;
+  close(): void;
+}
+interface NativeHost {
+  connectBridge(options?: { role?: 'cli' | 'extension'; mode?: BridgeMode }): Promise<NativePeer>;
+  diagnoseInstallation(ids: ExtensionIds): Promise<Array<{
+    browser: Browser;
+    binaryExists: boolean;
+    manifestExists: boolean;
+    registryKeyMatches: boolean;
+    allowedIdsValid: boolean;
+  }>>;
+}
+
+const activeRelease = z.object({ release: z.string().regex(/^release-[a-z0-9]+$/i) });
+type Installation = { host: NativeHost; releaseDir: string };
+let cachedInstallation: Promise<Installation> | undefined;
+
+async function loadInstalledHost(): Promise<Installation> {
+  if (process.platform !== 'win32' || !process.env.LOCALAPPDATA) {
+    throw new Error('The Windows native host is required.');
+  }
+  const root = join(process.env.LOCALAPPDATA, 'Browsen', 'native-host');
+  const active = activeRelease.parse(JSON.parse(await readFile(join(root, 'active.json'), 'utf8')));
+  const releaseDir = join(root, active.release);
+  // The native installer supplies this runtime and the authenticated transport.
+  const host: NativeHost = await import(pathToFileURL(join(releaseDir, 'dist', 'index.js')).href);
+  return { host, releaseDir };
+}
+
+export function installedHost(): Promise<Installation> {
+  if (cachedInstallation) return cachedInstallation;
+  const loading = loadInstalledHost().catch(error => {
+    if (cachedInstallation === loading) cachedInstallation = undefined;
+    throw error;
+  });
+  cachedInstallation = loading;
+  return loading;
+}
+
+export async function exchange(peer: NativePeer, message: unknown, timeoutMs = 5000): Promise<unknown> {
+  const deadline = setTimeout(() => peer.close(), timeoutMs);
+  try {
+    await peer.send(message);
+    const result = await peer.messages.next();
+    if (result.done) throw new Error('The bridge disconnected without replying.');
+    return result.value;
+  } finally {
+    clearTimeout(deadline);
+  }
+}
+
+export async function handshake(peer: NativePeer) {
+  const capabilities = { features: [], security: [] };
+  const raw = await exchange(peer, {
+    minVersion: MIN_PROTOCOL_VERSION, maxVersion: PROTOCOL_VERSION, capabilities,
+  });
+  const parsed = HandshakeResponseSchema.safeParse(raw);
+  if (!parsed.success) throw new Error('The bridge did not return a valid version handshake.');
+  const reply = parsed.data;
+  if (!reply.ok) throw new Error(`Handshake rejected (${reply.code}).`);
+  if (reply.version < MIN_PROTOCOL_VERSION || reply.version > PROTOCOL_VERSION ||
+      reply.capabilities.features.length !== 0 || reply.capabilities.security.length !== 0) {
+    throw new Error('The bridge negotiated an unsupported version or capability set.');
+  }
+  return reply;
+}
+
+const lockMeta = z.object({ pid: z.int().positive(), expiry: z.number() });
+
+function isPidAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; }
+  catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; }
+}
+
+type BridgeMode = 'strict_read' | 'interactive';
+
+async function ensureDaemonStarted(host: NativeHost, mode: BridgeMode): Promise<NativePeer | undefined> {
+  if (process.env.BROWSEN_NO_AUTOSTART === '1' || !process.env.LOCALAPPDATA) return;
+  const lockPath = join(process.env.LOCALAPPDATA, 'Browsen', 'bridge.lock');
+  try {
+    await lstat(lockPath);
+    const meta = lockMeta.safeParse(JSON.parse(await readFile(lockPath, 'utf8')));
+    // A lock older than the last boot is stale even if Windows gave its pid to another process.
+    const bootedAfter = (await lstat(lockPath)).mtimeMs < Date.now() - uptime() * 1000;
+    if (!meta.success || (meta.data.expiry > Date.now() && isPidAlive(meta.data.pid) && !bootedAfter)) {
+      // A published endpoint can fail authentication. Leave its lock and process alone.
+      return host.connectBridge({ role: 'cli', mode }).catch(() => undefined);
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return;
+  }
+  const child = spawn(process.execPath, [fileURLToPath(new URL('./bin.js', import.meta.url)), 'daemon'], {
+    detached: true, stdio: 'ignore', windowsHide: true,
+  });
+  child.on('error', () => {});
+  child.unref();
+  const deadline = AbortSignal.timeout(8000);
+  try {
+    while (!deadline.aborted) {
+      const attempt = host.connectBridge({ role: 'cli', mode }).then(peer => {
+        if (deadline.aborted) {
+          peer.close();
+          return undefined;
+        }
+        return peer;
+      }, () => undefined);
+      const peer = await new Promise<NativePeer | undefined>(resolve => {
+        const expired = () => resolve(undefined);
+        deadline.addEventListener('abort', expired, { once: true });
+        void attempt.then(value => {
+          deadline.removeEventListener('abort', expired);
+          resolve(value);
+        });
+      });
+      if (peer) return peer;
+      await delay(100, undefined, { signal: deadline });
+    }
+  } catch {
+    return;
+  }
+}
+
+async function connectBridge(autostart: boolean, mode: BridgeMode): Promise<NativePeer> {
+  const loading = autostart ? installedHost() : loadInstalledHost();
+  try {
+    const { host } = await loading;
+    try {
+      return await host.connectBridge({ role: 'cli', mode });
+    } catch {
+      if (cachedInstallation === loading) cachedInstallation = undefined;
+      const peer = autostart ? await ensureDaemonStarted(host, mode) : undefined;
+      if (peer) return peer;
+    }
+  } catch {
+    // Missing or unusable native installation.
+  }
+  throw new Error('No authenticated local bridge. Run browsen doctor.');
+}
+
+export async function withBridge<T>(
+  operation: (peer: NativePeer) => Promise<T>,
+  autostart = false,
+  mode: BridgeMode = 'strict_read',
+): Promise<T> {
+  const peer = await connectBridge(autostart, mode);
+  try {
+    return await operation(peer);
+  } finally {
+    peer.close();
+  }
+}
+
+const response = z.discriminatedUnion('ok', [
+  z.strictObject({ type: z.literal('cli:result'), requestId: z.uuid(), ok: z.literal(true), result: z.json() }),
+  z.strictObject({ type: z.literal('cli:result'), requestId: z.uuid(), ok: z.literal(false), error: z.string().optional() }),
+]);
+type Command =
+  | { type: 'cli:tool'; name: ToolName; arguments: unknown; mode: AuthorityMode; browser?: string }
+  | { type: 'cli:exec'; action: string; args: unknown; mode: AuthorityMode; browser?: string }
+  | { type: 'cli:status' }
+  | { type: 'cli:panic' }
+  // Only `browsen bitwarden` sends this; the MCP server never builds it.
+  | { type: 'cli:bitwarden'; session: string | null; mode: 'interactive' };
+
+interface PendingRequest {
+  resolve(value: unknown): void;
+  reject(error: Error): void;
+  timer: NodeJS.Timeout;
+  cleanup(): void;
+}
+
+interface BridgePool {
+  mode: BridgeMode;
+  ready: Promise<NativePeer>;
+  rejectReady(error: Error): void;
+  peer?: NativePeer;
+  closed?: Error;
+  pending: Map<string, PendingRequest>;
+  idleTimer: NodeJS.Timeout | undefined;
+}
+
+const activePools = new Map<BridgeMode, BridgePool>();
+const panicPools = new Set<BridgePool>();
+
+function closePool(pool: BridgePool, error: Error): void {
+  if (pool.closed) return;
+  pool.closed = error;
+  if (activePools.get(pool.mode) === pool) activePools.delete(pool.mode);
+  panicPools.delete(pool);
+  clearTimeout(pool.idleTimer);
+  pool.idleTimer = undefined;
+  pool.rejectReady(error);
+  for (const request of pool.pending.values()) {
+    clearTimeout(request.timer);
+    request.cleanup();
+    request.reject(error);
+  }
+  pool.pending.clear();
+  pool.peer?.close();
+}
+
+export function closeBridge(): void {
+  for (const pool of [...activePools.values(), ...panicPools]) {
+    closePool(pool, new Error('The bridge connection was closed.'));
+  }
+}
+
+function expireWhenIdle(pool: BridgePool): void {
+  const configured = Number(process.env.BROWSEN_BRIDGE_IDLE_MS || 2000);
+  const idleMs = Number.isFinite(configured) ? Math.min(60_000, Math.max(50, configured)) : 2000;
+  pool.idleTimer = setTimeout(() => closePool(pool, new Error('The bridge connection expired while idle.')), idleMs);
+  pool.idleTimer.unref?.();
+}
+
+function takeRequest(pool: BridgePool, requestId: string): PendingRequest | undefined {
+  const request = pool.pending.get(requestId);
+  if (!request) return;
+  pool.pending.delete(requestId);
+  clearTimeout(request.timer);
+  request.cleanup();
+  if (pool.pending.size === 0) expireWhenIdle(pool);
+  return request;
+}
+
+async function readReplies(pool: BridgePool, peer: NativePeer): Promise<void> {
+  try {
+    for await (const message of peer.messages) {
+      if (typeof message === 'object' && message !== null && 'requestId' in message &&
+          typeof message.requestId === 'string') {
+        takeRequest(pool, message.requestId)?.resolve(message);
+      }
+    }
+  } catch (cause) {
+    closePool(pool, new Error('The bridge connection failed while reading replies.', { cause }));
+    return;
+  }
+  closePool(pool, new Error('The bridge disconnected without replying.'));
+}
+
+function bridgePool(mode: BridgeMode, panic: boolean): BridgePool {
+  const active = activePools.get(mode);
+  if (!panic && active) return active;
+  let resolveReady!: (peer: NativePeer) => void;
+  let rejectReady!: (error: Error) => void;
+  const ready = new Promise<NativePeer>((resolve, reject) => {
+    resolveReady = resolve;
+    rejectReady = reject;
+  });
+  const pool: BridgePool = { mode, ready, rejectReady, pending: new Map(), idleTimer: undefined };
+  // Panic uses a fresh connection and must never start a daemon.
+  if (panic) panicPools.add(pool);
+  else activePools.set(mode, pool);
+  void (async () => {
+    try {
+      const peer = await connectBridge(!panic, mode);
+      if (pool.closed) {
+        peer.close();
+        return;
+      }
+      pool.peer = peer;
+      await handshake(peer);
+      if (pool.closed) return;
+      expireWhenIdle(pool);
+      resolveReady(peer);
+      void readReplies(pool, peer);
+    } catch (error) {
+      closePool(pool, error instanceof Error ? error : new Error('The bridge handshake failed.'));
+    }
+  })();
+  return pool;
+}
+
+async function readyPeer(pool: BridgePool, signal?: AbortSignal): Promise<NativePeer> {
+  if (!signal) return pool.ready;
+  let abort!: () => void;
+  const promise = new Promise<NativePeer>((resolve, reject) => {
+    abort = () => reject(new Error('CANCELLED'));
+    signal.addEventListener('abort', abort, { once: true });
+    void pool.ready.then(resolve, reject);
+  });
+  try {
+    return await promise;
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
+}
+
+async function requestPooled(pool: BridgePool, message: Command & { requestId: string }, timeoutMs: number, signal?: AbortSignal): Promise<unknown> {
+  const peer = await readyPeer(pool, signal);
+  if (signal?.aborted) throw new Error('CANCELLED');
+  if (pool.closed) throw pool.closed;
+  clearTimeout(pool.idleTimer);
+  pool.idleTimer = undefined;
+  const { requestId } = message;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      const pending = takeRequest(pool, requestId);
+      if (!pending) return;
+      pending.reject(new Error('The bridge timed out before confirming the command.'));
+      // Nobody waits for the answer any more, so the browser must stop working on it too.
+      void Promise.resolve().then(() => peer.send({ type: 'cli:cancel', requestId })).catch(() => {});
+    }, timeoutMs);
+    const abort = () => {
+      const pending = takeRequest(pool, requestId);
+      if (!pending) return;
+      pending.reject(new Error('CANCELLED'));
+      void Promise.resolve().then(() => peer.send({ type: 'cli:cancel', requestId })).catch(() => {});
+    };
+    const cleanup = () => signal?.removeEventListener('abort', abort);
+    pool.pending.set(requestId, { resolve, reject, timer, cleanup });
+    signal?.addEventListener('abort', abort, { once: true });
+    void peer.send(message).catch(cause => {
+      closePool(pool, new Error('The bridge connection failed while sending a command.', { cause }));
+    });
+  });
+}
+
+// The router must derive the live grant and sanitize outputs at the bridge.
+// The requested mode only restricts what the caller is willing to run.
+export async function requestBridge(command: Command, signal?: AbortSignal): Promise<unknown> {
+  if (signal?.aborted) throw new Error('CANCELLED');
+  const requestId = randomUUID();
+  const message = { ...command, requestId };
+  const login = command.type === 'cli:exec' && command.action === 'auth.silent_login';
+  const recipe = command.type === 'cli:tool' && command.name === 'browsen_recipe_run' &&
+    typeof command.arguments === 'object' && command.arguments !== null &&
+    'recipeId' in command.arguments && !['items', 'record', 'action', 'update'].some(key => Object.hasOwn(command.arguments as object, key));
+  // A single recipe can use three extension deadlines plus the backoff and final check.
+  const timeoutMs = recipe ? 540_000 : login ? 95_000
+    : command.type === 'cli:tool' || command.type === 'cli:exec' ? 125_000 : 5000;
+  const mode = 'mode' in command && command.mode === 'interactive' ? 'interactive' : 'strict_read';
+  const panic = command.type === 'cli:panic';
+  const pool = bridgePool(mode, panic);
+  const raw = await requestPooled(pool, message, timeoutMs, signal).finally(() => {
+    if (panic) closePool(pool, new Error('The panic connection was closed.'));
+  });
+  const reply = response.safeParse(raw);
+  if (!reply.success || reply.data.requestId !== requestId) {
+    throw new Error('The bridge did not confirm the command.');
+  }
+  if (!reply.data.ok) throw new Error(reply.data.error ?? 'The bridge did not confirm the command.');
+  return reply.data.result;
+}

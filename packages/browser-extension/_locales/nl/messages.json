@@ -1,0 +1,241 @@
+{
+  "permissionLabel": {"message":"Machtigingen"},
+  "permissionLevel_read_only": {"message":"Alleen lezen"},
+  "permissionLevel_ask_all": {"message":"Alles vragen"},
+  "permissionLevel_ask_sensitive": {"message":"Vragen bij gevoelige stappen"},
+  "permissionLevel_no_ask": {"message":"Niet vragen"},
+  "permissionTitle": {"message":"Deze actie toestaan?"},
+  "permissionAllow": {"message":"Toestaan"},
+  "permissionCancel": {"message":"Annuleren"},
+  "permissionRequest": {"message":"De agent wil $one$$two$ op $three$.","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
+  "permissionSchedule": {"message":"Het recept “$one$” zelfstandig laten draaien, inclusief de gevoelige stappen?","placeholders":{"one":{"content":"$1"}}},
+  "permissionAction_click": {"message":"klikken"},
+  "permissionAction_fill": {"message":"invullen"},
+  "permissionAction_select": {"message":"een optie selecteren"},
+  "permissionAction_choose": {"message":"een optie kiezen"},
+  "permissionAction_check": {"message":"een selectievakje wijzigen"},
+  "permissionAction_press": {"message":"een toets indrukken"},
+  "permissionAction_drag": {"message":"slepen"},
+  "permissionAction_upload": {"message":"een bestand uploaden"},
+  "permissionAction_download": {"message":"downloaden"},
+  "permissionAction_goto": {"message":"een pagina openen"},
+  "permissionAction_back": {"message":"teruggaan"},
+  "permissionAction_forward": {"message":"vooruitgaan"},
+  "permissionAction_reload": {"message":"de pagina opnieuw laden"},
+  "permissionAction_read": {"message":"een sleutel kopiëren"},
+  "logOpen": { "message": "Logboek bekijken" },
+  "logHeading": { "message": "Activiteitenlogboek" },
+  "logDay": { "message": "Dag" },
+  "logReload": { "message": "Vernieuwen" },
+  "logTime": { "message": "Tijd" },
+  "logSite": { "message": "Website" },
+  "logSummary": { "message": "Wat er is gedaan" },
+  "logOutcome": { "message": "Resultaat" },
+  "logPrevious": { "message": "Vorige" },
+  "logNext": { "message": "Volgende" },
+  "logLoading": { "message": "Logboek laden…" },
+  "logEmpty": { "message": "Geen activiteit op deze dag." },
+  "logSuccess": { "message": "Geslaagd" },
+  "logBefore": { "message": "Voor" },
+  "logAfter": { "message": "Na" },
+  "logUnavailable": { "message": "Het logboek kon niet worden geopend." },
+  "languageTag": {
+    "message": "nl"
+  },
+  "actionSnapshot": {
+    "message": "Pagina lezen"
+  },
+  "actionClick": {
+    "message": "Op een onderdeel klikken"
+  },
+  "actionFill": {
+    "message": "Tekst invoeren"
+  },
+  "actionFillPii": {
+    "message": "Persoonsgegevens invullen"
+  },
+  "actionScroll": {
+    "message": "Door de pagina scrollen"
+  },
+  "actionNavigate": {
+    "message": "Een adres openen"
+  },
+  "actionPayment": {
+    "message": "Een betaling doen"
+  },
+  "actionSend": {
+    "message": "Verzenden"
+  },
+  "actionOauth": {
+    "message": "Een account koppelen"
+  },
+  "actionSensitiveChange": {
+    "message": "Een gevoelige wijziging aanbrengen"
+  },
+  "actionNetworkSummary": {
+    "message": "Een overzicht van verbindingen bekijken"
+  },
+  "cmdPanicStop": {
+    "message": "Nu stoppen"
+  },
+  "cmdPinToPrompt": {
+    "message": "Deze informatie gebruiken"
+  },
+  "approvalTitle": {
+    "message": "Deze actie toestaan?"
+  },
+  "approve": {
+    "message": "Goedkeuren"
+  },
+  "deny": {
+    "message": "Weigeren"
+  },
+  "grant": {
+    "message": "Toestaan in dit tabblad"
+  },
+  "site": {
+    "message": "Website"
+  },
+  "action": {
+    "message": "Actie"
+  },
+  "recipient": {
+    "message": "Ontvanger"
+  },
+  "change": {
+    "message": "Wijziging"
+  },
+  "address": {
+    "message": "Adres"
+  },
+  "amount": {
+    "message": "Bedrag"
+  },
+  "statusActive": {
+    "message": "Sessie actief in dit tabblad"
+  },
+  "statusRevoked": {
+    "message": "Toestemming ingetrokken. Je toestemming is nodig om opnieuw te beginnen."
+  },
+  "statusIdle": {
+    "message": "Geen sessie in dit tabblad"
+  },
+  "statusDisconnected": {
+    "message": "Browsen is niet verbonden"
+  },
+  "modeReadOnly": {
+    "message": "Alleen lezen"
+  },
+  "modeInteractive": {
+    "message": "Interactieve hulp"
+  },
+  "shortcutUnassigned": {
+    "message": "Geen sneltoets ingesteld"
+  },
+  "statusUnavailable": {
+    "message": "Status kon niet worden gecontroleerd"
+  },
+  "sessionsStopped": {
+    "message": "Sessies gestopt"
+  },
+  "stepUnavailable": {
+    "message": "Deze stap is niet beschikbaar. Controleer de huidige status voordat je het opnieuw probeert."
+  },
+  "changeUnconfirmed": {
+    "message": "De wijziging kon niet worden bevestigd. Open dit paneel opnieuw en controleer of de wijziging is toegepast voordat je het opnieuw probeert."
+  },
+  "chromeDescription": {
+    "message": "Houd toezicht op de hulp van Browsen in je browser en stop die wanneer je wilt."
+  },
+  "firefoxDescription": {
+    "message": "Deel een overzicht van de opbouw van het geselecteerde tabblad met Browsen op je computer."
+  },
+  "handoverInstructions": {
+    "message": "Jij bent aan de beurt. Rond deze stap af en klik op Doorgaan."
+  },
+  "handoverContinue": {
+    "message": "Doorgaan"
+  },
+  "firefoxIntro": {
+    "message": "Stuur het aantal hoofdsecties, koppen, tabellen en lijsten in dit tabblad samen met technische verbindingsgegevens naar Browsen op je computer."
+  },
+  "firefoxShare": {
+    "message": "Overzicht delen"
+  },
+  "firefoxPermissionDenied": {
+    "message": "Om te delen is toestemming nodig. Kies opnieuw Samenvatting delen en geef toestemming."
+  },
+  "firefoxDelivered": {
+    "message": "De app op je computer heeft het overzicht ontvangen."
+  },
+  "firefoxDeliveryFailed": {
+    "message": "De bezorging kon niet worden bevestigd. Controleer of de lokale Browsen-bridge is geïnstalleerd en actief is en probeer het opnieuw."
+  },
+  "resume": {
+    "message": "Browsen hervatten"
+  },
+  "statusPanicked": {
+    "message": "Gestopt. Agents kunnen niets doen totdat je hervat."
+  },
+  "handoverTitle": {
+    "message": "Browsen heeft je hulp nodig"
+  },
+  "handoverDone": {
+    "message": "Klaar"
+  },
+  "handoverCancel": {
+    "message": "Annuleren"
+  },
+  "handoverSignIn": {
+    "message": "Log in en klik dan op Klaar."
+  },
+  "handoverConfirmation": {
+    "message": "Controleer de bevestiging en klik dan op Klaar."
+  },
+  "handoverBrowserPrompt": {
+    "message": "Beantwoord de browservraag en klik dan op Klaar."
+  },
+  "handoverManualStep": {
+    "message": "Voltooi de handmatige stap en klik dan op Klaar."
+  },
+  "handoverAgentSays": {
+    "message": "Agent"
+  },
+  "spacesHeading": {
+    "message": "Ruimtes van de agent"
+  },
+  "closeSpace": {
+    "message": "Sluiten"
+  },
+  "runningActions": {
+    "message": "Acties in uitvoering"
+  },
+  "spaceClosed": {
+    "message": "Ruimte gesloten"
+  },
+  "closeSpaceLabel": {
+    "message": "Tabbladen in ruimte $SPACE$ sluiten",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      }
+    }
+  },
+  "closeSpaceTabs": {
+    "message": "Tabbladen in deze ruimte sluiten"
+  },
+  "closeSpaceConfirm": {
+    "message": "Ruimte: $SPACE$. Aantal te sluiten tabbladen: $COUNT$.",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      },
+      "count": {
+        "content": "$2"
+      }
+    }
+  },
+  "firefoxTabUnavailable": {
+    "message": "Selecteer een normaal webtabblad en laat het open terwijl je de samenvatting deelt."
+  }
+}

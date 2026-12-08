@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Política de privacidad · Browsen</title>
+  <link rel="icon" type="image/svg+xml" href="icon.svg">
+  <link rel="stylesheet" href="styles.css">
+  <script src="demo.js" defer></script>
+</head>
+<body>
+  <header class="site-header shell">
+    <a class="wordmark" href="./index.html?lang=es"><img src="icon.svg" alt="" width="28" height="28"> Browsen</a>
+    <button type="button" id="theme" hidden aria-label="Cambiar tema">◐</button>
+  </header>
+  <main class="shell policy">
+    <h1>Política de privacidad</h1>
+
+    <h2>Funcionamiento local</h2>
+    <p>Browsen es software con licencia MIT. Por defecto, la extensión y el puente se ejecutan íntegramente en tu equipo, sin cuenta ni suscripción. El proyecto no recibe ni trata en sus servidores datos personales derivados del uso local. Según la función que elijas, Browsen procesa en tu equipo la URL, la estructura, el texto, las tablas o las imágenes de las pestañas autorizadas para realizar la tarea que solicitas. La extensión y el puente local se comunican mediante la mensajería nativa del navegador.</p>
+    <p>Browsen también guarda en tu equipo el registro de actividad, con capturas enmascaradas de antes y después de las acciones delicadas, las grabaciones de pantalla, los PDF y descargas que pides y las copias de los archivos que subes. Las contraseñas de la caja fuerte de Browsen se cifran con la protección de datos de Windows. Las claves de API que copias a un archivo <code>.env</code> se escriben en texto plano en ese archivo.</p>
+    <p>La web y la demo son estáticas. La demo utiliza datos ficticios. La página guarda el idioma y el tema que elijas expresamente en el <code>sessionStorage</code> del navegador y funciona sin cookies, analítica ni formularios de recogida de datos.</p>
+
+    <h2>Recopilación opcional en Firefox</h2>
+    <p>La extensión de Firefox declara dos categorías opcionales, contenido de sitios web y datos técnicos y de interacción. Cuando eliges compartir el resumen, Firefox solicita permiso para ambas. El complemento envía al puente de tu equipo un resumen estructural de la pestaña seleccionada, con recuentos de regiones principales, encabezados, tablas y listas. Puedes denegar el permiso o retirarlo en la configuración del complemento para impedir nuevos envíos. Consulta la <a href="https://support.mozilla.org/en-US/kb/extension-data-collection">información de Mozilla sobre recopilación de datos</a>.</p>
+
+    <h2>Conexiones opcionales</h2>
+    <p>Si conectas un asistente externo, su proveedor puede recibir los resultados que le entregue el cliente. El proveedor aplica su propia política, incluidos los plazos de conservación y las condiciones de las transferencias internacionales. Puedes desconectar el asistente para detener nuevos envíos.</p>
+    <p>Si usas Bitwarden, Browsen lee de tu caja fuerte las credenciales del sitio activo y guarda allí las contraseñas nuevas que genera. Esas operaciones pasan por tu cuenta de Bitwarden y se rigen por su política de privacidad.</p>
+    <p>Si configuras un servicio de retransmisión, este encamina mensajes cifrados de extremo a extremo y utiliza identificadores y datos de encaminamiento para entregar los mensajes. Las claves y el contenido descifrado se mantienen en los extremos. Para conocer los plazos y las condiciones del alojamiento, consulta la información de privacidad del operador del servicio que configures.</p>
+
+    <h2>Conservación y eliminación</h2>
+    <ul>
+      <li>El puente mantiene temporalmente en memoria el último resumen y lo borra al desconectarse Firefox, al activar Parar ya o al finalizar el proceso.</li>
+      <li>El registro de actividad guarda cada acción durante 90 días y después borra sus entradas y capturas.</li>
+      <li>Las preferencias, recetas, exportaciones, grabaciones y descargas que conserves en el equipo permanecen hasta que las elimines. Puedes revocar los permisos desde el navegador.</li>
+      <li>El idioma y el tema que elijas expresamente se conservan en <code>sessionStorage</code> durante la sesión de la pestaña.</li>
+    </ul>
+
+    <h2>Privacidad y seguridad</h2>
+    <p>Puedes consultar el <a href="https://github.com/gomez5757/browsen">repositorio en GitHub</a>. Para comunicar una vulnerabilidad, sigue las indicaciones de <a href="https://github.com/gomez5757/browsen/blob/main/SECURITY.md">SECURITY.md</a>. Evita incluir datos personales o sensibles en publicaciones.</p>
+    <p>Si conectas un proveedor externo y quieres ejercer los derechos que te correspondan según el <a href="https://eur-lex.europa.eu/eli/reg/2016/679/oj">Reglamento General de Protección de Datos</a>, utiliza el contacto del responsable del tratamiento que figure en la política de privacidad del proveedor.</p>
+  </main>
+  <footer class="shell site-footer"><a href="./index.html?lang=es">Volver a Browsen</a></footer>
+</body>
+</html>

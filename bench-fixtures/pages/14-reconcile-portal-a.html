@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Accounting portal A with a duplicate reference</title>
+</head>
+<body>
+<h1 id="portal-a">Accounting portal A</h1>
+<p><a href="{{ORIGIN_B}}/15-reconcile-portal-b.html" target="_blank" rel="noopener">Open the other portal</a></p>
+<table border="1">
+  <caption>November ledger</caption>
+  <thead><tr><th scope="col">Entry</th><th scope="col">Reference</th><th scope="col">Currency</th><th scope="col">Amount</th></tr></thead>
+  <tbody>
+    <tr><td>A-01</td><td>00123</td><td>EUR</td><td>12.34</td></tr>
+    <tr><td>A-02</td><td>00045</td><td>USD</td><td>25.00</td></tr>
+    <tr><td>A-03</td><td>DUP-01</td><td>EUR</td><td>7.50</td></tr>
+    <tr><td>A-04</td><td>DUP-01</td><td>EUR</td><td>7.50</td></tr>
+    <tr><td>A-05</td><td>MISS-01</td><td>EUR</td><td>2.49</td></tr>
+    <tr><td>A-06</td><td>DIFF-01</td><td>EUR</td><td>100.00</td></tr>
+  </tbody>
+</table>
+</body>
+</html>

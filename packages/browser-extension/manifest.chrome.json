@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "Browsen",
+  "version": "0.12.0",
+  "default_locale": "en",
+  "minimum_chrome_version": "132",
+  "description": "__MSG_chromeDescription__",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "permissions": ["debugger", "nativeMessaging", "tabs", "tabGroups", "downloads", "webNavigation", "storage", "notifications", "alarms", "scripting"],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "background": { "service_worker": "mv3/service-worker.js", "type": "module" },
+  "action": {
+    "default_popup": "popup/popup.html",
+    "default_title": "Browsen",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "commands": {
+    "panic-stop": { "suggested_key": { "default": "Alt+Shift+X" }, "description": "__MSG_cmdPanicStop__" },
+    "pin-to-prompt": { "suggested_key": { "default": "Alt+Shift+P" }, "description": "__MSG_cmdPinToPrompt__" }
+  },
+  "content_security_policy": { "extension_pages": "script-src 'self'; object-src 'none'" }
+}

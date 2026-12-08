@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Registro de actividad · Browsen</title>
+  <link rel="stylesheet" href="log.css">
+  <script type="module" src="log.js"></script>
+</head>
+<body>
+  <main>
+    <h1 id="heading"></h1>
+    <label for="day" id="day-label"></label>
+    <input id="day" type="date" required>
+    <button id="reload" type="button"></button>
+    <p id="status" role="status"></p>
+    <table hidden>
+      <thead><tr>
+        <th id="time" scope="col"></th><th id="site" scope="col"></th>
+        <th id="summary" scope="col"></th><th id="outcome" scope="col"></th>
+      </tr></thead>
+      <tbody></tbody>
+    </table>
+    <nav id="pages" hidden>
+      <button id="previous" type="button"></button>
+      <button id="next" type="button"></button>
+    </nav>
+  </main>
+</body>
+</html>

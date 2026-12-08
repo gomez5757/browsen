@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Browsen ayuda a trabajar con las pestañas que eliges y a comprobar de dónde sale cada resultado.">
+  <title>Browsen</title>
+  <link rel="icon" type="image/svg+xml" href="icon.svg">
+  <link rel="stylesheet" href="styles.css">
+  <script src="demo.js" defer></script>
+</head>
+<body>
+  <header class="site-header shell">
+    <a class="wordmark" href="./index.html"><img src="icon.svg" alt="" width="28" height="28"> Browsen</a>
+    <nav aria-label="Principal" data-i18n-label="navLabel">
+      <a href="#demo" data-i18n="navDemo">Demo</a>
+      <a href="#open-source" data-i18n="navOpenSource">Licencia</a>
+      <a href="./privacy.html" data-privacy-link data-i18n="navPrivacy">Privacidad</a>
+    </nav>
+    <div class="controls">
+      <button type="button" id="language" hidden aria-label="English" lang="en">English</button>
+      <button type="button" id="theme" hidden aria-label="Cambiar tema" data-i18n-label="themeLabel">◐</button>
+    </div>
+  </header>
+  <main class="shell">
+    <section class="hero" aria-labelledby="title">
+      <h1 id="title" data-i18n="heroTitle">Cuadra tus portales. Comprueba cada diferencia.</h1>
+      <p data-i18n="heroDescription">Browsen permite que tu asistente de IA trabaje con las pestañas que eliges. Compara dos portales, comprueba el origen de cada resultado y conserva el control de las acciones sensibles.</p>
+      <div class="hero-actions">
+        <a class="button primary" href="#demo" data-i18n="tryExample">Probar este caso</a>
+      </div>
+      <details class="quick-start">
+        <summary data-i18n="quickStart">Inicio rápido desde el código fuente</summary>
+        <p data-i18n="quickStartRequirements">Necesitas Windows, Git, Node.js 24 LTS con npm y acceso al repositorio mientras sea privado.</p>
+        <pre><code>git clone https://github.com/gomez5757/browsen.git
+cd browsen
+npm ci
+npm run build</code></pre>
+        <p><a href="https://github.com/gomez5757/browsen#your-first-browser-call-from-a-windows-checkout" data-i18n="quickStartSetup">Completa la instalación de la extensión y el host nativo con la guía de Windows del README.</a></p>
+      </details>
+    </section>
+    <section class="trust" id="open-source" aria-labelledby="trust-title">
+      <h2 id="trust-title" data-i18n="trustTitle">Licencia MIT</h2>
+      <p data-i18n="trustDescription">La extensión y el resto de los paquetes tienen licencia MIT y pueden ejecutarse en local sin coste. El acceso al código está limitado mientras el repositorio sea privado.</p>
+    </section>
+    <section class="section" id="demo" aria-labelledby="demo-title">
+      <h2 id="demo-title" data-i18n="tryExample">Probar este caso</h2>
+      <p class="muted" data-i18n="demoDescription">Dos portales ficticios y un cierre de mes. Concilia por referencia e importe.</p>
+      <div class="workspace">
+        <div class="portals">
+          <table>
+            <caption>Portal A</caption>
+            <thead><tr><th scope="col" data-i18n="reference">Referencia</th><th scope="col" data-i18n="amount">Importe</th></tr></thead>
+            <tbody id="portal-a">
+              <tr data-cents="12575" tabindex="-1"><th scope="row">00123</th><td>125,75 €</td></tr>
+              <tr data-cents="4800" tabindex="-1"><th scope="row">00124</th><td>48,00 €</td></tr>
+              <tr data-cents="4800" tabindex="-1"><th scope="row">00124</th><td>48,00 €</td></tr>
+              <tr data-cents="9700" tabindex="-1"><th scope="row">00125</th><td>97,00 €</td></tr>
+              <tr data-cents="21000" tabindex="-1"><th scope="row">00126</th><td>210,00 €</td></tr>
+            </tbody>
+          </table>
+          <table>
+            <caption>Portal B</caption>
+            <thead><tr><th scope="col" data-i18n="reference">Referencia</th><th scope="col" data-i18n="amount">Importe</th></tr></thead>
+            <tbody id="portal-b">
+              <tr data-cents="12575" tabindex="-1"><th scope="row">00123</th><td>125,75 €</td></tr>
+              <tr data-cents="4800" tabindex="-1"><th scope="row">00124</th><td>48,00 €</td></tr>
+              <tr data-cents="20100" tabindex="-1"><th scope="row">00126</th><td>201,00 €</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="demo-actions">
+          <button type="button" id="compare" hidden class="primary" aria-controls="findings" data-i18n="reconcile">Conciliar portales</button>
+          <button type="button" id="save" hidden data-i18n="recipeAction">Ver cómo se guardan las recetas</button>
+        </div>
+        <p id="status" role="status" class="muted"></p>
+        <ul id="findings" class="findings" hidden></ul>
+        <noscript>
+          <p>Activa JavaScript para conciliar las tablas y resaltar las pruebas.</p>
+          <p>La versión inglesa de esta página requiere JavaScript / <span lang="en">The English version of this page requires JavaScript.</span></p>
+          <p><a href="./privacy.html">Política de privacidad</a> · <a href="./privacy-en.html" lang="en">Privacy policy</a></p>
+        </noscript>
+      </div>
+    </section>
+    <section class="section" aria-labelledby="bench-title">
+      <h2 id="bench-title" data-i18n="benchmarks">Pruebas de rendimiento</h2>
+      <div class="benchmark">
+        <div><h3 data-i18n="acceptanceTargets">Objetivos de aceptación</h3><p data-i18n="acceptanceDescription">15 de 15 casos con resultados correctos. Cero referencias alteradas y cero conciliaciones falsas con tablas parciales.</p></div>
+        <div><h3 data-i18n="benchmarkResults">Resultados</h3><p data-i18n="benchmarkDescription">Sin resultados publicados. El ahorro de tokens se mide entre tareas completadas con resultados equivalentes.</p></div>
+      </div>
+    </section>
+  </main>
+  <footer class="shell site-footer"><span>Browsen</span><a href="./privacy.html" data-privacy-link data-i18n="privacyPolicy">Política de privacidad</a></footer>
+  <dialog id="save-dialog" aria-labelledby="save-title">
+    <h2 id="save-title" data-i18n="recipeTitle">Cómo se guardan las recetas</h2>
+    <p data-i18n="recipeDescription">En Browsen puedes guardar pares de portales, reglas de comparación y recetas locales en tu equipo sin suscripciones de pago. Este ejemplo de página usa datos ficticios y no guarda nada.</p>
+    <form method="dialog"><button class="primary" data-i18n="close">Cerrar</button></form>
+  </dialog>
+</body>
+</html>

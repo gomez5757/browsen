@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Back navigation restores the same document when BFCache is available</title>
+</head>
+<body>
+<h1>Back/forward cache source</h1>
+<p id="bfcache-status" role="status">Loading</p>
+<p>Document ID <output id="document-id"></output></p>
+<p><label>Draft <input id="draft" autocomplete="off"></label></p>
+<a href="/09-bfcache-target.html">Continue to destination</a>
+<script>
+
+  const suffix = Array.from(crypto.getRandomValues(new Uint8Array(24)), value =>
+    String.fromCharCode(97 + value % 26)).join('');
+  document.querySelector('#document-id').textContent = 'bfcache-document-' + suffix;
+  window.addEventListener('pageshow', event => {
+    const status = document.querySelector('#bfcache-status');
+    status.dataset.persisted = String(event.persisted);
+    const reasons = performance.getEntriesByType('navigation')[0]?.notRestoredReasons;
+    status.textContent = 'pageshow.persisted === ' + event.persisted
+      + (reasons ? ' ' + JSON.stringify(reasons) : '');
+  });
+</script>
+</body>
+</html>

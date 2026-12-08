@@ -1,0 +1,241 @@
+{
+  "permissionLabel": {"message":"권한"},
+  "permissionLevel_read_only": {"message":"읽기 전용"},
+  "permissionLevel_ask_all": {"message":"모든 작업 묻기"},
+  "permissionLevel_ask_sensitive": {"message":"민감한 단계만 묻기"},
+  "permissionLevel_no_ask": {"message":"묻지 않음"},
+  "permissionTitle": {"message":"이 작업을 허용할까요?"},
+  "permissionAllow": {"message":"허용"},
+  "permissionCancel": {"message":"취소"},
+  "permissionRequest": {"message":"에이전트가 $three$에서 $two$$one$ 작업을 하려고 합니다.","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
+  "permissionSchedule": {"message":"민감한 단계를 포함해 레시피 “$one$”을 자동으로 실행하도록 허용할까요?","placeholders":{"one":{"content":"$1"}}},
+  "permissionAction_click": {"message":"클릭"},
+  "permissionAction_fill": {"message":"입력"},
+  "permissionAction_select": {"message":"옵션 선택"},
+  "permissionAction_choose": {"message":"옵션 고르기"},
+  "permissionAction_check": {"message":"확인란 변경"},
+  "permissionAction_press": {"message":"키 누르기"},
+  "permissionAction_drag": {"message":"드래그"},
+  "permissionAction_upload": {"message":"파일 업로드"},
+  "permissionAction_download": {"message":"다운로드"},
+  "permissionAction_goto": {"message":"페이지 열기"},
+  "permissionAction_back": {"message":"뒤로 가기"},
+  "permissionAction_forward": {"message":"앞으로 가기"},
+  "permissionAction_reload": {"message":"페이지 새로 고침"},
+  "permissionAction_read": {"message":"키 복사"},
+  "logOpen": { "message": "기록 보기" },
+  "logHeading": { "message": "활동 기록" },
+  "logDay": { "message": "날짜" },
+  "logReload": { "message": "새로 고침" },
+  "logTime": { "message": "시간" },
+  "logSite": { "message": "사이트" },
+  "logSummary": { "message": "수행한 작업" },
+  "logOutcome": { "message": "결과" },
+  "logPrevious": { "message": "이전" },
+  "logNext": { "message": "다음" },
+  "logLoading": { "message": "기록을 불러오는 중…" },
+  "logEmpty": { "message": "이 날짜에는 활동이 없습니다." },
+  "logSuccess": { "message": "성공" },
+  "logBefore": { "message": "작업 전" },
+  "logAfter": { "message": "작업 후" },
+  "logUnavailable": { "message": "기록을 열 수 없습니다." },
+  "languageTag": {
+    "message": "ko"
+  },
+  "actionSnapshot": {
+    "message": "페이지 읽기"
+  },
+  "actionClick": {
+    "message": "항목 클릭"
+  },
+  "actionFill": {
+    "message": "텍스트 입력"
+  },
+  "actionFillPii": {
+    "message": "개인정보 입력"
+  },
+  "actionScroll": {
+    "message": "페이지 스크롤"
+  },
+  "actionNavigate": {
+    "message": "주소 열기"
+  },
+  "actionPayment": {
+    "message": "결제하기"
+  },
+  "actionSend": {
+    "message": "보내기"
+  },
+  "actionOauth": {
+    "message": "계정 연결"
+  },
+  "actionSensitiveChange": {
+    "message": "중요한 변경 수행"
+  },
+  "actionNetworkSummary": {
+    "message": "연결 요약 보기"
+  },
+  "cmdPanicStop": {
+    "message": "지금 중지"
+  },
+  "cmdPinToPrompt": {
+    "message": "이 정보 사용"
+  },
+  "approvalTitle": {
+    "message": "이 작업을 허용할까요?"
+  },
+  "approve": {
+    "message": "승인"
+  },
+  "deny": {
+    "message": "거부"
+  },
+  "grant": {
+    "message": "이 탭에서 허용"
+  },
+  "site": {
+    "message": "사이트"
+  },
+  "action": {
+    "message": "작업"
+  },
+  "recipient": {
+    "message": "받는 사람"
+  },
+  "change": {
+    "message": "변경 내용"
+  },
+  "address": {
+    "message": "주소"
+  },
+  "amount": {
+    "message": "금액"
+  },
+  "statusActive": {
+    "message": "이 탭에서 세션 진행 중"
+  },
+  "statusRevoked": {
+    "message": "권한이 철회되었습니다. 다시 시작하려면 허용해야 합니다."
+  },
+  "statusIdle": {
+    "message": "이 탭에 세션이 없습니다"
+  },
+  "statusDisconnected": {
+    "message": "Browsen 연결이 끊어졌습니다"
+  },
+  "modeReadOnly": {
+    "message": "읽기 전용"
+  },
+  "modeInteractive": {
+    "message": "허용하면 세션이 끝나거나 권한을 철회하거나 권한이 만료될 때까지 어시스턴트가 이 탭에서 클릭하고 작업할 수 있습니다."
+  },
+  "shortcutUnassigned": {
+    "message": "지정된 단축키 없음"
+  },
+  "statusUnavailable": {
+    "message": "상태를 확인할 수 없습니다"
+  },
+  "sessionsStopped": {
+    "message": "세션을 중지했습니다"
+  },
+  "stepUnavailable": {
+    "message": "이 단계를 진행할 수 없습니다. 다시 시도하기 전에 현재 상태를 확인하세요."
+  },
+  "changeUnconfirmed": {
+    "message": "변경 사항을 확인하지 못했습니다. 이 패널을 다시 열고 변경이 적용됐는지 확인한 후 다시 시도하세요."
+  },
+  "chromeDescription": {
+    "message": "브라우저에서 Browsen의 지원을 확인하고 중지할 수 있습니다."
+  },
+  "firefoxDescription": {
+    "message": "선택한 탭의 구조 요약을 컴퓨터의 Browsen과 공유합니다."
+  },
+  "handoverInstructions": {
+    "message": "직접 진행할 차례입니다. 이 단계를 완료한 뒤 계속을 누르세요."
+  },
+  "handoverContinue": {
+    "message": "계속"
+  },
+  "firefoxIntro": {
+    "message": "이 탭의 주요 영역, 제목, 표, 목록 수와 연결 관련 기술 정보를 컴퓨터의 Browsen에 보냅니다."
+  },
+  "firefoxShare": {
+    "message": "요약 공유"
+  },
+  "firefoxPermissionDenied": {
+    "message": "공유하려면 권한이 필요합니다. 요약 공유를 다시 선택하고 액세스를 허용하세요."
+  },
+  "firefoxDelivered": {
+    "message": "컴퓨터의 앱에서 요약을 받았습니다."
+  },
+  "firefoxDeliveryFailed": {
+    "message": "전달을 확인하지 못했습니다. 로컬 Browsen 브리지가 설치되어 실행 중인지 확인한 후 다시 시도하세요."
+  },
+  "resume": {
+    "message": "Browsen 다시 시작"
+  },
+  "statusPanicked": {
+    "message": "중지됨. 다시 시작할 때까지 에이전트가 작업할 수 없습니다."
+  },
+  "handoverTitle": {
+    "message": "Browsen에 도움이 필요합니다"
+  },
+  "handoverDone": {
+    "message": "완료"
+  },
+  "handoverCancel": {
+    "message": "취소"
+  },
+  "handoverSignIn": {
+    "message": "로그인한 다음 완료를 클릭하세요."
+  },
+  "handoverConfirmation": {
+    "message": "확인 내용을 검토한 다음 완료를 클릭하세요."
+  },
+  "handoverBrowserPrompt": {
+    "message": "브라우저 메시지에 응답한 다음 완료를 클릭하세요."
+  },
+  "handoverManualStep": {
+    "message": "수동 단계를 마친 다음 완료를 클릭하세요."
+  },
+  "handoverAgentSays": {
+    "message": "에이전트"
+  },
+  "spacesHeading": {
+    "message": "에이전트 공간"
+  },
+  "closeSpace": {
+    "message": "닫기"
+  },
+  "runningActions": {
+    "message": "실행 중인 작업"
+  },
+  "spaceClosed": {
+    "message": "공간을 닫았습니다"
+  },
+  "closeSpaceLabel": {
+    "message": "$SPACE$ 공간의 탭 닫기",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      }
+    }
+  },
+  "closeSpaceTabs": {
+    "message": "이 공간의 탭 닫기"
+  },
+  "closeSpaceConfirm": {
+    "message": "공간: $SPACE$. 닫을 탭 수: $COUNT$개.",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      },
+      "count": {
+        "content": "$2"
+      }
+    }
+  },
+  "firefoxTabUnavailable": {
+    "message": "일반 웹 탭을 선택하고 요약을 공유하는 동안 열어 두세요."
+  }
+}

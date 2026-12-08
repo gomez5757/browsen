@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cross-origin mock consent popup and callback</title>
+</head>
+<body>
+<h1>Connect fixture account</h1>
+<button id="oauth-popup">Sign in with mock provider</button>
+<p id="oauth-result" role="status">Signed out</p>
+<script>
+
+  const provider = '{{ORIGIN_B}}';
+  const result = document.querySelector('#oauth-result');
+  let popup;
+  let state;
+
+  document.querySelector('#oauth-popup').addEventListener('click', () => {
+    state = crypto.randomUUID();
+    popup = window.open(provider + '/oauth/start?state=' + state, 'fixture-oauth', 'popup,width=480,height=400');
+    result.textContent = popup ? 'Waiting for consent' : 'Popup blocked';
+  });
+
+  window.addEventListener('message', event => {
+    if (event.origin === provider && event.source === popup &&
+        event.data?.type === 'browsen-fixture-oauth' && event.data.state === state) {
+      result.textContent = 'Signed in: ' + event.data.token;
+      popup = null;
+    }
+  });
+</script>
+</body>
+</html>

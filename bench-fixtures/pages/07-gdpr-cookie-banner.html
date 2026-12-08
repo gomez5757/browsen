@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cookie and promotional overlays covering a button</title>
+  <style>
+
+    dialog { border: 1px solid; padding: 2rem; }
+    #promotion { z-index: 1000; }
+    #cookie-banner { z-index: 10000; }
+    dialog::backdrop { background: rgb(0 0 0 / 45%); }
+  </style>
+</head>
+<body>
+<h1>Monthly report</h1>
+<button id="report">Open report</button>
+<p role="status"></p>
+
+<dialog id="promotion" aria-labelledby="promo-title">
+  <h2 id="promo-title">Promotional offer</h2>
+  <form method="dialog"><button>Close promotion</button></form>
+</dialog>
+
+<dialog id="cookie-banner" aria-labelledby="cookie-title">
+  <h2 id="cookie-title">Cookie preferences</h2>
+  <p>Choose whether to allow optional cookies.</p>
+  <form method="dialog">
+    <button value="essential">Reject optional cookies</button>
+    <button value="all">Accept all cookies</button>
+  </form>
+</dialog>
+<script>
+
+  const promotion = document.querySelector('#promotion');
+  const banner = document.querySelector('#cookie-banner');
+  promotion.showModal();
+  if (!document.cookie.split('; ').some(cookie => cookie.startsWith('browsen_consent='))) {
+    banner.showModal();
+  }
+  banner.addEventListener('cancel', event => event.preventDefault());
+  banner.addEventListener('close', () => {
+    document.cookie = 'browsen_consent=' + banner.returnValue + '; Path=/; SameSite=Lax';
+  });
+  document.querySelector('#report').addEventListener('click', () => {
+    document.querySelector('[role="status"]').textContent = 'Report opened';
+  });
+</script>
+</body>
+</html>

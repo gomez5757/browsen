@@ -1,0 +1,241 @@
+{
+  "permissionLabel": {"message":"สิทธิ์"},
+  "permissionLevel_read_only": {"message":"อ่านอย่างเดียว"},
+  "permissionLevel_ask_all": {"message":"ถามทุกการทำงาน"},
+  "permissionLevel_ask_sensitive": {"message":"ถามเฉพาะขั้นตอนที่อ่อนไหว"},
+  "permissionLevel_no_ask": {"message":"ไม่ต้องถาม"},
+  "permissionTitle": {"message":"อนุญาตการทำงานนี้ไหม"},
+  "permissionAllow": {"message":"อนุญาต"},
+  "permissionCancel": {"message":"ยกเลิก"},
+  "permissionRequest": {"message":"เอเจนต์ต้องการ$one$$two$ บน $three$","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
+  "permissionSchedule": {"message":"อนุญาตให้สูตร “$one$” ทำงานเองได้ รวมถึงขั้นตอนที่อ่อนไหวไหม","placeholders":{"one":{"content":"$1"}}},
+  "permissionAction_click": {"message":"คลิก"},
+  "permissionAction_fill": {"message":"กรอกข้อมูล"},
+  "permissionAction_select": {"message":"เลือกตัวเลือก"},
+  "permissionAction_choose": {"message":"เลือกตัวเลือกหนึ่งรายการ"},
+  "permissionAction_check": {"message":"เปลี่ยนช่องทำเครื่องหมาย"},
+  "permissionAction_press": {"message":"กดปุ่มบนคีย์บอร์ด"},
+  "permissionAction_drag": {"message":"ลาก"},
+  "permissionAction_upload": {"message":"อัปโหลดไฟล์"},
+  "permissionAction_download": {"message":"ดาวน์โหลด"},
+  "permissionAction_goto": {"message":"เปิดหน้าเว็บ"},
+  "permissionAction_back": {"message":"ย้อนกลับ"},
+  "permissionAction_forward": {"message":"ไปข้างหน้า"},
+  "permissionAction_reload": {"message":"รีโหลดหน้าเว็บ"},
+  "permissionAction_read": {"message":"คัดลอกคีย์"},
+  "logOpen": { "message": "ดูบันทึก" },
+  "logHeading": { "message": "บันทึกกิจกรรม" },
+  "logDay": { "message": "วัน" },
+  "logReload": { "message": "รีเฟรช" },
+  "logTime": { "message": "เวลา" },
+  "logSite": { "message": "เว็บไซต์" },
+  "logSummary": { "message": "สิ่งที่ทำ" },
+  "logOutcome": { "message": "ผลลัพธ์" },
+  "logPrevious": { "message": "ก่อนหน้า" },
+  "logNext": { "message": "ถัดไป" },
+  "logLoading": { "message": "กำลังโหลดบันทึก…" },
+  "logEmpty": { "message": "ไม่มีกิจกรรมในวันนั้น" },
+  "logSuccess": { "message": "สำเร็จ" },
+  "logBefore": { "message": "ก่อนทำ" },
+  "logAfter": { "message": "หลังทำ" },
+  "logUnavailable": { "message": "เปิดบันทึกไม่ได้" },
+  "languageTag": {
+    "message": "th"
+  },
+  "actionSnapshot": {
+    "message": "อ่านหน้าเว็บ"
+  },
+  "actionClick": {
+    "message": "คลิกรายการ"
+  },
+  "actionFill": {
+    "message": "ป้อนข้อความ"
+  },
+  "actionFillPii": {
+    "message": "กรอกข้อมูลส่วนบุคคล"
+  },
+  "actionScroll": {
+    "message": "เลื่อนหน้าเว็บ"
+  },
+  "actionNavigate": {
+    "message": "เปิดที่อยู่เว็บ"
+  },
+  "actionPayment": {
+    "message": "ชำระเงิน"
+  },
+  "actionSend": {
+    "message": "ส่ง"
+  },
+  "actionOauth": {
+    "message": "เชื่อมโยงบัญชี"
+  },
+  "actionSensitiveChange": {
+    "message": "แก้ไขข้อมูลที่ละเอียดอ่อน"
+  },
+  "actionNetworkSummary": {
+    "message": "ดูสรุปการเชื่อมต่อ"
+  },
+  "cmdPanicStop": {
+    "message": "หยุดทันที"
+  },
+  "cmdPinToPrompt": {
+    "message": "ใช้ข้อมูลนี้"
+  },
+  "approvalTitle": {
+    "message": "อนุญาตให้ทำรายการนี้ไหม?"
+  },
+  "approve": {
+    "message": "อนุมัติ"
+  },
+  "deny": {
+    "message": "ปฏิเสธ"
+  },
+  "grant": {
+    "message": "อนุญาตในแท็บนี้"
+  },
+  "site": {
+    "message": "เว็บไซต์"
+  },
+  "action": {
+    "message": "การดำเนินการ"
+  },
+  "recipient": {
+    "message": "ผู้รับ"
+  },
+  "change": {
+    "message": "การเปลี่ยนแปลง"
+  },
+  "address": {
+    "message": "ที่อยู่เว็บ"
+  },
+  "amount": {
+    "message": "จำนวนเงิน"
+  },
+  "statusActive": {
+    "message": "กำลังทำงานในแท็บนี้"
+  },
+  "statusRevoked": {
+    "message": "เพิกถอนสิทธิ์แล้ว ต้องได้รับอนุญาตจากคุณจึงจะเริ่มใหม่ได้"
+  },
+  "statusIdle": {
+    "message": "ไม่มีเซสชันในแท็บนี้"
+  },
+  "statusDisconnected": {
+    "message": "Browsen ขาดการเชื่อมต่อ"
+  },
+  "modeReadOnly": {
+    "message": "อ่านอย่างเดียว"
+  },
+  "modeInteractive": {
+    "message": "ช่วยดำเนินการ"
+  },
+  "shortcutUnassigned": {
+    "message": "ไม่ได้ตั้งแป้นพิมพ์ลัด"
+  },
+  "statusUnavailable": {
+    "message": "ตรวจสอบสถานะไม่ได้"
+  },
+  "sessionsStopped": {
+    "message": "หยุดทุกเซสชันแล้ว"
+  },
+  "stepUnavailable": {
+    "message": "ขั้นตอนนี้ไม่พร้อมใช้งาน โปรดตรวจสอบสถานะปัจจุบันก่อนลองอีกครั้ง"
+  },
+  "changeUnconfirmed": {
+    "message": "ยืนยันการเปลี่ยนแปลงไม่ได้ โปรดเปิดแผงนี้อีกครั้งและตรวจสอบว่าการเปลี่ยนแปลงมีผลแล้วหรือไม่ก่อนลองอีกครั้ง"
+  },
+  "chromeDescription": {
+    "message": "ดูและหยุดการช่วยเหลือของ Browsen ในเบราว์เซอร์"
+  },
+  "firefoxDescription": {
+    "message": "แชร์สรุปโครงสร้างแท็บที่เลือกกับ Browsen บนคอมพิวเตอร์ของคุณ"
+  },
+  "handoverInstructions": {
+    "message": "ถึงตาคุณแล้ว ทำขั้นตอนนี้ให้เสร็จ จากนั้นคลิกดำเนินการต่อ"
+  },
+  "handoverContinue": {
+    "message": "ดำเนินการต่อ"
+  },
+  "firefoxIntro": {
+    "message": "ส่งจำนวนส่วนหลัก หัวเรื่อง ตาราง และรายการในแท็บนี้ พร้อมรายละเอียดทางเทคนิคของการเชื่อมต่อไปยัง Browsen บนคอมพิวเตอร์ของคุณ"
+  },
+  "firefoxShare": {
+    "message": "แชร์สรุป"
+  },
+  "firefoxPermissionDenied": {
+    "message": "ต้องให้สิทธิ์ก่อนแชร์ เลือกแชร์สรุปอีกครั้งแล้วอนุญาตให้เข้าถึง"
+  },
+  "firefoxDelivered": {
+    "message": "แอปบนคอมพิวเตอร์ของคุณได้รับสรุปแล้ว"
+  },
+  "firefoxDeliveryFailed": {
+    "message": "ยืนยันการส่งไม่ได้ โปรดตรวจสอบว่าติดตั้งและเปิดใช้งานโปรแกรมเชื่อมต่อ Browsen ในเครื่องแล้ว จากนั้นลองอีกครั้ง"
+  },
+  "resume": {
+    "message": "ทำงาน Browsen ต่อ"
+  },
+  "statusPanicked": {
+    "message": "หยุดแล้ว เอเจนต์จะทำอะไรไม่ได้จนกว่าคุณจะให้ทำงานต่อ"
+  },
+  "handoverTitle": {
+    "message": "Browsen ต้องการความช่วยเหลือจากคุณ"
+  },
+  "handoverDone": {
+    "message": "เสร็จ"
+  },
+  "handoverCancel": {
+    "message": "ยกเลิก"
+  },
+  "handoverSignIn": {
+    "message": "ลงชื่อเข้าใช้ แล้วคลิกเสร็จ"
+  },
+  "handoverConfirmation": {
+    "message": "ตรวจสอบการยืนยัน แล้วคลิกเสร็จ"
+  },
+  "handoverBrowserPrompt": {
+    "message": "ตอบข้อความของเบราว์เซอร์ แล้วคลิกเสร็จ"
+  },
+  "handoverManualStep": {
+    "message": "ทำขั้นตอนด้วยตนเองให้เสร็จ แล้วคลิกเสร็จ"
+  },
+  "handoverAgentSays": {
+    "message": "เอเจนต์"
+  },
+  "spacesHeading": {
+    "message": "พื้นที่ของเอเจนต์"
+  },
+  "closeSpace": {
+    "message": "ปิด"
+  },
+  "runningActions": {
+    "message": "การดำเนินการที่กำลังทำอยู่"
+  },
+  "spaceClosed": {
+    "message": "ปิดพื้นที่แล้ว"
+  },
+  "closeSpaceLabel": {
+    "message": "ปิดแท็บในพื้นที่ $SPACE$",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      }
+    }
+  },
+  "closeSpaceTabs": {
+    "message": "ปิดแท็บในพื้นที่นี้"
+  },
+  "closeSpaceConfirm": {
+    "message": "พื้นที่: $SPACE$ จำนวนแท็บที่จะปิด: $COUNT$",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      },
+      "count": {
+        "content": "$2"
+      }
+    }
+  },
+  "firefoxTabUnavailable": {
+    "message": "เลือกแท็บเว็บปกติและเปิดแท็บนั้นไว้ระหว่างแชร์สรุป"
+  }
+}

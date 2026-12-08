@@ -1,0 +1,241 @@
+{
+  "permissionLabel": {"message":"Quyền"},
+  "permissionLevel_read_only": {"message":"Chỉ đọc"},
+  "permissionLevel_ask_all": {"message":"Hỏi mọi thao tác"},
+  "permissionLevel_ask_sensitive": {"message":"Hỏi thao tác nhạy cảm"},
+  "permissionLevel_no_ask": {"message":"Không hỏi"},
+  "permissionTitle": {"message":"Cho phép thao tác này?"},
+  "permissionAllow": {"message":"Cho phép"},
+  "permissionCancel": {"message":"Hủy"},
+  "permissionRequest": {"message":"Tác tử muốn $one$$two$ trên trang $three$.","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
+  "permissionSchedule": {"message":"Cho phép công thức “$one$” tự chạy, kể cả các bước nhạy cảm của nó?","placeholders":{"one":{"content":"$1"}}},
+  "permissionAction_click": {"message":"nhấp"},
+  "permissionAction_fill": {"message":"điền"},
+  "permissionAction_select": {"message":"chọn tùy chọn trong danh sách"},
+  "permissionAction_choose": {"message":"chọn một tùy chọn"},
+  "permissionAction_check": {"message":"đổi hộp kiểm"},
+  "permissionAction_press": {"message":"nhấn một phím"},
+  "permissionAction_drag": {"message":"kéo"},
+  "permissionAction_upload": {"message":"tải lên một tệp"},
+  "permissionAction_download": {"message":"tải xuống"},
+  "permissionAction_goto": {"message":"mở một trang"},
+  "permissionAction_back": {"message":"quay lại"},
+  "permissionAction_forward": {"message":"tiến tới"},
+  "permissionAction_reload": {"message":"tải lại trang"},
+  "permissionAction_read": {"message":"sao chép một khóa"},
+  "logOpen": { "message": "Xem nhật ký" },
+  "logHeading": { "message": "Nhật ký hoạt động" },
+  "logDay": { "message": "Ngày" },
+  "logReload": { "message": "Làm mới" },
+  "logTime": { "message": "Giờ" },
+  "logSite": { "message": "Trang web" },
+  "logSummary": { "message": "Đã làm gì" },
+  "logOutcome": { "message": "Kết quả" },
+  "logPrevious": { "message": "Trước" },
+  "logNext": { "message": "Sau" },
+  "logLoading": { "message": "Đang tải nhật ký…" },
+  "logEmpty": { "message": "Không có hoạt động nào vào ngày này." },
+  "logSuccess": { "message": "Thành công" },
+  "logBefore": { "message": "Trước khi" },
+  "logAfter": { "message": "Sau khi" },
+  "logUnavailable": { "message": "Không thể mở nhật ký." },
+  "languageTag": {
+    "message": "vi"
+  },
+  "actionSnapshot": {
+    "message": "Đọc trang"
+  },
+  "actionClick": {
+    "message": "Nhấp vào một mục"
+  },
+  "actionFill": {
+    "message": "Nhập văn bản"
+  },
+  "actionFillPii": {
+    "message": "Điền thông tin cá nhân"
+  },
+  "actionScroll": {
+    "message": "Cuộn trang"
+  },
+  "actionNavigate": {
+    "message": "Mở địa chỉ"
+  },
+  "actionPayment": {
+    "message": "Thanh toán"
+  },
+  "actionSend": {
+    "message": "Gửi"
+  },
+  "actionOauth": {
+    "message": "Liên kết tài khoản"
+  },
+  "actionSensitiveChange": {
+    "message": "Thực hiện thay đổi nhạy cảm"
+  },
+  "actionNetworkSummary": {
+    "message": "Xem tóm tắt kết nối"
+  },
+  "cmdPanicStop": {
+    "message": "Dừng ngay"
+  },
+  "cmdPinToPrompt": {
+    "message": "Dùng thông tin này"
+  },
+  "approvalTitle": {
+    "message": "Cho phép thao tác này?"
+  },
+  "approve": {
+    "message": "Chấp thuận"
+  },
+  "deny": {
+    "message": "Từ chối"
+  },
+  "grant": {
+    "message": "Cho phép trong thẻ này"
+  },
+  "site": {
+    "message": "Trang web"
+  },
+  "action": {
+    "message": "Thao tác"
+  },
+  "recipient": {
+    "message": "Người nhận"
+  },
+  "change": {
+    "message": "Thay đổi"
+  },
+  "address": {
+    "message": "Địa chỉ"
+  },
+  "amount": {
+    "message": "Số tiền"
+  },
+  "statusActive": {
+    "message": "Phiên đang hoạt động trong thẻ này"
+  },
+  "statusRevoked": {
+    "message": "Quyền đã bị thu hồi. Cần bạn cho phép để bắt đầu lại."
+  },
+  "statusIdle": {
+    "message": "Không có phiên trong thẻ này"
+  },
+  "statusDisconnected": {
+    "message": "Browsen đã ngắt kết nối"
+  },
+  "modeReadOnly": {
+    "message": "Chỉ đọc"
+  },
+  "modeInteractive": {
+    "message": "Hỗ trợ tương tác"
+  },
+  "shortcutUnassigned": {
+    "message": "Chưa đặt phím tắt"
+  },
+  "statusUnavailable": {
+    "message": "Không thể kiểm tra trạng thái"
+  },
+  "sessionsStopped": {
+    "message": "Đã dừng các phiên"
+  },
+  "stepUnavailable": {
+    "message": "Bước này không khả dụng. Hãy kiểm tra trạng thái hiện tại trước khi thử lại."
+  },
+  "changeUnconfirmed": {
+    "message": "Không thể xác nhận thay đổi. Hãy mở lại bảng này và kiểm tra xem thay đổi đã được áp dụng chưa trước khi thử lại."
+  },
+  "chromeDescription": {
+    "message": "Theo dõi và dừng sự hỗ trợ của Browsen trong trình duyệt."
+  },
+  "firefoxDescription": {
+    "message": "Chia sẻ bản tóm tắt cấu trúc thẻ đã chọn với Browsen trên máy tính của bạn."
+  },
+  "handoverInstructions": {
+    "message": "Đến lượt bạn. Hãy hoàn thành bước này rồi nhấp Tiếp tục."
+  },
+  "handoverContinue": {
+    "message": "Tiếp tục"
+  },
+  "firefoxIntro": {
+    "message": "Gửi số lượng phần chính, tiêu đề, bảng và danh sách trong thẻ này cùng thông tin kỹ thuật về kết nối đến Browsen trên máy tính của bạn."
+  },
+  "firefoxShare": {
+    "message": "Chia sẻ bản tóm tắt"
+  },
+  "firefoxPermissionDenied": {
+    "message": "Cần cấp quyền để chia sẻ. Hãy chọn lại Chia sẻ bản tóm tắt và cho phép truy cập."
+  },
+  "firefoxDelivered": {
+    "message": "Ứng dụng trên máy tính đã nhận được bản tóm tắt."
+  },
+  "firefoxDeliveryFailed": {
+    "message": "Không thể xác nhận đã gửi. Hãy kiểm tra xem cầu nối Browsen trên máy đã được cài đặt và đang chạy chưa, rồi thử lại."
+  },
+  "resume": {
+    "message": "Tiếp tục Browsen"
+  },
+  "statusPanicked": {
+    "message": "Đã dừng. Tác tử không thể hành động cho đến khi bạn tiếp tục."
+  },
+  "handoverTitle": {
+    "message": "Browsen cần bạn giúp"
+  },
+  "handoverDone": {
+    "message": "Xong"
+  },
+  "handoverCancel": {
+    "message": "Hủy"
+  },
+  "handoverSignIn": {
+    "message": "Đăng nhập rồi nhấp Xong."
+  },
+  "handoverConfirmation": {
+    "message": "Kiểm tra xác nhận rồi nhấp Xong."
+  },
+  "handoverBrowserPrompt": {
+    "message": "Trả lời lời nhắc của trình duyệt rồi nhấp Xong."
+  },
+  "handoverManualStep": {
+    "message": "Hoàn tất bước thủ công rồi nhấp Xong."
+  },
+  "handoverAgentSays": {
+    "message": "Tác tử"
+  },
+  "spacesHeading": {
+    "message": "Không gian của tác tử"
+  },
+  "closeSpace": {
+    "message": "Đóng"
+  },
+  "runningActions": {
+    "message": "Thao tác đang thực hiện"
+  },
+  "spaceClosed": {
+    "message": "Đã đóng không gian"
+  },
+  "closeSpaceLabel": {
+    "message": "Đóng các thẻ trong không gian $SPACE$",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      }
+    }
+  },
+  "closeSpaceTabs": {
+    "message": "Đóng các thẻ trong không gian này"
+  },
+  "closeSpaceConfirm": {
+    "message": "Không gian: $SPACE$. Số thẻ sẽ đóng: $COUNT$.",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      },
+      "count": {
+        "content": "$2"
+      }
+    }
+  },
+  "firefoxTabUnavailable": {
+    "message": "Chọn một thẻ web thông thường và giữ thẻ đó mở trong khi chia sẻ bản tóm tắt."
+  }
+}

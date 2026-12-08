@@ -1,0 +1,697 @@
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PROTOCOL_VERSION } from '@browsen/core-protocol';
+import { connectBridge } from '@browsen/native-host';
+import type { BridgePeer, TransportOptions } from '@browsen/native-host';
+import { expect, it, vi } from 'vitest';
+import { compileWindowsHelper } from '../../native-host/src/windows.js';
+import { startDaemon } from '../src/daemon.js';
+import { PasswordManagerHub } from '../src/auth/password-managers.js';
+import { CredentialVault } from '../src/auth/vault.js';
+import { RecipeStore } from '../src/recipes/store.js';
+import { ActivityLog, localLogDay } from '../src/activity-log.js';
+
+const version = {
+  minVersion: PROTOCOL_VERSION, maxVersion: PROTOCOL_VERSION, capabilities: { features: [], security: [] },
+};
+
+async function receive(peer: BridgePeer, sitePolicy = false) {
+  const timer = setTimeout(() => peer.close(), process.platform === 'win32' ? 10_000 : 3_000);
+  try {
+    let message = await peer.messages.next();
+    while (!sitePolicy && message.value?.type === 'host:site-policy') message = await peer.messages.next();
+    expect(message.done).toBe(false);
+    return message.value;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function openPeer(options: TransportOptions, role: BridgePeer['role'] = 'cli', mode: BridgePeer['maxMode'] = 'interactive') {
+  const peer = await connectBridge({ ...options, role, mode });
+  try {
+    await peer.send(version);
+    expect(await receive(peer)).toEqual({
+      ok: true, version: PROTOCOL_VERSION, capabilities: version.capabilities,
+    });
+    return peer;
+  } catch (error) {
+    peer.close();
+    throw error;
+  }
+}
+
+it('saves run PDFs through the bridge and omits the bytes and evidence from the MCP reply', async () => {
+  const sandbox = await mkdtemp(join(tmpdir(), 'browsen-pdf-bridge-'));
+  const options = { root: join(sandbox, 'bridge'), namespace: randomUUID(), helperPath: join(sandbox, 'bridge.exe') };
+  vi.stubEnv('BROWSEN_DOWNLOAD_DIR', join(sandbox, 'downloads'));
+  try {
+    if (process.platform === 'win32') await compileWindowsHelper(options.helperPath);
+    const daemon = await startDaemon(options);
+    try {
+      const extension = await openPeer(options, 'extension');
+      const cli = await openPeer(options);
+      const ids = { connectionId: randomUUID(), panicId: '' };
+      await extension.send({ type: 'extension:hello', ...ids });
+      await expect.poll(async () => {
+        await cli.send({ type: 'cli:status', requestId: randomUUID() });
+        return receive(cli);
+      }).toMatchObject({ result: { connectedExtensions: 1 } });
+      const steps = [{ do: 'pdf', name: 'Report' }];
+      await cli.send({ type: 'cli:tool', requestId: randomUUID(), name: 'browsen_run', mode: 'interactive',
+        arguments: { tabId: 7, steps, __daemon: { folder: 'forged' } } });
+      const outbound = await receive(extension);
+      expect(outbound.args).toEqual({ tabId: 7, steps });
+      const data = Buffer.from('%PDF-1.7\nprivate content').toString('base64');
+      await extension.send({ type: 'extension:pdf', ...ids, requestId: outbound.requestId,
+        step: 0, data, name: 'Report', folder: 'Browsen/site.test' });
+      await extension.send({ type: 'extension:exec-result', ...ids, requestId: outbound.requestId, ok: true,
+        result: { ok: true, results: [{ step: 0, do: 'pdf', ok: true, evidence: { before: { data } } }] } });
+      const reply = await receive(cli);
+      const file = reply.result.results[0].file;
+      expect(reply.result.results).toEqual([{ step: 0, do: 'pdf', ok: true, file }]);
+      expect(file).toContain(join('downloads', 'Browsen', 'site.test'));
+      expect(JSON.stringify(reply)).not.toContain(data);
+      expect(await readFile(file, 'base64')).toBe(data);
+    } finally {
+      await daemon.close();
+    }
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(sandbox, { recursive: true, force: true });
+  }
+}, 25_000);
+
+it('runs a due recipe in its background space and requests sign-in handover', async () => {
+  const sandbox = await mkdtemp(join(tmpdir(), 'browsen-scheduled-live-'));
+  const options = { root: join(sandbox, 'bridge'), namespace: randomUUID(), helperPath: join(sandbox, 'bridge.exe') };
+  const dir = join(sandbox, 'recipes');
+  vi.stubEnv('BROWSEN_RECIPES_DIR', dir);
+  try {
+    if (process.platform === 'win32') await compileWindowsHelper(options.helperPath);
+    vi.spyOn(RecipeStore.prototype, 'load').mockResolvedValue({
+      id: 'report', url: 'https://site.test/report', params: { query: { type: 'string' } },
+      steps: [{ do: 'wait', text: '{{query}}' }],
+    });
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    vi.setSystemTime(new Date(2026, 11, 7, 8, 59));
+    const daemon = await startDaemon(options);
+    try {
+      const cli = await openPeer(options);
+      const command = async (args: object, mode = 'interactive') => {
+        await cli.send({ type: 'cli:tool', requestId: randomUUID(), name: 'browsen_recipe_run', arguments: args, mode });
+        return receive(cli);
+      };
+      await expect(command({ action: 'list' }, 'strict_read')).resolves.toMatchObject({ error: 'ACTION_NOT_ALLOWED' });
+      await expect(command({ recipeId: 'report', every: 'daily', at: '09:00' }))
+        .resolves.toMatchObject({ error: 'INVALID_SCHEDULE' });
+      const extension = await openPeer(options, 'extension');
+      const ids = { connectionId: randomUUID(), panicId: '' };
+      await extension.send({ type: 'extension:hello', ...ids });
+      await expect.poll(async () => {
+        await cli.send({ type: 'cli:status', requestId: randomUUID() });
+        return receive(cli);
+      }).toMatchObject({ result: { connectedExtensions: 1 } });
+      const step = async (action: string, args: object, result: object) => {
+        const outbound = await receive(extension);
+        expect(outbound).toMatchObject({ type: 'host:exec', action, args });
+        await extension.send({ type: 'extension:exec-result', ...ids, requestId: outbound.requestId, ok: true, result });
+        return outbound;
+      };
+      const adding = command({ action: 'add', recipeId: 'report', every: 'once', date: '2026-12-07',
+        at: '09:00', values: { query: 'ready' } });
+      await step('permissions.schedule', { recipeId: 'report' }, { approved: true });
+      await expect(adding).resolves.toMatchObject({ ok: true, result: { schedule: { recipeId: 'report', approved: true } } });
+      await vi.advanceTimersByTimeAsync(60_000);
+      const opened = await step('tabs.open', { url: 'https://site.test/report', space: expect.any(String) }, { id: 8 });
+      expect(opened.args.active).toBeFalsy();
+      expect(opened.args.reuseUserTabs).toBeFalsy();
+      await step('tab.run', { tabId: 8, expectedOrigin: 'https://site.test', steps: [{ do: 'wait', text: 'ready' }],
+        __daemon: { approval: 'schedule' } },
+        { ok: false, results: [{ ok: false, error: 'ORIGIN_CHANGED' }] });
+      await step('tab.snapshot', { tabId: 8 }, { url: 'https://login.test', hasLoginForm: false, hasTotpField: true });
+      await step('user.handover', { tabId: 8, timeoutMs: 0, reason: 'sign_in' }, { status: 'waiting' });
+      await expect.poll(() => command({ action: 'list' })).toMatchObject({ ok: true, result: {
+        schedules: [{ nextDue: null, last: { ok: false, error: 'HANDOVER_REQUIRED' } }],
+      } });
+      expect(new ActivityLog(join(options.root, 'registro')).read('2026-12-07')).toContainEqual(expect.objectContaining({
+        tool: 'browsen_recipe_run', origin: 'https://site.test', summary: 'Ejecutar receta programada', outcome: 'HANDOVER_REQUIRED',
+      }));
+    } finally {
+      await daemon.close();
+    }
+  } finally {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    await rm(sandbox, { recursive: true, force: true });
+  }
+}, 25_000);
+
+it('routes authenticated CLI and MCP requests, scrubs output and stops execution on panic', async () => {
+  const sandbox = await mkdtemp(join(tmpdir(), 'browsen-live-'));
+  const options = { root: join(sandbox, 'bridge'), namespace: randomUUID(), helperPath: join(sandbox, 'bridge.exe') };
+  const recipeDir = join(sandbox, 'recipes');
+  try {
+    if (process.platform === 'win32') await compileWindowsHelper(options.helperPath);
+    const previousRecipeDir = process.env.BROWSEN_RECIPES_DIR;
+    process.env.BROWSEN_RECIPES_DIR = recipeDir;
+    const daemon = await startDaemon(options).finally(() => {
+      if (previousRecipeDir === undefined) delete process.env.BROWSEN_RECIPES_DIR;
+      else process.env.BROWSEN_RECIPES_DIR = previousRecipeDir;
+    });
+    try {
+      if (process.platform === 'win32') expect(daemon.lock.endpoint.kind).toBe('pipe');
+      const cli = await openPeer(options);
+      const exec = { type: 'cli:exec', action: 'tabs.list', args: {}, mode: 'strict_read' };
+      const noExtension = randomUUID();
+      await cli.send({ ...exec, requestId: noExtension });
+      expect(await receive(cli)).toEqual({
+        type: 'cli:result', requestId: noExtension, ok: false, error: 'NO_EXTENSION_CONNECTED',
+      });
+
+      const firefox = await openPeer(options, 'extension');
+      const children = [
+        { role: 'main', text: '1' }, { role: 'heading', text: '3' },
+        { role: 'table', text: '0' }, { role: 'list', text: '999999999' },
+      ];
+      const summary = {
+        type: 'extension:firefox-structure',
+        snapshot: { role: 'document', children },
+      };
+      await firefox.send(summary);
+      expect(await receive(firefox)).toEqual({ type: 'host:firefox-structure-received' });
+      firefox.close();
+
+      const malformedFirefox = await openPeer(options, 'extension');
+      const withChildren = (children: object[]) => ({ ...summary, snapshot: { ...summary.snapshot, children } });
+      for (const invalid of [
+        { ...summary, extra: true },
+        withChildren(children.slice(1)),
+        withChildren([...children, children[0]!]),
+        withChildren([...children.slice(1), children[1]!]),
+        withChildren([...children.slice(1), { role: 'region', text: '1' }]),
+        withChildren([...children.slice(1), { role: 'main', text: '1', extra: true }]),
+        ...['', '1e3', '-1', '1.0', '1\n', '1000000000'].map(text =>
+          withChildren([...children.slice(1), { role: 'main', text }])),
+      ]) await malformedFirefox.send(invalid);
+      await malformedFirefox.send({ type: 'cli:status', requestId: randomUUID() });
+      await malformedFirefox.send(summary);
+      expect(await receive(malformedFirefox)).toEqual({ type: 'host:firefox-structure-received' });
+      malformedFirefox.close();
+
+      const extension = await openPeer(options, 'extension');
+      const ids = { connectionId: randomUUID(), panicId: '' };
+      await extension.send({ type: 'extension:hello', ...ids, browser: 'chrome' });
+      expect(await receive(extension, true)).toEqual({ type: 'host:site-policy', ...ids, policy: { allow: [], block: [] } });
+      await expect.poll(async () => {
+        const requestId = randomUUID();
+        await cli.send({ type: 'cli:status', requestId });
+        return receive(cli);
+      }).toMatchObject({ ok: true, result: { connectedExtensions: 1, panicActive: false, pid: process.pid } });
+
+      const approvalRequest = randomUUID();
+      await cli.send({ type: 'cli:tool', requestId: approvalRequest, name: 'browsen_run', mode: 'interactive',
+        arguments: { tabId: 7, steps: [{ do: 'click', ref: 'e1' }], __daemon: { approval: 'schedule' } } });
+      const approvalExec = await receive(extension);
+      expect(approvalExec).toMatchObject({ action: 'tab.run', args: { tabId: 7, steps: [{ do: 'click', ref: 'e1' }] } });
+      expect(approvalExec.args).not.toHaveProperty('__daemon');
+      await extension.send({ type: 'extension:exec-result', ...ids, requestId: approvalExec.requestId, ok: true,
+        result: { results: [{ delicate: true, approvedBy: 'user', evidence: { before: { data: 'image' } } }] } });
+      expect(await receive(cli)).toEqual({ type: 'cli:result', requestId: approvalRequest, ok: true,
+        result: { results: [{ delicate: true, approvedBy: 'user' }] } });
+
+      // Each base64 fixture ends with digits that the text sanitizer masks.
+      const image = (mimeType: string, header: string) => ({
+        mimeType, data: header + '/123456789012345+abc',
+      });
+      const scrubImage = <T extends { data: string }>(result: T): T =>
+        ({ ...result, data: result.data.replace('123456789012345', '[REDACTED]') });
+      const png = image('image/png', 'iVBORw0KGgo/');
+      const webp = image('image/webp', 'UklGRhAAAABXRUJQ');
+      const jpeg = image('image/jpeg', '/9j/');
+      const fakePng = image('image/png', 'abcd');
+      const invalidBase64 = { ...png, data: png.data + '=' };
+      const target = { document: { tabId: 7, profileId: 'p', frameId: 0, documentId: 'd', generation: 1 },
+        origin: 'https://portal.example.test' };
+      const snapshotTool = { type: 'cli:tool', name: 'browsen_snapshot', mode: 'strict_read' };
+      const screenshotTool = { type: 'cli:tool', name: 'browsen_screenshot', arguments: { tabId: 1, annotate: true }, mode: 'strict_read' };
+      const unmaskedArgs = { ...screenshotTool.arguments, maskSensitive: false };
+      const unmaskedScreenshots = [
+        { ...screenshotTool, arguments: unmaskedArgs },
+        { ...exec, action: 'tab.screenshot', args: unmaskedArgs },
+      ];
+      const readArgs = { tabId: 1, maxChars: 800, scope: 'e2', includeLinks: false };
+      const closeTool = { type: 'cli:tool', name: 'browsen_tab_close', arguments: { tabId: 1 }, mode: 'interactive' };
+      const cases = [
+        { message: exec, action: 'tabs.list', result: [{ title: 'Portal', tabId: 1 }], sanitized: [{ title: 'Portal', tabId: 1 }] },
+        { message: { ...exec, action: 'tab.snapshot', args: { tabId: 1 } }, action: 'tab.snapshot',
+          result: { rows: ['DNI 12345678Z', { password: 'unknown-secret', email: 'person@example.test' }, 'sessionId=secret-xyz'] },
+          sanitized: { rows: ['DNI [REDACTED]', { password: '[REDACTED]', email: '[REDACTED]' }, 'sessionId=[REDACTED]'] } },
+        { message: { ...snapshotTool, arguments: { tabId: 1 } },
+          action: 'tab.snapshot', result: png, sanitized: scrubImage(png) },
+        { message: { ...snapshotTool, arguments: { target, scope: 'heading', tokenBudget: 600 } },
+          action: 'tab.snapshot', args: { target, scope: 'heading', tokenBudget: 600, tabId: 7 },
+          result: { text: 'Ready' }, sanitized: { text: 'Ready' } },
+        { message: { ...snapshotTool, arguments: { tabId: 7, target } },
+          action: 'tab.snapshot', result: { text: 'Ready' }, sanitized: { text: 'Ready' } },
+        { message: { ...exec, action: 'tab.read', args: readArgs }, action: 'tab.read',
+          result: { text: 'Contact person@example.test' }, sanitized: { text: 'Contact [REDACTED]' } },
+        { message: { type: 'cli:tool', name: 'browsen_read', arguments: readArgs, mode: 'strict_read' },
+          action: 'tab.read', result: png, sanitized: scrubImage(png) },
+        { message: closeTool, action: 'tab.close', result: { tabId: 1, closed: true }, sanitized: { tabId: 1, closed: true } },
+        ...[{ find: { name: 'Ready' } }, { urlContains: '/ready' }, { idleMs: 200, idle: true }].map(condition => ({
+          message: { type: 'cli:tool', name: 'browsen_wait_settled',
+            arguments: { tabId: 1, ...('idleMs' in condition ? { idleMs: condition.idleMs } : condition) }, mode: 'strict_read' },
+          action: 'tab.wait', args: { tabId: 1, steps: [{ do: 'wait', ...condition }], snapshot: false },
+          result: { ok: true }, sanitized: { ok: true },
+        })),
+        { message: { ...exec, action: 'tab.wait', args: { tabId: 1, steps: [{ do: 'wait', text: 'Ready' }], snapshot: true } },
+          action: 'tab.wait', result: { ok: true }, sanitized: { ok: true } },
+        { message: { ...exec, action: 'tab.run', mode: 'interactive', args: { tabId: 1, steps: [{ do: 'tree' }] } },
+          action: 'tab.run', result: { steps: [png] }, sanitized: { steps: [scrubImage(png)] } },
+        { message: { type: 'cli:tool', name: 'browsen_tabs', arguments: {}, mode: 'strict_read' },
+          action: 'tabs.list', result: [], sanitized: [] },
+        ...[png, webp, jpeg].map(result => ({
+          message: screenshotTool, action: 'tab.screenshot',
+          result: { ...result, annotatedCount: 2, nested: png, url: 'https://portal.example.test/?token=sample' },
+          sanitized: { ...result, annotatedCount: 2, nested: scrubImage(png), url: 'https://portal.example.test/?token=[REDACTED]' },
+        })),
+        ...[fakePng, invalidBase64, { ...webp, mimeType: 'image/png' }].map(result => ({
+          message: screenshotTool, action: 'tab.screenshot', result, sanitized: scrubImage(result),
+        })),
+        ...unmaskedScreenshots.map(message => ({
+          message: { ...message, mode: 'interactive' }, action: 'tab.screenshot', result: png, sanitized: png,
+        })),
+        { message: { type: 'cli:tool', name: 'browsen_diagnostics', arguments: { tabId: 1 }, mode: 'strict_read' },
+          action: 'tab.diagnostics', result: { errors: ['Request failed for person@example.test'] },
+          sanitized: { errors: ['Request failed for [REDACTED]'] } },
+      ];
+      for (const entry of cases) {
+        const requestId = randomUUID();
+        await cli.send({ ...entry.message, requestId });
+        const outbound = await receive(extension) as { requestId: string; deadlineAt: number };
+        const args = ('args' in entry ? entry.args : undefined) ??
+          ('args' in entry.message ? entry.message.args : entry.message.arguments);
+        expect(outbound).toEqual({ type: 'host:exec', ...ids, requestId: expect.any(String), action: entry.action, args,
+          deadlineAt: expect.any(Number),
+          ...((entry.message.type === 'cli:tool' || entry.action === 'tab.run') && { __daemon: { log: true } }) });
+        if (entry.action === 'tab.read' || entry.action === 'tab.wait') expect(outbound.deadlineAt - Date.now()).toBeGreaterThan(20_000);
+        await extension.send({ type: 'extension:exec-result', ...ids, requestId: outbound.requestId, ok: true, result: entry.result });
+        expect(await receive(cli)).toEqual({ type: 'cli:result', requestId, ok: true, result: entry.sanitized });
+      }
+
+      const evidenceId = randomUUID();
+      const fillValue = 'private-field-value';
+      const steps = [{ do: 'fill', value: fillValue, ref: 'e1' }, { do: 'click', ref: 'e2' }];
+      await cli.send({ type: 'cli:tool', requestId: evidenceId, name: 'browsen_run', mode: 'interactive',
+        arguments: { tabId: 1, steps, __daemon: { approvedBy: 'schedule' } } });
+      const sensitiveRun = await receive(extension);
+      expect(sensitiveRun.args).toEqual({ tabId: 1, steps });
+      const approved = { ok: true, delicate: true, approvedBy: 'user' };
+      await extension.send({ type: 'extension:exec-result', ...ids, requestId: sensitiveRun.requestId, ok: true,
+        logOrigin: 'https://portal.example.test/private?token=hidden',
+        result: { ok: true, results: [{ ok: true, evidence: {} }, { ...approved, evidence: { before: webp, after: webp } }] } });
+      expect(await receive(cli)).toEqual({ type: 'cli:result', requestId: evidenceId, ok: true,
+        result: { ok: true, results: [{ ok: true }, approved] } });
+
+      const day = localLogDay();
+      const log = new ActivityLog(join(options.root, 'registro'));
+      const entries = log.read(day);
+      const row = entries.filter(entry => entry.tool === 'browsen_run').at(-1);
+      expect(row).toMatchObject({ origin: 'https://portal.example.test', browser: 'chrome', outcome: 'ok',
+        summary: expect.stringContaining(`(${fillValue.length} caracteres)`) });
+      expect(JSON.stringify(entries)).not.toContain(fillValue);
+      const before = row?.evidence?.[0]?.before;
+      const after = row?.evidence?.[0]?.after;
+      expect(before).toMatch(/-before\.webp$/);
+      expect(after).toMatch(/-after\.webp$/);
+      expect(await readFile(join(options.root, 'registro', day, before!), 'base64')).toBe(webp.data);
+      expect(await readFile(join(options.root, 'registro', day, after!), 'base64')).toBe(webp.data);
+      await extension.send({ type: 'extension:log', ...ids, requestId: 'viewer', day, offset: 0 });
+      expect(await receive(extension)).toMatchObject({ type: 'host:log', requestId: 'viewer', ...ids, ok: true,
+        result: { rows: expect.arrayContaining([expect.objectContaining({
+          origin: 'https://portal.example.test', images: { before, after },
+        })]) } });
+      await extension.send({ type: 'extension:log', ...ids, requestId: 'image', day, image: before });
+      expect(await receive(extension)).toMatchObject({ type: 'host:log', requestId: 'image', ok: true,
+        result: { url: `data:image/webp;base64,${webp.data}` } });
+
+      for (const message of [...unmaskedScreenshots, closeTool, { ...exec, action: 'tab.close', args: { tabId: 1 } }]) {
+        const requestId = randomUUID();
+        await cli.send({ ...message, mode: 'strict_read', requestId });
+        expect(await receive(cli)).toEqual({ type: 'cli:result', requestId, ok: false, error: 'ACTION_NOT_ALLOWED' });
+      }
+
+      const recipeRequest = randomUUID();
+      const stopCapture = { record: 'stop', tabId: 7 };
+      await cli.send({ type: 'cli:tool', name: 'browsen_recipe_run', arguments: stopCapture, mode: 'interactive', requestId: recipeRequest });
+      const recipeExec = await receive(extension) as { requestId: string };
+      expect(recipeExec).toMatchObject({ action: 'tab.recipe_record', args: stopCapture });
+      const find = { role: 'textbox', name: 'Password admin@portal.test' };
+      await extension.send({ type: 'extension:exec-result', ...ids, requestId: recipeExec.requestId, ok: true, result: {
+        recipeId: 'draft', url: 'https://portal.test/', steps: [{ do: 'fill', find, secret: true }],
+      } });
+      expect(await receive(cli)).toMatchObject({ type: 'cli:result', requestId: recipeRequest, ok: true, result: {
+        recipeId: 'draft', secretParams: ['password_admin_portal_test'],
+        steps: [{ do: 'fill', find: { role: 'textbox', name: 'Password [REDACTED]' }, value: '{{password_admin_portal_test}}' }],
+      } });
+      expect(JSON.parse(await readFile(join(recipeDir, 'draft.json'), 'utf8'))).toMatchObject({
+        params: { password_admin_portal_test: { secret: true } }, steps: [{ find }],
+      });
+      expect(log.read(day)).toContainEqual(expect.objectContaining({
+        tool: 'browsen_recipe_run', summary: 'Guardar grabación de receta', outcome: 'ok',
+      }));
+
+      const strictCli = await openPeer(options, 'cli', 'strict_read');
+      for (const message of [{ ...exec, mode: 'interactive' }, closeTool]) {
+        const requestId = randomUUID();
+        await strictCli.send({ ...message, requestId });
+        expect(await receive(strictCli)).toEqual({ type: 'cli:result', requestId, ok: false, error: 'ACTION_NOT_ALLOWED' });
+      }
+      strictCli.close();
+      for (const [message, error] of [
+        [{ ...snapshotTool, arguments: { tabId: 0, target } }, 'INVALID_TARGET'],
+        [{ ...exec, action: 'tab.state_blocks' }, 'ACTION_NOT_ALLOWED'],
+        [{ ...exec, action: 'tab.state_blocks', mode: 'interactive' }, 'ACTION_NOT_ALLOWED'],
+      ] as const) {
+        const requestId = randomUUID();
+        await cli.send({ ...message, requestId });
+        expect(await receive(cli)).toEqual({ type: 'cli:result', requestId, ok: false, error });
+      }
+
+      const cancelled = randomUUID();
+      await cli.send({ ...exec, requestId: cancelled });
+      const outbound = await receive(extension) as { requestId: string };
+      expect(outbound).toMatchObject({ type: 'host:exec', action: 'tabs.list' });
+      await cli.send({ type: 'cli:cancel', requestId: cancelled });
+      expect(await receive(extension)).toEqual({ type: 'host:cancel', ...ids, requestId: outbound.requestId });
+      expect(await receive(cli)).toEqual({ type: 'cli:result', requestId: cancelled, ok: false, error: 'CANCELLED' });
+
+      const fullCli = await openPeer(options);
+      for (let i = 0; i < 32; i++) await fullCli.send({ ...exec, requestId: `pending-${i}` });
+      const overflow = randomUUID();
+      await fullCli.send({ ...exec, requestId: overflow });
+      expect(await receive(fullCli)).toEqual({ type: 'cli:result', requestId: overflow, ok: false, error: 'TOO_MANY_REQUESTS' });
+      const outstanding = [];
+      for (let i = 0; i < 32; i++) {
+        const request = await receive(extension) as { requestId: string };
+        expect(request).toMatchObject({ type: 'host:exec', action: 'tabs.list' });
+        outstanding.push(request.requestId);
+      }
+      fullCli.close();
+      for (const requestId of outstanding) expect(await receive(extension)).toEqual({ type: 'host:cancel', ...ids, requestId });
+
+      const leavingCli = await openPeer(options);
+      const requests = [];
+      for (const action of ['tab.run', 'tab.snapshot']) {
+        await leavingCli.send({ ...exec, action, mode: 'interactive', args: { tabId: 1 }, requestId: randomUUID() });
+        const outbound = await receive(extension) as { requestId: string };
+        expect(outbound).toMatchObject({ type: 'host:exec', action });
+        requests.push(outbound.requestId);
+      }
+      leavingCli.close();
+      for (const requestId of requests) {
+        expect(await receive(extension)).toEqual({ type: 'host:cancel', ...ids, requestId });
+      }
+
+      const panic = randomUUID();
+      await cli.send({ type: 'cli:panic', requestId: panic });
+      expect(await receive(extension)).toEqual({ type: 'host:panic', ...ids });
+      const stoppedIds = { ...ids, panicId: randomUUID() };
+      await extension.send({ type: 'extension:panic', ...stoppedIds });
+      expect(await receive(cli)).toEqual({ type: 'cli:result', requestId: panic, ok: true, result: { panicActive: true } });
+      await cli.send({ type: 'extension:resume', ...ids });
+      const blocked = randomUUID();
+      await cli.send({ ...exec, requestId: blocked });
+      expect(await receive(cli)).toEqual({ type: 'cli:result', requestId: blocked, ok: false, error: 'PANIC_ACTIVE' });
+
+      // Tool names are checked: a raw action name cannot be passed off as a tool.
+      const unknownTool = randomUUID();
+      await cli.send({ type: 'cli:tool', name: 'tab.set_files', arguments: {}, mode: 'interactive', requestId: unknownTool });
+      expect(await receive(cli)).toEqual({ type: 'cli:result', requestId: unknownTool, ok: false, error: 'UNKNOWN_TOOL' });
+
+      // The user resumes from the extension popup.
+      await extension.send({ type: 'extension:resume', ...ids });
+      await expect.poll(async () => {
+        const requestId = randomUUID();
+        await cli.send({ type: 'cli:status', requestId });
+        return receive(cli);
+      }).toMatchObject({ ok: true, result: { panicActive: false } });
+
+      // Local file uploads only go through browsen_upload_local, never as a raw action.
+      const rawUpload = randomUUID();
+      await cli.send({ type: 'cli:exec', action: 'tab.set_files', args: { files: ['C:/secret.txt'] }, mode: 'interactive', requestId: rawUpload });
+      expect(await receive(cli)).toEqual({ type: 'cli:result', requestId: rawUpload, ok: false, error: 'ACTION_NOT_ALLOWED' });
+
+      const tooLarge = randomUUID();
+      await cli.send({ ...exec, args: { blob: 'x'.repeat(600 * 1024) }, requestId: tooLarge });
+      expect(await receive(cli)).toEqual({ type: 'cli:result', requestId: tooLarge, ok: false, error: 'ARGS_TOO_LARGE' });
+
+      extension.close();
+      await expect.poll(async () => {
+        const requestId = randomUUID();
+        await cli.send({ type: 'cli:status', requestId });
+        return receive(cli);
+      }).toMatchObject({ ok: true, result: { connectedExtensions: 0, panicActive: false } });
+      cli.close();
+    } finally {
+      await daemon.close();
+    }
+    expect(await readdir(options.root)).toEqual(['registro']);
+  } finally {
+    await rm(sandbox, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+}, process.platform === 'win32' ? 45_000 : 20_000);
+
+it('persists panic, closes an unresponsive browser and adopts panic from a browser hello', async () => {
+  const sandbox = await mkdtemp(join(tmpdir(), 'browsen-panic-'));
+  const options = { root: join(sandbox, 'bridge'), namespace: randomUUID(), helperPath: join(sandbox, 'bridge.exe') };
+  const status = async (cli: BridgePeer) => {
+    await cli.send({ type: 'cli:status', requestId: randomUUID() });
+    return receive(cli);
+  };
+  const chromeIds = { connectionId: randomUUID(), panicId: '' };
+  const braveIds = { connectionId: randomUUID(), panicId: randomUUID() };
+  try {
+    if (process.platform === 'win32') await compileWindowsHelper(options.helperPath);
+    const daemon = await startDaemon(options);
+    try {
+      const cli = await openPeer(options);
+      await cli.send({ type: 'extension:hello', ...braveIds, browser: 'brave' });
+      expect(await status(cli)).toMatchObject({ ok: true, result: { connectedExtensions: 0, panicActive: false } });
+
+      const chrome = await openPeer(options, 'extension');
+      await chrome.send({ type: 'extension:hello', ...chromeIds, browser: 'chrome' });
+      await expect.poll(() => status(cli)).toMatchObject({ result: { browsers: ['chrome'] } });
+      await cli.send({ type: 'cli:panic', requestId: 'panic' });
+      expect(await receive(chrome)).toEqual({ type: 'host:panic', ...chromeIds });
+      expect(await receive(cli)).toMatchObject({ requestId: 'panic', ok: true, result: { panicActive: true } });
+      expect((await chrome.messages.next()).done).toBe(true);
+      expect(await readdir(options.root)).toContain('panic.state');
+    } finally {
+      await daemon.close();
+    }
+
+    const restarted = await startDaemon(options);
+    try {
+      const cli = await openPeer(options);
+      expect(await status(cli)).toMatchObject({ result: { panicActive: true } });
+      const chrome = await openPeer(options, 'extension');
+      await chrome.send({ type: 'extension:hello', ...chromeIds, browser: 'chrome' });
+      expect(await receive(chrome)).toEqual({ type: 'host:panic', ...chromeIds });
+      await chrome.send({ type: 'extension:panic', ...chromeIds, panicId: randomUUID() });
+      await chrome.send({ type: 'extension:resume', ...chromeIds });
+      await expect.poll(() => status(cli)).toMatchObject({ result: { panicActive: false } });
+      expect(await readdir(options.root)).not.toContain('panic.state');
+
+      const brave = await openPeer(options, 'extension');
+      const late = await openPeer(options, 'extension');
+      const edgeIds = { connectionId: randomUUID(), panicId: '' };
+      await cli.send({ type: 'cli:exec', action: 'auth.silent_login', requestId: 'redirect', mode: 'interactive',
+        args: { tabId: 7, url: 'https://wanted.test/' } });
+      const snapshot = await receive(chrome);
+      expect(snapshot).toMatchObject({ action: 'tab.snapshot' });
+      await chrome.send({ type: 'extension:exec-result', requestId: snapshot.requestId, ok: true,
+        result: { url: 'https://other.test/', hasLoginForm: true } });
+      expect(await receive(cli)).toMatchObject({ requestId: 'redirect', ok: true,
+        result: { status: 'handover_required', reason: 'origin_changed' } });
+
+      await cli.send({ type: 'cli:tool', name: 'browsen_state_peek', requestId: 'state', mode: 'strict_read',
+        arguments: { tabId: 7, fields: ['number', 'count'] } });
+      const blocks = await receive(chrome);
+      expect(blocks).toMatchObject({ action: 'tab.state_blocks' });
+      await chrome.send({ type: 'extension:exec-result', requestId: blocks.requestId, ok: true,
+        result: [{ source: 'next', text: '{"number":123456789012,"count":3}' }] });
+      expect(await receive(cli)).toMatchObject({ requestId: 'state', ok: true, result: { fields: [
+        { path: ['number'], value: '[REDACTED]' }, { path: ['count'], value: 3 },
+      ] } });
+
+      await cli.send({ type: 'cli:exec', action: 'tab.fields', requestId: 'raw-fields', mode: 'interactive', args: {} });
+      expect(await receive(cli)).toMatchObject({ requestId: 'raw-fields', ok: false, error: 'ACTION_NOT_ALLOWED' });
+      await cli.send({ type: 'cli:tool', name: 'browsen_extract_fields', requestId: 'fields', mode: 'strict_read',
+        arguments: { tabId: 7, fields: {
+          payer: { label: 'NIF', type: 'nif' }, account: { ref: 'e2', type: 'iban' },
+          note: { label: 'Nota', type: 'text' }, total: { label: 'Total', type: 'amount' },
+        } } });
+      const fields = await receive(chrome);
+      expect(fields).toMatchObject({ action: 'tab.fields', args: {
+        tabId: 7, selectors: [{ label: 'NIF' }, { ref: 'e2' }, { label: 'Nota' }, { label: 'Total' }],
+      } });
+      await chrome.send({ type: 'extension:exec-result', requestId: fields.requestId, ok: true,
+        result: ['12345678Z', 'ES91 2100 0418 4502 0005 1333', 'Contact: customer@example.test', '1.234,56 EUR'] });
+      expect(await receive(cli)).toMatchObject({ requestId: 'fields', ok: true, result: {
+        // A checked NIF reaches the agent; free text is still scrubbed.
+        values: { payer: '12345678Z', note: 'Contact: [REDACTED]', total: { amount: 1234.56, currency: 'EUR' } },
+        errors: { account: 'INVALID_CHECKSUM' }, raw: { account: '[REDACTED]' },
+      } });
+
+      await brave.send({ type: 'extension:hello', ...braveIds, browser: 'brave' });
+      expect(await receive(chrome)).toEqual({ type: 'host:panic', ...chromeIds });
+      await late.send({ type: 'extension:hello', ...edgeIds, browser: 'edge' });
+      expect(await receive(late)).toEqual({ type: 'host:panic', ...edgeIds });
+      await chrome.send({ type: 'extension:panic', ...chromeIds, panicId: randomUUID() });
+      await chrome.send({ type: 'extension:resume', ...chromeIds });
+      await brave.send({ type: 'extension:resume', ...braveIds, panicId: '' });
+      expect((await late.messages.next()).done).toBe(true);
+      expect(await readdir(options.root)).toContain('panic.state');
+      chrome.close();
+      const chromeBack = await openPeer(options, 'extension');
+      await chromeBack.send({ type: 'extension:hello', ...chromeIds, browser: 'chrome' });
+      const edgeBack = await openPeer(options, 'extension');
+      await edgeBack.send({ type: 'extension:hello', ...edgeIds, browser: 'edge' });
+      expect(await receive(edgeBack)).toEqual({ type: 'host:panic', ...edgeIds });
+      await edgeBack.send({ type: 'extension:panic', ...edgeIds, panicId: randomUUID() });
+      await edgeBack.send({ type: 'extension:resume', ...edgeIds });
+      await expect.poll(() => status(cli)).toMatchObject({ result: { panicActive: false } });
+
+      await edgeBack.send({ type: 'extension:panic', ...edgeIds, panicId: randomUUID() });
+      expect(await receive(chromeBack)).toEqual({ type: 'host:panic', ...chromeIds });
+      expect(await receive(brave)).toEqual({ type: 'host:panic', ...braveIds, panicId: '' });
+      await brave.send({ type: 'extension:panic', ...braveIds, panicId: randomUUID() });
+      expect((await chromeBack.messages.next()).done).toBe(true);
+      expect(await status(cli)).toMatchObject({ result: { panicActive: true, browsers: ['brave', 'edge'] } });
+    } finally {
+      await restarted.close();
+    }
+  } finally {
+    await rm(sandbox, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+}, 45_000);
+
+it.skipIf(process.platform !== 'win32')('signs in with the Windows vault and keeps credentials out of CLI replies', async () => {
+  const sandbox = await mkdtemp(join(tmpdir(), 'browsen-login-'));
+  const options = { root: join(sandbox, 'bridge'), namespace: randomUUID(), helperPath: join(sandbox, 'bridge.exe') };
+  const origin = 'https://portal.example.test';
+  const url = origin + '/login';
+  const username = 'fake-user@example.test';
+  const password = 'synthetic-test-password';
+  const totpSecret = 'JBSWY3DPEHPK3PXP';
+  try {
+    await compileWindowsHelper(options.helperPath);
+    const vault = new CredentialVault(join(sandbox, 'vault.json'));
+    vault.upsert({ origin, username, password, totpSecret, allowBackgroundLogin: true });
+    const passwordManagerHub = new PasswordManagerHub({ vault, runner: async () => { throw new Error('Offline test'); } });
+    const daemon = await startDaemon({ ...options, credentialVault: vault, passwordManagerHub });
+    try {
+      const cli = await openPeer(options);
+      const extension = await openPeer(options, 'extension');
+      const ids = { connectionId: randomUUID(), panicId: '' };
+      await extension.send({ type: 'extension:hello', ...ids, browser: 'brave' });
+      await expect.poll(async () => {
+        await cli.send({ type: 'cli:status', requestId: randomUUID() });
+        return receive(cli);
+      }).toMatchObject({ ok: true, result: { browsers: ['brave'] } });
+      const login = { type: 'cli:exec', action: 'auth.silent_login', browser: 'brave',
+        args: { url, accountHint: username } };
+      await cli.send({ ...login, requestId: randomUUID(), mode: 'strict_read' });
+      expect(await receive(cli)).toMatchObject({ ok: false, error: 'ACTION_NOT_ALLOWED' });
+      const requestId = randomUUID();
+      await cli.send({ ...login, requestId, mode: 'interactive' });
+
+      const step = async (action: string, args: object, result: unknown) => {
+        const outbound = await receive(extension) as { requestId: string; args: { value?: string } };
+        expect(outbound).toEqual({ type: 'host:exec', ...ids, requestId: expect.any(String), action, args, deadlineAt: expect.any(Number) });
+        await extension.send({ type: 'extension:exec-result', ...ids, requestId: outbound.requestId, ok: true, result });
+        return outbound.args.value;
+      };
+      const tab = { tabId: 17 };
+      const page = { url, title: 'Portal', supportsOriginGuard: true, buttons: [{ selector: '#submit' }] };
+      const fill = (selector: string, value: unknown) =>
+        ({ ...tab, expectedOrigin: origin, kind: 'fill', selector, value, sensitive: true });
+      const click = { ...tab, expectedOrigin: origin, kind: 'click', selector: '#submit' };
+      await step('tabs.open', { url, active: false, reuseExactUrl: true }, { id: tab.tabId });
+      await step('tab.snapshot', tab, { ...page, hasLoginForm: true, inputs: [
+        { selector: '#email', type: 'email', autocomplete: 'username' },
+        { selector: '#password', type: 'password' },
+      ] });
+      await step('tab.act', fill('#email', username), { ok: true });
+      await step('tab.act', fill('#password', password), { ok: true, echoed: password });
+      await step('tab.act', click, { ok: true });
+      await step('tab.snapshot', tab, { ...page, hasLoginForm: false, hasTotpField: true,
+        inputs: [{ selector: '#otp', type: 'text', autocomplete: 'one-time-code' }] });
+      const code = await step('tab.act', fill('#otp', expect.stringMatching(/^\d{6}$/)), { ok: true });
+      await step('tab.act', click, { ok: true });
+      await step('tab.snapshot', tab, { ...page, url: origin + '/home', hasLoginForm: false,
+        title: `Portal ${password} ${code}` });
+      const reply = await receive(cli);
+      expect(reply).toEqual({ type: 'cli:result', requestId, ok: true, result: {
+        status: 'authenticated', url: origin + '/home', title: 'Portal [REDACTED] [REDACTED]',
+      } });
+      expect(JSON.stringify(reply)).not.toContain(totpSecret);
+
+      const originChangeId = randomUUID();
+      await cli.send({ ...login, requestId: originChangeId, mode: 'interactive', args: tab });
+      await step('tab.snapshot', tab, { ...page, hasLoginForm: true, inputs: [
+        { selector: '#password', type: 'password' },
+      ] });
+      await step('tab.act', fill('#password', password), { ok: true });
+      await step('tab.act', click, { ok: false, error: 'CROSS_ORIGIN_FORM_ACTION' });
+      expect(await receive(cli)).toEqual({ type: 'cli:result', requestId: originChangeId, ok: true, result: {
+        status: 'handover_required', reason: 'origin_changed', url,
+      } });
+
+      const captchaId = randomUUID();
+      await cli.send({ ...login, requestId: captchaId, mode: 'interactive', args: tab });
+      await step('tab.snapshot', tab, { ...page, hasLoginForm: true, hasCaptcha: true });
+      expect(await receive(cli)).toEqual({ type: 'cli:result', requestId: captchaId, ok: true, result: {
+        status: 'handover_required', reason: 'captcha', url,
+      } });
+    } finally {
+      await daemon.close();
+    }
+  } finally {
+    await rm(sandbox, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+}, 45_000);
+
+it('sends requests without a named browser to Chrome, even when Brave connected later', async () => {
+  const status = async (cli: BridgePeer) => {
+    await cli.send({ type: 'cli:status', requestId: randomUUID() });
+    return receive(cli);
+  };
+  const sandbox = await mkdtemp(join(tmpdir(), 'browsen-live-'));
+  const options = { root: join(sandbox, 'bridge'), namespace: randomUUID(), helperPath: join(sandbox, 'bridge.exe') };
+  try {
+    if (process.platform === 'win32') await compileWindowsHelper(options.helperPath);
+    const daemon = await startDaemon(options);
+    try {
+      const cli = await openPeer(options);
+      const chrome = await openPeer(options, 'extension');
+      await chrome.send({ type: 'extension:hello', connectionId: randomUUID(), panicId: '', browser: 'chrome' });
+      const brave = await openPeer(options, 'extension');
+      await brave.send({ type: 'extension:hello', connectionId: randomUUID(), panicId: '', browser: 'brave' });
+      await expect.poll(() => status(cli)).toMatchObject({ result: { browsers: ['chrome', 'brave'] } });
+      await cli.send({ type: 'cli:exec', action: 'tabs.list', args: {}, mode: 'strict_read', requestId: 'plain' });
+      expect(await receive(chrome)).toMatchObject({ action: 'tabs.list' });
+      await cli.send({ type: 'cli:exec', action: 'tabs.list', args: {}, mode: 'strict_read', requestId: 'named', browser: 'brave' });
+      expect(await receive(brave)).toMatchObject({ action: 'tabs.list' });
+    } finally {
+      await daemon.close();
+    }
+  } finally {
+    await rm(sandbox, { recursive: true, force: true });
+  }
+}, 60_000);

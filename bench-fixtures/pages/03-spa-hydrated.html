@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hydrated SPA with Next.js and JSON-LD state</title>
+</head>
+<body>
+<h1>Product catalogue</h1>
+<main id="__next" aria-busy="true"><p role="status">Loading</p></main>
+<script id="__NEXT_DATA__" type="application/json">
+{"page":"/products/lamp","props":{"pageProps":{"product":{"id":"00123","name":"Desk lamp","price":"19.95","currency":"EUR"}}}}
+</script>
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"Product","name":"Desk lamp","sku":"00123","offers":{"@type":"Offer","price":"19.95","priceCurrency":"EUR"}}
+</script>
+<script>
+
+  const app = document.querySelector('#__next');
+  const product = JSON.parse(document.querySelector('#__NEXT_DATA__').textContent).props.pageProps.product;
+  setTimeout(() => {
+    const name = document.createElement('h2');
+    name.textContent = product.name;
+    const price = document.createElement('p');
+    price.textContent = product.price + ' ' + product.currency;
+    app.querySelector('[role="status"]').textContent = 'Ready';
+    app.append(name, price);
+    app.setAttribute('aria-busy', 'false');
+  }, 100);
+</script>
+</body>
+</html>

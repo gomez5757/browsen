@@ -1,0 +1,241 @@
+{
+  "permissionLabel": {"message":"Permissões"},
+  "permissionLevel_read_only": {"message":"Somente leitura"},
+  "permissionLevel_ask_all": {"message":"Perguntar tudo"},
+  "permissionLevel_ask_sensitive": {"message":"Perguntar nas etapas sensíveis"},
+  "permissionLevel_no_ask": {"message":"Não perguntar"},
+  "permissionTitle": {"message":"Permitir esta ação?"},
+  "permissionAllow": {"message":"Permitir"},
+  "permissionCancel": {"message":"Cancelar"},
+  "permissionRequest": {"message":"O agente quer $one$$two$ em $three$.","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
+  "permissionSchedule": {"message":"Permitir que a receita “$one$” seja executada sozinha, incluindo as etapas sensíveis?","placeholders":{"one":{"content":"$1"}}},
+  "permissionAction_click": {"message":"clicar"},
+  "permissionAction_fill": {"message":"preencher"},
+  "permissionAction_select": {"message":"selecionar uma opção"},
+  "permissionAction_choose": {"message":"escolher uma opção"},
+  "permissionAction_check": {"message":"alterar uma caixa de seleção"},
+  "permissionAction_press": {"message":"pressionar uma tecla"},
+  "permissionAction_drag": {"message":"arrastar"},
+  "permissionAction_upload": {"message":"enviar um arquivo"},
+  "permissionAction_download": {"message":"baixar"},
+  "permissionAction_goto": {"message":"abrir uma página"},
+  "permissionAction_back": {"message":"voltar"},
+  "permissionAction_forward": {"message":"avançar"},
+  "permissionAction_reload": {"message":"recarregar a página"},
+  "permissionAction_read": {"message":"copiar uma chave"},
+  "logOpen": { "message": "Ver registro" },
+  "logHeading": { "message": "Registro de atividades" },
+  "logDay": { "message": "Dia" },
+  "logReload": { "message": "Atualizar" },
+  "logTime": { "message": "Hora" },
+  "logSite": { "message": "Site" },
+  "logSummary": { "message": "O que fez" },
+  "logOutcome": { "message": "Resultado" },
+  "logPrevious": { "message": "Anterior" },
+  "logNext": { "message": "Próximo" },
+  "logLoading": { "message": "Carregando o registro…" },
+  "logEmpty": { "message": "Nenhuma atividade neste dia." },
+  "logSuccess": { "message": "Sucesso" },
+  "logBefore": { "message": "Antes" },
+  "logAfter": { "message": "Depois" },
+  "logUnavailable": { "message": "Não foi possível abrir o registro." },
+  "languageTag": {
+    "message": "pt-BR"
+  },
+  "actionSnapshot": {
+    "message": "Ler a página"
+  },
+  "actionClick": {
+    "message": "Clicar em um item"
+  },
+  "actionFill": {
+    "message": "Digitar texto"
+  },
+  "actionFillPii": {
+    "message": "Preencher dados pessoais"
+  },
+  "actionScroll": {
+    "message": "Rolar a página"
+  },
+  "actionNavigate": {
+    "message": "Abrir um endereço"
+  },
+  "actionPayment": {
+    "message": "Fazer um pagamento"
+  },
+  "actionSend": {
+    "message": "Enviar"
+  },
+  "actionOauth": {
+    "message": "Conectar uma conta"
+  },
+  "actionSensitiveChange": {
+    "message": "Fazer uma alteração sensível"
+  },
+  "actionNetworkSummary": {
+    "message": "Ver um resumo das conexões"
+  },
+  "cmdPanicStop": {
+    "message": "Parar agora"
+  },
+  "cmdPinToPrompt": {
+    "message": "Usar esta informação"
+  },
+  "approvalTitle": {
+    "message": "Permitir esta ação?"
+  },
+  "approve": {
+    "message": "Aprovar"
+  },
+  "deny": {
+    "message": "Negar"
+  },
+  "grant": {
+    "message": "Permitir nesta aba"
+  },
+  "site": {
+    "message": "Site"
+  },
+  "action": {
+    "message": "Ação"
+  },
+  "recipient": {
+    "message": "Destinatário"
+  },
+  "change": {
+    "message": "Alteração"
+  },
+  "address": {
+    "message": "Endereço"
+  },
+  "amount": {
+    "message": "Valor"
+  },
+  "statusActive": {
+    "message": "Sessão ativa nesta aba"
+  },
+  "statusRevoked": {
+    "message": "Permissão revogada. Sua autorização é necessária para recomeçar."
+  },
+  "statusIdle": {
+    "message": "Nenhuma sessão nesta aba"
+  },
+  "statusDisconnected": {
+    "message": "O Browsen está desconectado"
+  },
+  "modeReadOnly": {
+    "message": "Somente leitura"
+  },
+  "modeInteractive": {
+    "message": "Assistência interativa"
+  },
+  "shortcutUnassigned": {
+    "message": "Nenhum atalho definido"
+  },
+  "statusUnavailable": {
+    "message": "Não foi possível consultar o status"
+  },
+  "sessionsStopped": {
+    "message": "Sessões encerradas"
+  },
+  "stepUnavailable": {
+    "message": "Esta etapa está indisponível. Verifique o status atual antes de tentar novamente."
+  },
+  "changeUnconfirmed": {
+    "message": "Não foi possível confirmar a alteração. Reabra este painel e verifique se a alteração foi aplicada antes de tentar novamente."
+  },
+  "chromeDescription": {
+    "message": "Acompanhe e interrompa a assistência do Browsen no navegador."
+  },
+  "firefoxDescription": {
+    "message": "Compartilhe um resumo da estrutura da aba selecionada com o Browsen no computador."
+  },
+  "handoverInstructions": {
+    "message": "Sua vez: conclua esta etapa e clique em Continuar."
+  },
+  "handoverContinue": {
+    "message": "Continuar"
+  },
+  "firefoxIntro": {
+    "message": "Envie ao Browsen no computador as contagens de seções principais, títulos, tabelas e listas desta aba e os dados técnicos da conexão."
+  },
+  "firefoxShare": {
+    "message": "Compartilhar resumo"
+  },
+  "firefoxPermissionDenied": {
+    "message": "É preciso conceder permissão para compartilhar. Selecione Compartilhar resumo novamente e permita o acesso."
+  },
+  "firefoxDelivered": {
+    "message": "O aplicativo no computador recebeu o resumo."
+  },
+  "firefoxDeliveryFailed": {
+    "message": "Não foi possível confirmar a entrega. Verifique se a ponte local do Browsen está instalada e em execução e tente novamente."
+  },
+  "resume": {
+    "message": "Retomar o Browsen"
+  },
+  "statusPanicked": {
+    "message": "Parado. Os agentes não podem agir até você retomar."
+  },
+  "handoverTitle": {
+    "message": "O Browsen precisa da sua ajuda"
+  },
+  "handoverDone": {
+    "message": "Concluído"
+  },
+  "handoverCancel": {
+    "message": "Cancelar"
+  },
+  "handoverSignIn": {
+    "message": "Entre na conta e clique em Concluído."
+  },
+  "handoverConfirmation": {
+    "message": "Confira a confirmação e clique em Concluído."
+  },
+  "handoverBrowserPrompt": {
+    "message": "Responda ao aviso do navegador e clique em Concluído."
+  },
+  "handoverManualStep": {
+    "message": "Conclua a etapa manual e clique em Concluído."
+  },
+  "handoverAgentSays": {
+    "message": "Agente"
+  },
+  "spacesHeading": {
+    "message": "Espaços do agente"
+  },
+  "closeSpace": {
+    "message": "Fechar"
+  },
+  "runningActions": {
+    "message": "Ações em andamento"
+  },
+  "spaceClosed": {
+    "message": "Espaço fechado"
+  },
+  "closeSpaceLabel": {
+    "message": "Fechar as abas do espaço $SPACE$",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      }
+    }
+  },
+  "closeSpaceTabs": {
+    "message": "Fechar as abas deste espaço"
+  },
+  "closeSpaceConfirm": {
+    "message": "Espaço: $SPACE$. Número de abas que serão fechadas: $COUNT$.",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      },
+      "count": {
+        "content": "$2"
+      }
+    }
+  },
+  "firefoxTabUnavailable": {
+    "message": "Selecione uma aba normal da web e deixe-a aberta enquanto compartilha o resumo."
+  }
+}

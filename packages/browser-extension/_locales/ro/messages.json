@@ -1,0 +1,241 @@
+{
+  "permissionLabel": {"message":"Permisiuni"},
+  "permissionLevel_read_only": {"message":"Doar citire"},
+  "permissionLevel_ask_all": {"message":"Întreabă pentru tot"},
+  "permissionLevel_ask_sensitive": {"message":"Întreabă pentru pașii sensibili"},
+  "permissionLevel_no_ask": {"message":"Nu întreba"},
+  "permissionTitle": {"message":"Permiți această acțiune?"},
+  "permissionAllow": {"message":"Permite"},
+  "permissionCancel": {"message":"Anulează"},
+  "permissionRequest": {"message":"Agentul vrea să $one$$two$ pe $three$.","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
+  "permissionSchedule": {"message":"Permiți ca scenariul „$one$” să ruleze singur, inclusiv pașii sensibili?","placeholders":{"one":{"content":"$1"}}},
+  "permissionAction_click": {"message":"facă clic"},
+  "permissionAction_fill": {"message":"completeze"},
+  "permissionAction_select": {"message":"selecteze o opțiune"},
+  "permissionAction_choose": {"message":"aleagă o opțiune"},
+  "permissionAction_check": {"message":"modifice o casetă de bifare"},
+  "permissionAction_press": {"message":"apese o tastă"},
+  "permissionAction_drag": {"message":"tragă"},
+  "permissionAction_upload": {"message":"încarce un fișier"},
+  "permissionAction_download": {"message":"descarce"},
+  "permissionAction_goto": {"message":"deschidă o pagină"},
+  "permissionAction_back": {"message":"meargă înapoi"},
+  "permissionAction_forward": {"message":"meargă înainte"},
+  "permissionAction_reload": {"message":"reîncarce pagina"},
+  "permissionAction_read": {"message":"copieze o cheie"},
+  "logOpen": { "message": "Vezi jurnalul" },
+  "logHeading": { "message": "Jurnalul activității" },
+  "logDay": { "message": "Ziua" },
+  "logReload": { "message": "Reîmprospătează" },
+  "logTime": { "message": "Ora" },
+  "logSite": { "message": "Site" },
+  "logSummary": { "message": "Ce a făcut" },
+  "logOutcome": { "message": "Rezultat" },
+  "logPrevious": { "message": "Anterior" },
+  "logNext": { "message": "Următor" },
+  "logLoading": { "message": "Se încarcă jurnalul…" },
+  "logEmpty": { "message": "Nicio activitate în această zi." },
+  "logSuccess": { "message": "Succes" },
+  "logBefore": { "message": "Înainte" },
+  "logAfter": { "message": "După" },
+  "logUnavailable": { "message": "Jurnalul nu s-a putut deschide." },
+  "languageTag": {
+    "message": "ro"
+  },
+  "actionSnapshot": {
+    "message": "Citește pagina"
+  },
+  "actionClick": {
+    "message": "Dă clic pe un element"
+  },
+  "actionFill": {
+    "message": "Introdu text"
+  },
+  "actionFillPii": {
+    "message": "Completează datele personale"
+  },
+  "actionScroll": {
+    "message": "Derulează pagina"
+  },
+  "actionNavigate": {
+    "message": "Deschide o adresă"
+  },
+  "actionPayment": {
+    "message": "Efectuează o plată"
+  },
+  "actionSend": {
+    "message": "Trimite"
+  },
+  "actionOauth": {
+    "message": "Conectează un cont"
+  },
+  "actionSensitiveChange": {
+    "message": "Fă o modificare sensibilă"
+  },
+  "actionNetworkSummary": {
+    "message": "Vezi un rezumat al conexiunilor"
+  },
+  "cmdPanicStop": {
+    "message": "Oprește acum"
+  },
+  "cmdPinToPrompt": {
+    "message": "Folosește această informație"
+  },
+  "approvalTitle": {
+    "message": "Permiți această acțiune?"
+  },
+  "approve": {
+    "message": "Aprobă"
+  },
+  "deny": {
+    "message": "Refuză"
+  },
+  "grant": {
+    "message": "Permite în această filă"
+  },
+  "site": {
+    "message": "Site"
+  },
+  "action": {
+    "message": "Acțiune"
+  },
+  "recipient": {
+    "message": "Destinatar"
+  },
+  "change": {
+    "message": "Modificare"
+  },
+  "address": {
+    "message": "Adresă"
+  },
+  "amount": {
+    "message": "Sumă"
+  },
+  "statusActive": {
+    "message": "Sesiune activă în această filă"
+  },
+  "statusRevoked": {
+    "message": "Permisiunea a fost retrasă. E nevoie de acordul tău pentru a începe din nou."
+  },
+  "statusIdle": {
+    "message": "Nicio sesiune în această filă"
+  },
+  "statusDisconnected": {
+    "message": "Browsen este deconectat"
+  },
+  "modeReadOnly": {
+    "message": "Doar citire"
+  },
+  "modeInteractive": {
+    "message": "Asistență interactivă"
+  },
+  "shortcutUnassigned": {
+    "message": "Nicio comandă rapidă atribuită"
+  },
+  "statusUnavailable": {
+    "message": "Starea nu a putut fi verificată"
+  },
+  "sessionsStopped": {
+    "message": "Sesiunile au fost oprite"
+  },
+  "stepUnavailable": {
+    "message": "Acest pas nu este disponibil. Verifică starea curentă înainte de a încerca din nou."
+  },
+  "changeUnconfirmed": {
+    "message": "Modificarea nu a putut fi confirmată. Redeschide acest panou și verifică dacă s-a aplicat înainte de a încerca din nou."
+  },
+  "chromeDescription": {
+    "message": "Monitorizează și oprește asistența Browsen în browser."
+  },
+  "firefoxDescription": {
+    "message": "Trimite un rezumat al structurii filei selectate către Browsen pe computerul tău."
+  },
+  "handoverInstructions": {
+    "message": "E rândul tău. Termină acest pas și apasă Continuă."
+  },
+  "handoverContinue": {
+    "message": "Continuă"
+  },
+  "firefoxIntro": {
+    "message": "Trimite către Browsen pe computerul tău numărul de secțiuni principale, titluri, tabele și liste din această filă, împreună cu datele tehnice ale conexiunii."
+  },
+  "firefoxShare": {
+    "message": "Trimite rezumatul"
+  },
+  "firefoxPermissionDenied": {
+    "message": "Distribuirea necesită permisiune. Selectează din nou Distribuie rezumatul și permite accesul."
+  },
+  "firefoxDelivered": {
+    "message": "Aplicația de pe computer a primit rezumatul."
+  },
+  "firefoxDeliveryFailed": {
+    "message": "Livrarea nu a putut fi confirmată. Verifică dacă puntea locală Browsen este instalată și rulează, apoi încearcă din nou."
+  },
+  "resume": {
+    "message": "Reia Browsen"
+  },
+  "statusPanicked": {
+    "message": "Oprit. Agenții nu pot acționa până nu reiei."
+  },
+  "handoverTitle": {
+    "message": "Browsen are nevoie de ajutorul tău"
+  },
+  "handoverDone": {
+    "message": "Gata"
+  },
+  "handoverCancel": {
+    "message": "Anulează"
+  },
+  "handoverSignIn": {
+    "message": "Conectează-te, apoi dă clic pe Gata."
+  },
+  "handoverConfirmation": {
+    "message": "Verifică confirmarea, apoi dă clic pe Gata."
+  },
+  "handoverBrowserPrompt": {
+    "message": "Răspunde la solicitarea browserului, apoi dă clic pe Gata."
+  },
+  "handoverManualStep": {
+    "message": "Finalizează pasul manual, apoi dă clic pe Gata."
+  },
+  "handoverAgentSays": {
+    "message": "Agent"
+  },
+  "spacesHeading": {
+    "message": "Spațiile agentului"
+  },
+  "closeSpace": {
+    "message": "Închide"
+  },
+  "runningActions": {
+    "message": "Acțiuni în curs"
+  },
+  "spaceClosed": {
+    "message": "Spațiul a fost închis"
+  },
+  "closeSpaceLabel": {
+    "message": "Închide filele din spațiul $SPACE$",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      }
+    }
+  },
+  "closeSpaceTabs": {
+    "message": "Închide filele din acest spațiu"
+  },
+  "closeSpaceConfirm": {
+    "message": "Spațiu: $SPACE$. Numărul de file care se vor închide: $COUNT$.",
+    "placeholders": {
+      "space": {
+        "content": "$1"
+      },
+      "count": {
+        "content": "$2"
+      }
+    }
+  },
+  "firefoxTabUnavailable": {
+    "message": "Selectează o filă web obișnuită și las-o deschisă în timp ce distribui rezumatul."
+  }
+}
