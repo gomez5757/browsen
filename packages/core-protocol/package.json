@@ -1,6 +1,6 @@
 {
   "name": "@browsen/core-protocol",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
@@ -12,6 +12,18 @@
     "./extension": {
       "types": "./dist/extension.d.ts",
       "import": "./dist/extension.js"
+    },
+    "./limits": {
+      "types": "./dist/limits.d.ts",
+      "import": "./dist/limits.js"
+    },
+    "./secret-names": {
+      "types": "./dist/secret-names.d.ts",
+      "import": "./dist/secret-names.js"
+    },
+    "./handshake": {
+      "types": "./dist/handshake.d.ts",
+      "import": "./dist/handshake.js"
     }
   },
   "files": ["dist", "src"],

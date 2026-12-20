@@ -1,10 +1,10 @@
-import type { ExtractFieldsSchema } from '@browsen/core-protocol';
+import { SECRET_NAME_SOURCE, type ExtractFieldsSchema } from '@browsen/core-protocol';
 import { z } from 'zod';
 import { sanitizeOutput } from '../security/log-sanitizer.js';
 
 type Fields = z.infer<typeof ExtractFieldsSchema>['fields'];
 type FieldType = Fields[string]['type'];
-type FieldError = 'MISSING' | 'INVALID_FORMAT' | 'INVALID_CHECKSUM' | 'AMBIGUOUS';
+type FieldError = 'MISSING' | 'INVALID_FORMAT' | 'INVALID_CHECKSUM' | 'AMBIGUOUS' | 'SENSITIVE_LABEL' | 'CROSS_ORIGIN_FRAME';
 type Value = string | number | { amount: number; currency: string };
 type Checked = { value: Value } | { error: 'INVALID_FORMAT' | 'INVALID_CHECKSUM' };
 const invalid = { error: 'INVALID_FORMAT' } as const;
@@ -100,17 +100,38 @@ export function checkField(type: FieldType, input: string): Checked {
   }
 }
 
-export const fieldCandidates = z.array(z.union([z.string().max(1000), z.null(), z.literal(false)])).max(30);
+export const fieldCandidates = z.array(z.union([z.string().max(1000), z.null(), z.literal(false), z.literal(0), z.literal(1)])).max(30);
+
+const secretName = new RegExp(SECRET_NAME_SOURCE, 'i');
+/** The page never returns values under these labels (as in page-fields.ts); document ID words are allowed. */
+function withheldLabel(label: string | undefined): boolean {
+  return label !== undefined && secretName.test(label.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+    .replace(/\b(?:iban|dni|nie|nif)\b/g, ''));
+}
+
+const CROSS_ORIGIN_HINT = 'Fields in frames from another origin are not read, so a page cannot make you copy data from a site it embeds. ' +
+  'If the field is in such a frame (browsen_tree shows it under "--- frame <address>"), open that address with browsen_open and extract it there.';
 
 export function formatFields(fields: Fields, candidates: z.infer<typeof fieldCandidates>) {
   const values: [string, Value][] = [];
   const errors: [string, FieldError][] = [];
   const raw: [string, string][] = [];
-  Object.entries(fields).forEach(([name, { type, required }], index) => {
+  let unread = false;
+  Object.entries(fields).forEach(([name, { type, required, label }], index) => {
     const candidate = candidates[index];
     if (candidate === false) { errors.push([name, 'AMBIGUOUS']); return; }
-    if (!candidate?.trim()) {
-      if (required) errors.push([name, 'MISSING']);
+    // 1: a ref into a frame from another origin, or a label found only where such frames could hold it. An optional
+    // label gets no error, since many pages carry frames from other origins such as ads, but the hint still says why.
+    // A secret label is withheld wherever it is, so it keeps saying so (found by the final tester on 2026-12-18).
+    if (candidate === 1 && !withheldLabel(label)) {
+      if (required || label === undefined) errors.push([name, 'CROSS_ORIGIN_FRAME']);
+      unread = true;
+      return;
+    }
+    if (candidate === 0 || candidate === 1 || !candidate?.trim()) {
+      // Say why nothing came back instead of dropping the field without a word. 0: the page withheld a ref's value.
+      if (candidate === 0 || withheldLabel(label)) errors.push([name, 'SENSITIVE_LABEL']);
+      else if (required) errors.push([name, 'MISSING']);
       return;
     }
     const check = checkField(type, candidate);
@@ -126,5 +147,6 @@ export function formatFields(fields: Fields, candidates: z.infer<typeof fieldCan
       values.push([name, !sensitive && convertedSecret ? '[REDACTED]' : check.value]);
     }
   });
-  return { values: Object.fromEntries(values), errors: Object.fromEntries(errors), ...(raw.length ? { raw: Object.fromEntries(raw) } : {}) };
+  return { values: Object.fromEntries(values), errors: Object.fromEntries(errors), ...(raw.length ? { raw: Object.fromEntries(raw) } : {}),
+    ...(unread ? { hint: CROSS_ORIGIN_HINT } : {}) };
 }

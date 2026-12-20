@@ -1,7 +1,9 @@
 import { createContext, runInContext } from 'node:vm';
 import { afterEach, expect, it, vi } from 'vitest';
 import * as cdp from '../src/mv3/cdp-session.js';
-import { extractFields, readFields } from '../src/mv3/page-fields.js';
+import * as tree from '../src/mv3/page-tree.js';
+import { extractFields } from '../src/mv3/page-fields.js';
+import { readFields } from '../src/page/fields.js';
 import { secretNameSource } from '../src/mv3/redact-sensitive.js';
 
 class FixtureElement {
@@ -22,6 +24,7 @@ class FixtureElement {
   }
   getClientRects() { return this.attrs.hidden === undefined ? [1] : []; }
   getAttribute(name: string) { return this.attrs[name] ?? null; }
+  getRootNode() { return this.ownerDocument; }
   append(...children: FixtureElement[]) {
     this.children = children;
     children.forEach((child, index) => {
@@ -51,7 +54,7 @@ class FixtureTable extends FixtureElement {
   constructor(readonly rows: FixtureRow[]) { super('TABLE'); this.append(...rows); }
 }
 
-function fixture() {
+function fixture(shadow = false) {
   const invoice = new FixtureInput('invoice', 'F-123');
   const password = new FixtureInput('', 'never-read', 'password');
   const ariaLabel = new FixtureElement('SPAN', 'Fecha emisión', { id: 'fecha' });
@@ -78,18 +81,35 @@ function fixture() {
   const nodes = elements.filter(el => el.innerText).map(el => ({
     parentElement: el, nodeValue: el.innerText, nextSibling: null,
   }));
+  // An open shadow root holds its own labels, as web components do, and resolves aria-labelledby ids itself.
+  const host = new FixtureElement('X-FIELD');
+  if (shadow) {
+    const input = new FixtureInput('iban', 'ES7921000813610123456789');
+    const inner = [new FixtureLabel('IBAN Shadow', input), input, new FixtureElement('SPAN', 'Titular', { id: 'titular' }),
+      new FixtureElement('SPAN', 'Ana Ruiz', { 'aria-labelledby': 'titular' })];
+    const shadowRoot = {
+      querySelectorAll: (selector: string) => inner.filter(el => el.matches(selector)),
+      getElementById: (id: string) => inner.find(el => el.attrs.id === id) ?? null,
+    };
+    for (const el of inner) el.ownerDocument = shadowRoot;
+    Object.assign(host, { shadowRoot });
+  }
   const document = {
     body: root,
-    querySelectorAll: (selector: string) => elements.filter(el => el.matches(selector)),
+    querySelectorAll: (selector: string) => selector === '*' ? (shadow ? [host] : []) : elements.filter(el => el.matches(selector)),
     getElementById: (id: string) => elements.find(el => el.attrs.id === id) ?? null,
     createTreeWalker: () => { const iterator = nodes.values(); return { nextNode: () => iterator.next().value }; },
   };
   for (const element of elements) element.ownerDocument = document;
+  const account = Object.assign(new FixtureInput('cuenta_destino', 'ES7921000813610123456789'), { ownerDocument: document });
+  const named = (name: string) => Object.assign(new FixtureInput(name, 'ES7921000813610123456789'), { ownerDocument: document });
+  const [cuentaIban, ibanCuenta, bancaria] = ['cuenta_iban', 'IBAN de la cuenta', 'cuenta_bancaria'].map(named);
+  const secretIban = Object.assign(new FixtureInput('cuenta_iban', 'clave-ficticia', 'password'), { ownerDocument: document });
   const context = createContext({
     document, Element: FixtureElement, HTMLInputElement: FixtureInput, HTMLLabelElement: FixtureLabel,
     HTMLSelectElement: class {}, HTMLTextAreaElement: class {}, HTMLTableCellElement: FixtureCell,
     NodeFilter: { SHOW_TEXT: 4 }, getComputedStyle: () => ({ visibility: 'visible' }),
-    self: { origin: 'https://test.example' }, invoice, password, sibling,
+    self: { origin: 'https://test.example' }, invoice, password, sibling, account, cuentaIban, ibanCuenta, bancaria, secretIban,
   });
   const evaluate = (args: string) => runInContext(
     '(' + cdp.pageFunction(readFields, secretNameSource()) + ')(' + args + ')', context,
@@ -101,11 +121,25 @@ it('looks up visible forms, definitions, row and column headers, inline text and
   const { evaluate } = fixture();
   const labels = ['NUMERO de factura', 'fecha emision', 'base imponible', 'cantidad', 'saldo', 'moneda',
     'Cód. Postal', 'oculto', null, null, null, 'acceso'];
+  // The ref to the password field is withheld (0), so the daemon says SENSITIVE_LABEL instead of MISSING.
   expect(evaluate('null,' + JSON.stringify(labels) + ',[8,9,10],invoice,password,sibling')).toEqual([
-    'F-123', '5-3-26', '16,00', '2', '9,00', 'EUR', false, null, 'F-123', null, 'EUR', null,
+    'F-123', '5-3-26', '16,00', '2', '9,00', 'EUR', false, null, 'F-123', 0, 'EUR', null,
   ]);
   expect(evaluate('null,["Cód. Postal: 01001"],[]')).toEqual([null]);
+  // Found by the final tester on 2026-12-17: a ref withheld for its secret name looked empty (MISSING); 0 tells them apart.
+  expect(evaluate('null,[null,null],[0,1],account,invoice')).toEqual([0, 'F-123']);
+  // Found by the final tester on 2026-12-17: "Cuenta IBAN" was withheld while "Bank account IBAN" was read.
+  expect(evaluate('null,[null,null,null],[0,1,2],cuentaIban,ibanCuenta,bancaria'))
+    .toEqual(['ES7921000813610123456789', 'ES7921000813610123456789', 0]);
+  // Found by the final tester on 2026-12-17: a ref to a password field labelled "Cuenta IBAN" gave no value and no error.
+  expect(evaluate('null,[null],[0],secretIban')).toEqual([0]);
   expect(evaluate('"https://other.example",["moneda"],[]')).toEqual([null]);
+});
+
+// Found by the tester on 2026-12-17: a label inside an open shadow root gave MISSING although the ref worked.
+it('finds fields by a label or aria-labelledby inside an open shadow root', () => {
+  const { evaluate } = fixture(true);
+  expect(evaluate('null,["iban shadow","titular"],[]')).toEqual(['ES7921000813610123456789', 'Ana Ruiz']);
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -127,4 +161,24 @@ it('evaluates once per eligible frame and marks matches across frames as ambiguo
   expect(evaluate).toHaveBeenCalledTimes(2);
   expect(evaluate).toHaveBeenLastCalledWith(target, { executionContextId: 2 }, expect.any(String),
     [{ value: origin }, { value: ['x', 'y'] }, { value: [] }]);
+});
+
+// Found by the final tester on 2026-12-18: fields in a frame from another origin came back as MISSING, which says nothing.
+it('marks refs into a frame from another origin, and labels found nowhere else, without reading that frame', async () => {
+  const target = { tabId: 7 };
+  const origin = 'https://test.example';
+  const session: cdp.TabSession = {
+    tabId: 7, root: target, target: () => target, children: new Map(), check: () => {},
+    remaining: () => Infinity, inflight: new Map(), networkTracked: false, loading: false,
+  };
+  vi.spyOn(cdp, 'listTabFrames').mockResolvedValue(['main', 'foreign'].map(id => ({
+    frame: { id, url: origin, securityOrigin: id === 'foreign' ? 'https://bank.example' : origin }, target, frameKey: '',
+  })));
+  vi.spyOn(tree, 'lookupRef').mockReturnValue({ frameKey: '', frameId: 'foreign', backendNodeId: 16 });
+  vi.spyOn(cdp, 'isolatedWorld').mockResolvedValue(1);
+  const evaluate = vi.spyOn(cdp, 'callPage').mockResolvedValue({ result: { value: [null, 'Ana', null] } });
+  await expect(extractFields(session, [{ ref: 'e16' }, { label: 'Titular' }, { label: 'IBAN principal' }]))
+    .resolves.toEqual([1, 'Ana', 1]);
+  // Only the main document was read.
+  expect(evaluate).toHaveBeenCalledTimes(1);
 });

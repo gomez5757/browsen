@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi, beforeEach } from 'vitest';
 
 function setUp() {
   const listeners = () => ({ addListener: vi.fn(), removeListener: vi.fn() });
@@ -16,6 +16,9 @@ function setUp() {
   const emit = (...args: Parameters<Listener>) => addListener.mock.calls[0]![0](...args);
   return { attach, detach, sendCommand, emit };
 }
+
+// These tests check the cleanup after each action, so the debugger is let go right away.
+beforeEach(async () => { (await import('../src/mv3/cdp-session.js')).setDebuggerLinger(0); });
 
 afterEach(() => {
   vi.useRealTimers();
@@ -461,4 +464,32 @@ it('reads again after the debugger was dropped even if the frame is already gone
   };
   await expect(withTabSession(7, { attachedTabs: new Set() }, read)).resolves.toBe('tree');
   expect(calls).toBe(2);
+});
+
+it('keeps the debugger between close actions so Chrome does not flash its debugging bar, and lets go when idle', async () => {
+  vi.useFakeTimers();
+  const { attach, detach, sendCommand } = setUp();
+  const { setDebuggerLinger, withTabSession, holdTab, releaseTab } = await import('../src/mv3/cdp-session.js');
+  setDebuggerLinger(20_000);
+  const ctx = () => ({ attachedTabs: new Set<number>() });
+  await withTabSession(7, ctx(), async () => {});
+  await withTabSession(7, ctx(), async () => {});
+  expect(attach).toHaveBeenCalledTimes(1);
+  expect(detach).not.toHaveBeenCalled();
+  // Each action still undoes its own settings.
+  expect(sendCommand.mock.calls.filter(call => call[1] === 'Target.setAutoAttach' && call[2]?.autoAttach === false)).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(19_000);
+  expect(detach).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(detach).toHaveBeenCalledExactlyOnceWith({ tabId: 7 });
+
+  // A handover card takes over a lingering attachment and detaches it itself.
+  await withTabSession(8, ctx(), async () => {});
+  const owns = await holdTab(8);
+  expect(owns).toBe(true);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(detach).not.toHaveBeenCalledWith({ tabId: 8 });
+  await releaseTab(8, owns);
+  expect(detach).toHaveBeenCalledWith({ tabId: 8 });
+  expect(attach).toHaveBeenCalledTimes(2);
 });

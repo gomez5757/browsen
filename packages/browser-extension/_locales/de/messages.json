@@ -1,133 +1,212 @@
 {
-  "permissionLabel": {"message":"Berechtigungen"},
-  "permissionLevel_read_only": {"message":"Nur lesen"},
-  "permissionLevel_ask_all": {"message":"Bei allem nachfragen"},
-  "permissionLevel_ask_sensitive": {"message":"Bei heiklen Schritten nachfragen"},
-  "permissionLevel_no_ask": {"message":"Nicht nachfragen"},
-  "permissionTitle": {"message":"Diese Aktion erlauben?"},
-  "permissionAllow": {"message":"Erlauben"},
-  "permissionCancel": {"message":"Abbrechen"},
-  "permissionRequest": {"message":"Der Agent möchte auf $three$ $one$$two$.","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
-  "permissionSchedule": {"message":"Darf das Rezept „$one$“ selbstständig laufen, auch mit seinen heiklen Schritten?","placeholders":{"one":{"content":"$1"}}},
-  "permissionAction_click": {"message":"klicken"},
-  "permissionAction_fill": {"message":"ausfüllen"},
-  "permissionAction_select": {"message":"eine Option auswählen"},
-  "permissionAction_choose": {"message":"eine Option wählen"},
-  "permissionAction_check": {"message":"ein Kontrollkästchen ändern"},
-  "permissionAction_press": {"message":"eine Taste drücken"},
-  "permissionAction_drag": {"message":"ziehen"},
-  "permissionAction_upload": {"message":"eine Datei hochladen"},
-  "permissionAction_download": {"message":"herunterladen"},
-  "permissionAction_goto": {"message":"eine Seite öffnen"},
-  "permissionAction_back": {"message":"zurückgehen"},
-  "permissionAction_forward": {"message":"vorwärtsgehen"},
-  "permissionAction_reload": {"message":"die Seite neu laden"},
-  "permissionAction_read": {"message":"einen Schlüssel kopieren"},
-  "logOpen": { "message": "Protokoll anzeigen" },
-  "logHeading": { "message": "Aktivitätsprotokoll" },
-  "logDay": { "message": "Tag" },
-  "logReload": { "message": "Aktualisieren" },
-  "logTime": { "message": "Uhrzeit" },
-  "logSite": { "message": "Website" },
-  "logSummary": { "message": "Was er getan hat" },
-  "logOutcome": { "message": "Ergebnis" },
-  "logPrevious": { "message": "Zurück" },
-  "logNext": { "message": "Weiter" },
-  "logLoading": { "message": "Protokoll wird geladen…" },
-  "logEmpty": { "message": "An diesem Tag gab es keine Aktivität." },
-  "logSuccess": { "message": "Erfolgreich" },
-  "logBefore": { "message": "Vorher" },
-  "logAfter": { "message": "Nachher" },
-  "logUnavailable": { "message": "Das Protokoll konnte nicht geöffnet werden." },
+  "permissionSite24h": {
+    "message": "Auf dieser Website 24 Stunden erlauben"
+  },
+  "permissionSiteAlways": {
+    "message": "Auf dieser Website immer erlauben"
+  },
+  "permissionSites": {
+    "message": "Websites mit Berechtigung"
+  },
+  "permissionPending": {
+    "message": "Ausstehende Berechtigungen"
+  },
+  "permissionSiteNoExpiry": {
+    "message": "Unbefristet"
+  },
+  "permissionSiteRemove": {
+    "message": "Entfernen"
+  },
+  "permissionAction_oauth": {
+    "message": "einer Anwendung Zugriff gewähren"
+  },
+  "permissionAction_sensitive_change": {
+    "message": "Berechtigungen oder Zugriffsrechte ändern"
+  },
+  "permissionAction_permanent_delete": {
+    "message": "endgültig löschen"
+  },
+  "permissionLabel": {
+    "message": "Berechtigungen"
+  },
+  "profileLabel": {
+    "message": "Name dieses Profils"
+  },
+  "profilePlaceholder": {
+    "message": "z. B. Arbeit"
+  },
+  "profileSaved": {
+    "message": "Profil gespeichert."
+  },
+  "recipeDone": {
+    "message": "Geplantes Rezept abgeschlossen"
+  },
+  "recipeFailed": {
+    "message": "Geplantes Rezept nicht abgeschlossen"
+  },
+  "permissionLevel_read_only": {
+    "message": "Nur lesen"
+  },
+  "permissionLevel_ask_all": {
+    "message": "Bei allem nachfragen"
+  },
+  "permissionLevel_ask_sensitive": {
+    "message": "Bei heiklen Schritten nachfragen"
+  },
+  "permissionLevel_no_ask": {
+    "message": "Nicht nachfragen"
+  },
+  "permissionTitle": {
+    "message": "Diese Aktion erlauben?"
+  },
+  "permissionAllow": {
+    "message": "Erlauben"
+  },
+  "permissionCancel": {
+    "message": "Abbrechen"
+  },
+  "permissionRequest": {
+    "message": "Der Agent möchte auf $three$ $one$$two$.",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      },
+      "three": {
+        "content": "$3"
+      }
+    }
+  },
+  "permissionBatch": {
+    "message": "Der Agent möchte diesen Stapel auf $one$ ausführen: $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "permissionMore": {
+    "message": "und $one$ weitere",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionSchedule": {
+    "message": "Darf das Rezept „$one$“ selbstständig laufen, auch mit seinen heiklen Schritten?",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionAction_click": {
+    "message": "klicken"
+  },
+  "permissionAction_fill": {
+    "message": "ausfüllen"
+  },
+  "permissionAction_select": {
+    "message": "eine Option auswählen"
+  },
+  "permissionAction_choose": {
+    "message": "eine Option wählen"
+  },
+  "permissionAction_check": {
+    "message": "ein Kontrollkästchen ändern"
+  },
+  "permissionAction_press": {
+    "message": "eine Taste drücken"
+  },
+  "permissionAction_drag": {
+    "message": "ziehen"
+  },
+  "permissionAction_upload": {
+    "message": "eine Datei hochladen"
+  },
+  "permissionAction_download": {
+    "message": "herunterladen"
+  },
+  "permissionAction_goto": {
+    "message": "eine Seite öffnen"
+  },
+  "permissionAction_back": {
+    "message": "zurückgehen"
+  },
+  "permissionAction_forward": {
+    "message": "vorwärtsgehen"
+  },
+  "permissionAction_reload": {
+    "message": "die Seite neu laden"
+  },
+  "permissionAction_read": {
+    "message": "einen Schlüssel kopieren"
+  },
+  "logOpen": {
+    "message": "Protokoll anzeigen"
+  },
+  "logHeading": {
+    "message": "Aktivitätsprotokoll"
+  },
+  "logDay": {
+    "message": "Tag"
+  },
+  "logReload": {
+    "message": "Aktualisieren"
+  },
+  "logTime": {
+    "message": "Uhrzeit"
+  },
+  "logSite": {
+    "message": "Website"
+  },
+  "logSummary": {
+    "message": "Was er getan hat"
+  },
+  "logOutcome": {
+    "message": "Ergebnis"
+  },
+  "logPrevious": {
+    "message": "Zurück"
+  },
+  "logNext": {
+    "message": "Weiter"
+  },
+  "logLoading": {
+    "message": "Protokoll wird geladen…"
+  },
+  "logEmpty": {
+    "message": "An diesem Tag gab es keine Aktivität."
+  },
+  "logSuccess": {
+    "message": "Erfolgreich"
+  },
+  "logBefore": {
+    "message": "Vorher"
+  },
+  "logAfter": {
+    "message": "Nachher"
+  },
+  "logUnavailable": {
+    "message": "Das Protokoll konnte nicht geöffnet werden."
+  },
   "languageTag": {
     "message": "de"
   },
-  "actionSnapshot": {
-    "message": "Seite lesen"
-  },
-  "actionClick": {
-    "message": "Auf ein Element klicken"
-  },
-  "actionFill": {
-    "message": "Text eingeben"
-  },
-  "actionFillPii": {
-    "message": "Persönliche Daten eingeben"
-  },
-  "actionScroll": {
-    "message": "Seite scrollen"
-  },
-  "actionNavigate": {
-    "message": "Adresse öffnen"
-  },
-  "actionPayment": {
-    "message": "Zahlung tätigen"
-  },
-  "actionSend": {
-    "message": "Senden"
-  },
-  "actionOauth": {
-    "message": "Konto verknüpfen"
-  },
-  "actionSensitiveChange": {
-    "message": "Eine sensible Änderung vornehmen"
-  },
-  "actionNetworkSummary": {
-    "message": "Eine Übersicht der Verbindungen anzeigen"
-  },
   "cmdPanicStop": {
     "message": "Jetzt stoppen"
-  },
-  "cmdPinToPrompt": {
-    "message": "Diese Information verwenden"
-  },
-  "approvalTitle": {
-    "message": "Diese Aktion erlauben?"
-  },
-  "approve": {
-    "message": "Genehmigen"
-  },
-  "deny": {
-    "message": "Ablehnen"
-  },
-  "grant": {
-    "message": "In diesem Tab erlauben"
-  },
-  "site": {
-    "message": "Website"
-  },
-  "action": {
-    "message": "Aktion"
-  },
-  "recipient": {
-    "message": "Empfänger"
-  },
-  "change": {
-    "message": "Änderung"
-  },
-  "address": {
-    "message": "Adresse"
-  },
-  "amount": {
-    "message": "Betrag"
-  },
-  "statusActive": {
-    "message": "Aktive Sitzung in diesem Tab"
-  },
-  "statusRevoked": {
-    "message": "Berechtigung widerrufen. Zum Neustart ist deine Zustimmung erforderlich."
   },
   "statusIdle": {
     "message": "Keine Sitzung in diesem Tab"
   },
   "statusDisconnected": {
     "message": "Browsen ist nicht verbunden"
-  },
-  "modeReadOnly": {
-    "message": "Nur lesen"
-  },
-  "modeInteractive": {
-    "message": "Interaktive Unterstützung"
   },
   "shortcutUnassigned": {
     "message": "Kein Tastenkürzel festgelegt"
@@ -149,12 +228,6 @@
   },
   "firefoxDescription": {
     "message": "Teile eine Übersicht über den Aufbau des ausgewählten Tabs mit Browsen auf deinem Computer."
-  },
-  "handoverInstructions": {
-    "message": "Du bist dran: Schließe diesen Schritt ab und klicke auf Weiter."
-  },
-  "handoverContinue": {
-    "message": "Weiter"
   },
   "firefoxIntro": {
     "message": "Sende Browsen auf deinem Computer die Anzahl der Hauptabschnitte, Überschriften, Tabellen und Listen in diesem Tab sowie technische Verbindungsdaten."
@@ -179,6 +252,9 @@
   },
   "handoverTitle": {
     "message": "Browsen braucht deine Hilfe"
+  },
+  "handoverUseNotification": {
+    "message": "Antworte in der Browsen-Benachrichtigung."
   },
   "handoverDone": {
     "message": "Fertig"
@@ -237,5 +313,23 @@
   },
   "firefoxTabUnavailable": {
     "message": "Wählen Sie einen normalen Webtab aus und lassen Sie ihn beim Teilen der Zusammenfassung geöffnet."
+  },
+  "permissionAction_webmcp": {
+    "message": "ein Werkzeug der Website verwenden"
+  },
+  "permissionAction_session_restore": {
+    "message": "eine gespeicherte Sitzung wiederherstellen"
+  },
+  "viewerAccessLabel": {
+    "message": "Live viewer"
+  },
+  "viewerAccess_off": {
+    "message": "Off"
+  },
+  "viewerAccess_agent": {
+    "message": "Agent tabs only"
+  },
+  "viewerAccess_all": {
+    "message": "All tabs"
   }
 }

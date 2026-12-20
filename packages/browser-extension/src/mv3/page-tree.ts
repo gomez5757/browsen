@@ -1,895 +1,646 @@
-import { debuggerLost, frameTree as readFrameTree, send, type FrameTree, type TabSession } from './cdp-session.js';
-import { INVISIBLE_TEXT, isSecretName, isSensitiveValue, REDACTED, redactSensitiveText } from './redact-sensitive.js';
+import { all, assign, callPage, ch, debuggerLost, DOM_DESC, E_NOMATCH, errStr as errText, fail, frameTree as readFrameTree, fromEntries, getTab, isArr, isNum, isStr, isolatedWorld, jStr, max, min, mp, pageCall, pageFunction, quiet, releaseGroup, releaseObject, res, RT_EVAL, RT_PROPS, send, st, type FrameTree, type TabSession } from './cdp-session.js';
+import { pageScript } from './page-scripts.js';
+import { INVISIBLE_TEXT, isSecretName, isSensitiveValue, mayBeSensitive, REDACTED, redactSensitiveText } from './redact-sensitive.js';
 import { redactUrl } from './urls.js';
 
 interface AXValue { value?: unknown }
 interface AXNode {
-  nodeId: string;
-  parentId?: string;
-  ignored?: boolean;
-  role?: AXValue;
-  name?: AXValue;
-  value?: AXValue;
-  properties?: { name: string; value?: AXValue }[];
-  childIds?: string[];
-  backendDOMNodeId?: number;
+  nodeId: string; parentId?: string; ignored?: boolean; role?: AXValue; name?: AXValue; value?: AXValue;
+  properties?: { name: string; value?: AXValue }[]; childIds?: string[]; backendDOMNodeId?: number;
 }
-export interface ElementRef {
-  /** '' for frames rendered by the tab's own process, otherwise the iframe targetId. */
-  frameKey: string;
-  frameId?: string;
-  loaderId?: string | undefined;
-  backendNodeId: number;
+export interface ElementRef { frameKey: string; frameId?: string; loaderId?: string | undefined; backendNodeId: number }
+export interface FrameStat { url: string; nodes: number; lines: number; error?: string }
+export interface FindQuery { role?: string; name: string; exact?: boolean; nth?: number; within?: { link: string }; unique?: (find: FindQuery) => void }
+export interface PageTree {
+  url: string; title: string; frames: number; text: string; truncated: boolean; frameStats?: FrameStat[]; hint?: string;
+  hasLargeCanvas?: boolean; diff?: boolean; unchanged?: boolean; unchangedLines?: number; savedChars?: number;
 }
+export interface TreeOptions { maxChars?: number; debug?: boolean; diff?: boolean; interactiveOnly?: boolean; filter?: string; scope?: string }
 
-const INTERACTIVE = new Set([
-  'button', 'link', 'textbox', 'searchbox', 'combobox', 'listbox', 'option', 'checkbox', 'radio',
-  'switch', 'slider', 'spinbutton', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'tab', 'treeitem',
-]);
-const VALUE_ROLES = new Set(['textbox', 'searchbox', 'combobox', 'spinbutton', 'slider']);
-const AX_STATES = ['checked', 'selected', 'expanded', 'disabled', 'required', 'focused'];
-const FORM_INPUT_ROLES = new Set([
-  'textbox', 'searchbox', 'combobox', 'checkbox', 'radio', 'spinbutton', 'slider', 'switch',
-]);
-const CHROME_LANDMARKS = new Set(['navigation', 'contentinfo', 'complementary']);
-const TABLE_ROLES = new Set(['table', 'grid', 'treegrid']);
-const CELL_ROLES = new Set(['cell', 'columnheader', 'rowheader', 'gridcell']);
+const obj = <T>(): Record<string, T> => Object.create(null);
+// Bitmask: 1=INTERACTIVE, 2=VALUE, 4=FORM_INPUT, 8=CHOICE, 16=LANDMARK, 32=TABLE, 64=CELL, 128=NOT_TARGET, 256=IMG, 512=StaticText, 1024=InlineTextBox, 2048=heading, 4096=LabelText, 8192=RootWebArea
+const R = obj<number>();
+for (const [m, list] of [
+  [1, 'button link listbox menuitemcheckbox tab'], [5, 'checkbox radio switch'], [7, 'textbox searchbox combobox spinbutton slider'],
+  [9, 'option menuitem menuitemradio treeitem'], [16, 'navigation contentinfo complementary'], [32, 'table grid treegrid'],
+  [64, 'cell columnheader rowheader'], [72, 'gridcell'], [128, 'generic none'], [256, 'image img'],
+  [640, 'StaticText'], [1152, 'InlineTextBox'], [2048, 'heading'], [4224, 'LabelText'], [8320, 'RootWebArea'],
+] as const) for (const r of list.split(' ')) R[r] = m;
+
+const NATIVE_PICKER = /^(?:Date(?:Time)?|InputTime|ColorWell)$/;
+const AX_STATES = 'checked selected expanded disabled required focused'.split(' ');
+const AX_STATE_BIT = fromEntries(AX_STATES.map((s, i) => [s, 1 << i]));
 const SEP_STATIC_RE = /^[\s·|/,•\-–—]*$/;
 const AX_NOISE = new RegExp(`^ | $| {2}|[^\\S ]|${INVISIBLE_TEXT.source}`);
-// Ordinary AX labels can skip both whitespace cleanup and the redactor's full scan.
-const AX_REDACT = /[^\x20-\x7e]|[@:=]|^ | $|  |\b(?:Bearer |Basic |eyJ)|[a-z]{2}\d{2}|\d(?:\d\.\d|(?:[ -]?\d){6})/i;
-const MAX_REFS_PER_TAB = 5000;
+const AX_SPACING = /^ | $|  /;
+const QUOTE_ESCAPE_RE = /["\\\x00-\x1f\ud800-\udfff]/;
+const CONTROL_IDENTITY_RE = new RegExp(`^(\\[e\\d+\\] [a-z][a-z-]*(?: "(?:\\\\.|[^"\\\\])*")?)(?=$| = | (?:${AX_STATES.join('|')})\\b)`);
+const MAX_REFS = 5000, COUNTER_KEY = 'browsenRefCounters', Q_AX = 'Accessibility.queryAXTree', FR_HDR = '--- frame ';
+const ST = 'StaticText', TB = 'textbox', CB = 'combobox';
 
 interface RefCounter { next: number; navigation: number }
-interface TabRefs extends RefCounter { reserved: number; byRef: Map<string, ElementRef>; byNode: Map<string, string> }
-interface TreeBaseline { tabId: number; url: string; lines: string[]; diffable: boolean }
-const tabRefs = new Map<number, TabRefs>();
-const baselines = new Map<string, TreeBaseline>();
-let listening = false;
-const COUNTER_KEY = 'browsenRefCounters';
-let counterQueue = Promise.resolve();
+interface TabRefs { n: number; r: number; v: number; m: Map<string, ElementRef>; k: Map<string, string> }
+type TreeBaseline = [tabId: number, url: string, lines: string[], diffable: boolean];
+interface FrameAX { id: string; url: string; k: string; loaderId?: string | undefined; n: AXNode[]; e?: string; s?: boolean }
+interface TreeCache { u?: string; s: TabSession['navSeq']; f: Promise<FrameTree>; c: Map<string, FrameTree>; a: Map<string, AXNode[]> }
+interface Budget { c: number; f: boolean; n: number }
+type StackItem = string | AXNode | [AXNode];
+
+const tabRefs = mp<number, TabRefs>(), baselines = mp<string, TreeBaseline>(), treeCache = new WeakMap<TabSession, TreeCache>();
+let listening = false, counterQueue: Promise<unknown> = res();
+
+const store = () => { const s = ch()?.storage?.session; return s && typeof s.get === 'function' && typeof s.set === 'function' ? s : undefined; };
+const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+const nodeKey = (fk: string, id: number, lid?: string) => `${fk}:${lid ?? ''}:${id}`;
+const frameUrl = (f: FrameTree['frame']) => f.url + (f.urlFragment ?? '');
 
 function updateCounters(update: (counters: Record<number, RefCounter>) => boolean): Promise<void> {
   const pending = counterQueue.then(async () => {
-    const storage = globalThis.chrome?.storage?.session;
-    if (!storage?.get || !storage.set) return;
-    const stored = await storage.get<{ [COUNTER_KEY]?: Record<number, RefCounter> }>(COUNTER_KEY);
-    const counters = stored[COUNTER_KEY] ?? {};
-    if (update(counters)) await storage.set({ [COUNTER_KEY]: counters });
+    const s = store();
+    if (!s) return;
+    const counters = ((await s.get<{ [COUNTER_KEY]?: Record<number, RefCounter> }>(COUNTER_KEY))[COUNTER_KEY]) ?? {};
+    if (update(counters)) await s.set({ [COUNTER_KEY]: counters });
   });
-  counterQueue = pending.catch(() => undefined);
+  counterQueue = quiet(pending);
   return pending;
 }
 
-function forgetBaselines(tabId: number): void {
-  for (const [key, baseline] of baselines) if (baseline.tabId === tabId) baselines.delete(key);
-}
+const forgetBaselines = (tabId: number) => {
+  for (const [k, b] of baselines) if (b[0] === tabId) baselines.delete(k);
+};
 
 function refsFor(tabId: number): TabRefs {
   if (!listening) {
     listening = true;
-    chrome.tabs.onRemoved.addListener(removed => {
-      tabRefs.delete(removed);
-      forgetBaselines(removed);
-    });
-    // Node ids can be reused by a new document, so a new page invalidates every ref (numbering keeps going).
-    chrome.webNavigation?.onCommitted?.addListener(({ tabId, frameId }) => {
+    chrome.tabs.onRemoved.addListener(removed => { tabRefs.delete(removed); forgetBaselines(removed); });
+    chrome.webNavigation?.onCommitted?.addListener(({ tabId: tid, frameId }) => {
       if (frameId !== 0) return;
-      forgetBaselines(tabId);
-      const refs = tabRefs.get(tabId);
-      if (refs) { refs.navigation++; refs.byRef.clear(); refs.byNode.clear(); }
-      void updateCounters(counters => {
-        const counter = counters[tabId] ??= { next: 1, navigation: 0 };
-        counter.navigation++;
-        if (refs) refs.navigation = Math.max(refs.navigation, counter.navigation);
+      forgetBaselines(tid);
+      const r = tabRefs.get(tid);
+      if (r) { r.v++; r.m.clear(); r.k.clear(); }
+      void quiet(updateCounters(cs => {
+        const c = cs[tid] ??= { next: 1, navigation: 0 };
+        c.navigation++;
+        if (r) r.v = max(r.v, c.navigation);
         return true;
-      }).catch(() => undefined);
+      }));
     });
   }
-  let refs = tabRefs.get(tabId);
-  if (!refs) {
-    refs = { next: 1, reserved: 0, navigation: 0, byRef: new Map(), byNode: new Map() };
-    tabRefs.set(tabId, refs);
-  }
-  return refs;
+  let r = tabRefs.get(tabId);
+  if (!r) tabRefs.set(tabId, r = { n: 1, r: 0, v: 0, m: mp(), k: mp() });
+  return r;
 }
 
 async function reserveRefs(tabId: number): Promise<TabRefs> {
-  const refs = refsFor(tabId);
-  const storage = globalThis.chrome?.storage?.session;
-  if (!storage?.get || !storage.set) return refs;
-  while (refs.next + MAX_REFS_PER_TAB - refs.byRef.size > refs.reserved) {
-    let reserved = refs.reserved;
-    await updateCounters(counters => {
-      if (!refs.reserved && counters[tabId]) {
-        refs.next = counters[tabId].next;
-        refs.navigation = Math.max(refs.navigation, counters[tabId].navigation);
-      }
-      reserved = refs.next + MAX_REFS_PER_TAB - refs.byRef.size;
-      if (reserved <= refs.reserved) return false;
-      counters[tabId] = { next: reserved, navigation: refs.navigation };
+  const r = refsFor(tabId);
+  if (store() && r.n + MAX_REFS - r.m.size > r.r) {
+    let res = r.r;
+    await updateCounters(cs => {
+      if (!r.r && cs[tabId]) { r.n = cs[tabId].next; r.v = max(r.v, cs[tabId].navigation); }
+      res = r.n + MAX_REFS - r.m.size;
+      if (res <= r.r) return false;
+      cs[tabId] = { next: res, navigation: r.v };
       return true;
     });
-    refs.reserved = Math.max(refs.reserved, reserved);
+    r.r = max(r.r, res);
   }
-  return refs;
+  return r;
 }
 
-function refFor(refs: TabRefs, element: ElementRef): string {
-  const key = nodeKey(element.frameKey, element.backendNodeId, element.loaderId);
-  const existing = refs.byNode.get(key);
-  if (existing) return existing;
-  if (refs.byRef.size >= MAX_REFS_PER_TAB) throw new Error('REF_LIMIT');
-  return registerRef(refs, element, key, `e${refs.next}`);
+const registerRef = (r: TabRefs, el: ElementRef, key: string, ref: string) => (r.n++, r.m.set(ref, el), r.k.set(key, ref), ref);
+
+function refFor(r: TabRefs, el: ElementRef): string {
+  const key = nodeKey(el.frameKey, el.backendNodeId, el.loaderId), ex = r.k.get(key);
+  if (ex) return ex;
+  if (r.m.size >= MAX_REFS) fail('REF_LIMIT');
+  return registerRef(r, el, key, `e${r.n}`);
 }
 
-function nodeKey(frameKey: string, id: number, loaderId?: string): string {
-  return `${frameKey}:${loaderId ?? ''}:${id}`;
-}
+export function stale(): never { fail('REF_STALE'); }
+export const lookupRef = (tabId: number, ref: string): ElementRef => tabRefs.get(tabId)?.m.get(ref) ?? fail('REF_UNKNOWN');
+export const listTabRefs = (tabId: number): ({ ref: string } & ElementRef)[] =>
+  [...(tabRefs.get(tabId)?.m.entries() ?? [])].map(([ref, el]) => ({ ref, ...el }));
 
-function registerRef(refs: TabRefs, element: ElementRef, key: string, ref: string): string {
-  // Numbers never restart: an old ref must fail with REF_UNKNOWN, never point at another element.
-  refs.next++;
-  refs.byRef.set(ref, element);
-  refs.byNode.set(key, ref);
-  return ref;
-}
-
-export function lookupRef(tabId: number, ref: string): ElementRef {
-  const element = tabRefs.get(tabId)?.byRef.get(ref);
-  if (!element) throw new Error('REF_UNKNOWN');
-  return element;
-}
-
-export function listTabRefs(tabId: number): ({ ref: string } & ElementRef)[] {
-  return [...(tabRefs.get(tabId)?.byRef.entries() ?? [])].map(([ref, element]) => ({ ref, ...element }));
-}
-
-function text(value: AXValue | undefined, redact = false): string {
-  const v = value?.value;
-  const raw = typeof v === 'number' ? String(v) : v;
-  if (typeof raw !== 'string') return '';
-  if (redact && !AX_REDACT.test(raw)) return raw;
-  const clean = AX_NOISE.test(raw) ? raw.replace(INVISIBLE_TEXT, '').replace(/\s{2,}|[^\S ]/g, ' ').trim() : raw;
+function text(v: AXValue | undefined, redact = false): string {
+  const val = v?.value, raw = isNum(val) ? String(val) : val;
+  if (!isStr(raw)) return '';
+  if (redact && !AX_SPACING.test(raw) && !mayBeSensitive(raw)) return raw;
+  const clean = AX_NOISE.test(raw) ? raw.replace(/[\t-\r]/g, ' ').replace(INVISIBLE_TEXT, '').replace(/\s{2,}|[^\S ]/g, ' ').trim() : raw;
   return redact ? redactSensitiveText(clean) : clean;
 }
 
-function prop(node: AXNode, name: string): unknown {
-  return node.properties?.find(p => p.name === name)?.value?.value;
-}
-
-/** A contenteditable without an ARIA role is a text box for the agent; its inner nodes are editable but not focusable. */
 function roleOf(node: AXNode): string {
   const raw = node.role?.value;
-  const role = typeof raw === 'string' && !/[^\x21-\x7e]/.test(raw) ? raw : text(node.role);
-  if (role === 'StaticText' || role === 'InlineTextBox' || INTERACTIVE.has(role)) return role;
-  const properties = node.properties;
-  if (!properties?.length) return role;
-  let editable: boolean | undefined;
-  let focusable: boolean | undefined;
-  for (const { name, value } of properties) {
-    if (name === 'editable') editable ??= Boolean(value?.value);
-    if (name === 'focusable') focusable ??= value?.value === true;
-    if (editable === false || focusable === false) break;
-    if (editable && focusable) return 'textbox';
+  const role = isStr(raw) && (((R[raw] ?? 0) & 1537) || !/[^\x21-\x7e]/.test(raw)) ? raw : text(node.role);
+  if ((R[role] ?? 0) & 1537) return role;
+  if (NATIVE_PICKER.test(role)) return TB;
+  const props = node.properties;
+  if (!props?.length) return role;
+  let ed: boolean | undefined, foc: boolean | undefined;
+  for (const { name, value } of props) {
+    if (name === 'editable') ed ??= Boolean(value?.value);
+    if (name === 'focusable') foc ??= value?.value === true;
+    if (ed === false || foc === false) break;
+    if (ed && foc) return TB;
   }
   return role;
 }
 
-function quote(value: string, max = 120): string {
-  return JSON.stringify(value.length > max ? `${value.slice(0, max)}...` : value);
+function quote(v: string, max = 120): string {
+  const s = v.length > max ? `${v.slice(0, max)}...` : v;
+  return QUOTE_ESCAPE_RE.test(s) ? jStr(s) : '"' + s + '"';
 }
 
 function describe(node: AXNode, role: string): string {
   const name = text(node.name, true);
   let line = name ? `${role} ${quote(name)}` : role;
-  if (VALUE_ROLES.has(role)) {
+  if ((R[role] ?? 0) & 2) {
     const raw = text(node.value);
-    if (raw) line += ` = ${quote(isSecretName(text(node.name)) || isSensitiveValue(raw) ? REDACTED : redactSensitiveText(raw), 80)}`;
-  }
-  if (node.properties?.length) {
-    const states: boolean[] = [];
-    for (const { name, value } of node.properties) {
-      const i = AX_STATES.indexOf(name);
-      if (i !== -1) states[i] ??= value?.value === true || (name === 'checked' && value?.value === 'true');
+    if (raw) {
+      const secret = (name ? (isSecretName(name) || (name.includes(REDACTED) && isSecretName(text(node.name)))) : false)
+        || (isSensitiveValue(raw) && !String(node.value?.value).includes('\n'));
+      line += ` = ${quote(secret ? REDACTED : redactSensitiveText(raw), 80)}`;
     }
-    for (let i = 0; i < states.length; i++) if (states[i]) line += ' ' + AX_STATES[i];
+  }
+  const props = node.properties;
+  if (props?.length) {
+    let seenMask = 0, onMask = 0;
+    for (const p of props) {
+      const bit = AX_STATE_BIT[p.name];
+      if (bit && !(seenMask & bit)) {
+        seenMask |= bit;
+        const v = p.value?.value;
+        if (v === true || (bit === 1 && v === 'true')) onMask |= bit;
+      }
+    }
+    if (onMask) for (let i = 0; i < 6; i++) if (onMask & (1 << i)) line += ' ' + AX_STATES[i];
   }
   return line;
 }
 
-// Page text that looks like the tree's own syntax is quoted, so a page cannot fake refs or frame headers.
-export function pageLine(value: string): string {
-  return quotePageLine(value.replace(INVISIBLE_TEXT, ''));
-}
+const quotePageLine = (clean: string) => /^\s*(?:\[|---|#|"|\()/.test(clean) ? jStr(clean) : clean;
+export const pageLine = (v: string) => quotePageLine(v.replace(INVISIBLE_TEXT, ''));
 
-function quotePageLine(clean: string): string {
-  return /^\s*(?:\[|---|#|"|\()/.test(clean) ? JSON.stringify(clean) : clean;
-}
-
-interface Budget { chars: number; full: boolean; controls: number }
-interface TreeView { only: boolean; filter: string; scope: ElementRef | undefined }
-type StackItem = { node: AXNode; quiet: boolean } | { note: string };
-
-/** Renders one frame's accessibility tree as compact lines; interactive nodes get refs. */
-function renderFrame(
-  refs: TabRefs, { id: frameId, frameKey, loaderId, nodes }: FrameAX, out: string[],
-  seen: Set<number>, budget: Budget, wantTitle: boolean, { only, filter, scope }: TreeView,
-): string {
-  const compact = !filter && !scope;
-  const byId: Record<string, AXNode> = Object.create(null);
-  const roots: AXNode[] = [];
-  let parents = false;
-  let childSet: Set<string> | undefined;
+function renderFrame(refs: TabRefs, { id: frameId, k: frameKey, loaderId, n: nodes }: FrameAX, out: string[], seen: Set<number>, budget: Budget, wantTitle: boolean, only: boolean, filter: string, scope: ElementRef | undefined): string {
+  const compact = !filter && !scope, byId = obj<AXNode>(), roots: AXNode[] = [];
   let scopeRoot: AXNode | undefined;
   for (const node of nodes) {
     byId[node.nodeId] = node;
     if (!node.parentId) roots.push(node);
-    if (node.parentId !== undefined) parents = true;
-    if (!parents && node.childIds?.length) {
-      childSet ??= new Set();
-      for (const id of node.childIds) childSet.add(id);
-    }
     if (scope && node.backendDOMNodeId === scope.backendNodeId && (!scopeRoot || scopeRoot.ignored)) scopeRoot = node;
   }
-  const roleMemo = new Map<string, string>();
-  const formMemo = new Map<string, boolean>();
-  const getRole = (node: AXNode): string => {
-    let role = roleMemo.get(node.nodeId);
-    if (role === undefined) roleMemo.set(node.nodeId, role = roleOf(node));
-    return role;
-  };
-  const isSepStaticText = (node: AXNode): boolean =>
-    !node.ignored && getRole(node) === 'StaticText' && SEP_STATIC_RE.test(text(node.name));
-  const hasFormInput = (nodeId: string, active = new Set<string>()): boolean => {
-    const cached = formMemo.get(nodeId);
-    if (cached !== undefined) return cached;
-    if (active.has(nodeId)) return false;
-    active.add(nodeId);
-    const cur = byId[nodeId];
+  // Only AX trees without parent IDs need a reverse index to distinguish roots.
+  const childSet = roots.length === nodes.length && !nodes.some(n => n.parentId !== undefined)
+    ? st(nodes.flatMap(n => n.childIds ?? [])) : undefined;
+  const formMemo = obj<boolean>(), linkMemo = obj<boolean>(), sigMemo = obj<string>();
+  const isSep = (n: AXNode) => !n.ignored && roleOf(n) === ST && SEP_STATIC_RE.test(text(n.name));
+  const hasFormInput = (nid: string, act = st<string>()): boolean => {
+    const hit = formMemo[nid];
+    if (hit !== undefined) return hit;
+    if (act.has(nid)) return false;
+    act.add(nid);
+    const cur = byId[nid];
     if (!cur) return false;
-    let found = !cur.ignored && FORM_INPUT_ROLES.has(getRole(cur));
-    if (!found && cur.childIds) {
-      for (const cid of cur.childIds) {
-        if (hasFormInput(cid, active)) { found = true; break; }
-      }
-    }
-    formMemo.set(nodeId, found);
-    return found;
+    let found = !cur.ignored && !!((R[roleOf(cur)] ?? 0) & 4);
+    if (!found && cur.childIds) for (const cid of cur.childIds) if (hasFormInput(cid, act)) { found = true; break; }
+    return formMemo[nid] = found;
   };
-  const singleLinkTarget = (node: AXNode, depth = 0, seenLinks = new Set<string>()): boolean => {
-    if (depth > 4 || seenLinks.has(node.nodeId)) return false;
-    seenLinks.add(node.nodeId);
+  const singleLink = (node: AXNode, depth = 0, seenL?: Set<string>): boolean => {
     if (!node.ignored) {
-      const r = getRole(node);
+      const r = roleOf(node);
       if (r === 'link') return true;
-      if (INTERACTIVE.has(r) || r === 'heading' || r === 'StaticText' || r === 'image' || r === 'img') return false;
+      if ((R[r] ?? 0) & 2817) return false;
     }
-    const meaningful: AXNode[] = [];
-    for (const cid of node.childIds ?? []) {
-      const child = byId[cid];
-      if (!child || isSepStaticText(child)) continue;
-      meaningful.push(child);
-      if (meaningful.length > 1) return false;
+    if (depth >= 4 || !node.childIds?.length || seenL?.has(node.nodeId)) return false;
+    if (!depth && linkMemo[node.nodeId] !== undefined) return linkMemo[node.nodeId]!;
+    let single: AXNode | undefined, many = false;
+    for (const cid of node.childIds) {
+      const chNode = byId[cid];
+      if (!chNode || isSep(chNode)) continue;
+      if (single) { many = true; break; }
+      single = chNode;
     }
-    return meaningful.length === 1 && singleLinkTarget(meaningful[0]!, depth + 1, seenLinks);
+    let res = false;
+    if (single && !many) {
+      const ns = seenL ?? st<string>();
+      ns.add(node.nodeId);
+      res = singleLink(single, depth + 1, ns);
+    }
+    if (!depth) linkMemo[node.nodeId] = res;
+    return res;
   };
-  const blockSignature = (node: AXNode): string => {
-    if (!node.ignored) {
-      const r = getRole(node);
-      if (INTERACTIVE.has(r) || r === 'StaticText' || r === 'InlineTextBox' ||
-          r === 'heading' || r === 'LabelText' || r === 'image' || r === 'img' || r === 'RootWebArea') {
-        return '';
-      }
-    }
-    if (!node.childIds?.length || hasFormInput(node.nodeId)) return '';
-    const tokens: string[] = [];
-    const seenNodes = new Set<string>();
-    const walkSig = (cur: AXNode, depth: number): boolean => {
-      if (depth > 5 || seenNodes.size > 30 || seenNodes.has(cur.nodeId)) return false;
-      seenNodes.add(cur.nodeId);
+  const blockSig = (node: AXNode): string => {
+    if (!node.childIds?.length) return '';
+    const hit = sigMemo[node.nodeId];
+    if (hit !== undefined) return hit;
+    if ((!node.ignored && ((R[roleOf(node)] ?? 0) & 16129)) || hasFormInput(node.nodeId)) return sigMemo[node.nodeId] = '';
+    const toks: string[] = [], vis = st<string>();
+    const walk = (cur: AXNode, d: number): boolean => {
+      if (d > 5 || vis.size > 30 || vis.has(cur.nodeId)) return false;
+      vis.add(cur.nodeId);
       if (!cur.ignored) {
-        const r = getRole(cur);
-        if (r === 'StaticText') { if (!isSepStaticText(cur) && text(cur.name)) tokens.push('T'); return true; }
-        if (r === 'InlineTextBox' || r === 'LabelText') return true;
-        if (r === 'heading') { tokens.push('H'); return true; }
-        if (r === 'image' || r === 'img') { tokens.push('I'); return true; }
-        if (INTERACTIVE.has(r)) { tokens.push(r); return true; }
+        const r = roleOf(cur), f = R[r] ?? 0;
+        if (f & 512) { if (!isSep(cur) && text(cur.name)) toks.push('T'); return true; }
+        if (f & 5120) return true;
+        if (f & 2048) { toks.push('H'); return true; }
+        if (f & 256) { toks.push('I'); return true; }
+        if (f & 1) { toks.push(r); return true; }
       }
-      for (const cid of cur.childIds ?? []) {
-        const child = byId[cid];
-        if (child && !walkSig(child, depth + 1)) return false;
-      }
+      for (const cid of cur.childIds ?? []) { const chNode = byId[cid]; if (chNode && !walk(chNode, d + 1)) return false; }
       return true;
     };
-    if (!walkSig(node, 0) || tokens.length < 2) return '';
-    return tokens.join('+');
+    return sigMemo[node.nodeId] = walk(node, 0) && toks.length >= 2 ? toks.join('+') : '';
   };
-  const collectLandmarkItems = (rootNode: AXNode, role: string): StackItem[] | undefined => {
-    if (hasFormInput(rootNode.nodeId)) return undefined;
-    const items: AXNode[] = [];
-    const visited = new Set<string>([rootNode.nodeId]);
-    const walkLandmark = (cur: AXNode) => {
+  const walkSub = (root: AXNode, onChild: (c: AXNode) => boolean) => {
+    const vis = st([root.nodeId]);
+    const walk = (cur: AXNode) => {
       for (const cid of cur.childIds ?? []) {
-        const child = byId[cid];
-        if (!child || visited.has(child.nodeId)) continue;
-        visited.add(child.nodeId);
-        if (!child.ignored && INTERACTIVE.has(getRole(child))) {
-          items.push(child);
-          continue;
-        }
-        walkLandmark(child);
+        const c = byId[cid];
+        if (!c || vis.has(cid)) continue;
+        vis.add(cid);
+        if (!onChild(c)) walk(c);
       }
     };
-    walkLandmark(rootNode);
-    if (items.length <= 4) return undefined;
-    return [
-      ...items.slice(0, 1).map(item => ({ node: item, quiet: false })),
-      { note: `(+${items.length - 1} more in ${role})` },
-    ];
+    walk(root);
   };
-  const collectTableItems = (rootNode: AXNode): StackItem[] | undefined => {
-    if (hasFormInput(rootNode.nodeId)) return undefined;
-    const prefix: AXNode[] = [];
-    const rows: AXNode[] = [];
-    const visited = new Set<string>([rootNode.nodeId]);
-    const walkTable = (cur: AXNode) => {
-      for (const cid of cur.childIds ?? []) {
-        const child = byId[cid];
-        if (!child || visited.has(child.nodeId)) continue;
-        visited.add(child.nodeId);
-        if (!child.ignored) {
-          const r = getRole(child);
-          if (r === 'row') { rows.push(child); continue; }
-          if (TABLE_ROLES.has(r)) { if (!rows.length) prefix.push(child); continue; }
-          if (r === 'caption') { if (!rows.length) prefix.push(child); continue; }
-        }
-        walkTable(child);
-      }
-    };
-    walkTable(rootNode);
-    if (rows.length <= 5) return undefined;
-    return [
-      ...prefix.map(node => ({ node, quiet: false })),
-      ...rows.slice(0, 2).map(row => ({ node: row, quiet: false })),
-      { note: `(+${rows.length - 2} more rows)` },
-    ];
+  const collapseContainer = (root: AXNode, role: string, isTbl: boolean): StackItem[] | undefined => {
+    if (hasFormInput(root.nodeId)) return;
+    const prefix: AXNode[] = [], items: AXNode[] = [];
+    walkSub(root, c => {
+      if (c.ignored) return false;
+      const r = roleOf(c), f = R[r] ?? 0;
+      if (!isTbl) return f & 1 ? (items.push(c), true) : false;
+      if (r === 'row') return items.push(c), true;
+      if ((f & 32) || r === 'caption') { if (!items.length) prefix.push(c); return true; }
+      return false;
+    });
+    if (!isTbl) return items.length > 4 ? [items[0]!, `(+${items.length - 1} more in ${role})`] : undefined;
+    return items.length > 5 ? [...prefix, items[0]!, items[1]!, `(+${items.length - 2} more rows)`] : undefined;
   };
-  const planChildren = (childIds: string[], mute: boolean): StackItem[] => {
-    const rawChildren = childIds.map(cid => byId[cid]).filter((c): c is AXNode => c !== undefined);
-    if (!compact || rawChildren.length < 8) return rawChildren.map(child => ({ node: child, quiet: mute }));
-    // Pass 1: collapse contiguous link runs >= 8 (ignoring whitespace/punctuation separators).
-    const afterLinks: StackItem[] = [];
-    for (let i = 0; i < rawChildren.length;) {
-      const cur = rawChildren[i]!;
-      if (singleLinkTarget(cur)) {
-        const runLinks: AXNode[] = [cur];
-        let j = i + 1;
-        let lastLinkEnd = i + 1;
-        while (j < rawChildren.length) {
-          const next = rawChildren[j]!;
-          if (isSepStaticText(next)) { j++; continue; }
-          if (singleLinkTarget(next)) { runLinks.push(next); lastLinkEnd = ++j; continue; }
+  const collapseRuns = (items: (AXNode | string)[], keyOf: (n: AXNode) => string, label: string): (AXNode | string)[] => {
+    let outItems: (AXNode | string)[] | undefined;
+    for (let i = 0; i < items.length;) {
+      const it = items[i]!, key = isStr(it) ? '' : keyOf(it);
+      if (key) {
+        let count = 1, j = i + 1, lastEnd = i + 1;
+        while (j < items.length) {
+          const nx = items[j]!;
+          if (!isStr(nx) && isSep(nx)) { j++; continue; }
+          if (!isStr(nx) && keyOf(nx) === key) { count++; lastEnd = ++j; continue; }
           break;
         }
-        if (runLinks.length >= 8) {
-          for (const kept of runLinks.slice(0, 1)) afterLinks.push({ node: kept, quiet: mute });
-          afterLinks.push({ note: `(+${runLinks.length - 1} more links)` });
-          i = lastLinkEnd;
-          continue;
-        }
+        if (count >= 8) { outItems ??= items.slice(0, i); outItems.push(it, `(+${count - 1} ${label})`); i = lastEnd; continue; }
       }
-      afterLinks.push({ node: cur, quiet: mute });
+      if (outItems) outItems.push(it);
       i++;
     }
-    // Pass 2: collapse contiguous homogeneous multi-node block runs >= 8.
-    const planned: StackItem[] = [];
-    for (let i = 0; i < afterLinks.length;) {
-      const item = afterLinks[i]!;
-      const sig = 'node' in item ? blockSignature(item.node) : '';
-      if (sig) {
-        const runBlocks: StackItem[] = [item];
-        let j = i + 1;
-        let lastBlockEnd = i + 1;
-        while (j < afterLinks.length) {
-          const next = afterLinks[j]!;
-          if ('node' in next && isSepStaticText(next.node)) { j++; continue; }
-          if ('node' in next && blockSignature(next.node) === sig) {
-            runBlocks.push(next);
-            lastBlockEnd = ++j;
-            continue;
-          }
-          break;
-        }
-        if (runBlocks.length >= 8) {
-          planned.push(runBlocks[0]!, { note: `(+${runBlocks.length - 1} similar items)` });
-          i = lastBlockEnd;
-          continue;
-        }
-      }
-      planned.push(item);
-      i++;
-    }
-    return planned;
+    return outItems ?? items;
   };
   const renderTextRow = (rowNode: AXNode): boolean => {
-    const cells: string[] = [];
-    const rowSeenNodes: number[] = [];
-    const visited = new Set<string>([rowNode.nodeId]);
-    const collectCell = (cellNode: AXNode, depth: number, parts: string[]): boolean => {
-      if (depth > 6 || visited.size > 100) return false;
-      for (const cid of cellNode.childIds ?? []) {
-        const child = byId[cid];
-        if (!child || visited.has(child.nodeId)) continue;
-        visited.add(child.nodeId);
-        if (!child.ignored) {
-          const r = getRole(child);
-          if (INTERACTIVE.has(r) || r === 'heading' || r === 'image' || r === 'img' || TABLE_ROLES.has(r)) return false;
-          if (child.backendDOMNodeId !== undefined) {
-            if (seen.has(child.backendDOMNodeId)) continue;
-            rowSeenNodes.push(child.backendDOMNodeId);
-          }
-          if (r === 'StaticText') {
-            const t = text(child.name, true).trim();
-            if (t) parts.push(t);
-            continue;
-          }
-          if (r === 'InlineTextBox') continue;
-        }
-        if (!collectCell(child, depth + 1, parts)) return false;
-      }
-      return true;
-    };
-    const walkRow = (cur: AXNode, depth: number): boolean => {
-      if (depth > 6 || visited.size > 100) return false;
+    const cells: string[] = [], rowSeen: number[] = [], vis = st([rowNode.nodeId]);
+    const walk = (cur: AXNode, d: number, parts?: string[]): boolean => {
+      if (d > 6 || vis.size > 100) return false;
       for (const cid of cur.childIds ?? []) {
-        const child = byId[cid];
-        if (!child || visited.has(child.nodeId)) continue;
-        visited.add(child.nodeId);
-        if (!child.ignored) {
-          const r = getRole(child);
-          if (INTERACTIVE.has(r) || r === 'heading' || r === 'image' || r === 'img' || TABLE_ROLES.has(r)) return false;
-          if (child.backendDOMNodeId !== undefined) {
-            if (seen.has(child.backendDOMNodeId)) continue;
-            rowSeenNodes.push(child.backendDOMNodeId);
-          }
-          if (CELL_ROLES.has(r)) {
-            const parts: string[] = [];
-            if (!collectCell(child, depth + 1, parts)) return false;
-            const cellText = parts.join(' ').trim() || text(child.name, true).trim();
-            if (cellText) cells.push(cellText);
+        const c = byId[cid];
+        if (!c || vis.has(cid)) continue;
+        vis.add(cid);
+        if (!c.ignored) {
+          const f = R[roleOf(c)] ?? 0;
+          if (f & 2337) return false;
+          if (c.backendDOMNodeId !== undefined) { if (seen.has(c.backendDOMNodeId)) continue; rowSeen.push(c.backendDOMNodeId); }
+          if (!parts && (f & 64)) {
+            const cp: string[] = [];
+            if (!walk(c, d + 1, cp)) return false;
+            const ct = cp.join(' ').trim() || text(c.name, true);
+            if (ct) cells.push(ct);
             continue;
           }
-          if (r === 'StaticText') {
-            const t = text(child.name, true).trim();
-            if (t) cells.push(t);
-            continue;
-          }
-          if (r === 'InlineTextBox') continue;
+          if (f & 512) { const t = text(c.name, true); if (t) (parts ?? cells).push(t); continue; }
+          if (f & 1024) continue;
         }
-        if (!walkRow(child, depth + 1)) return false;
+        if (!walk(c, d + 1, parts)) return false;
       }
       return true;
     };
-    if (!walkRow(rowNode, 0)) return false;
-    for (const id of rowSeenNodes) seen.add(id);
+    if (!walk(rowNode, 0)) return false;
+    for (const id of rowSeen) seen.add(id);
     if (cells.length) push(quotePageLine(cells.join(' | ').slice(0, 300)));
     return true;
   };
+
   let title = '';
   const stack: StackItem[] = [];
   for (let i = roots.length - 1; i >= 0; i--) {
     const node = roots[i]!;
-    if (!parents && childSet?.has(node.nodeId)) continue;
-    if (!scope) stack.push({ node, quiet: false });
+    if (childSet?.has(node.nodeId)) continue;
+    if (!scope) stack.push(node);
     if (wantTitle && node.role?.value === 'RootWebArea') title = text(node.name, true) || title;
   }
-  if (scope) {
-    if (!scopeRoot) throw new Error('REF_STALE');
-    stack.push({ node: scopeRoot, quiet: false });
-  }
+  if (scope) { if (!scopeRoot) stale(); stack.push(scopeRoot); }
   const push = (line: string) => {
     if (filter && !normalizeName(line).includes(filter)) return false;
-    budget.chars -= line.length + 1;
-    if (budget.chars < 0) {
-      budget.full = true;
-      return false;
-    }
+    budget.c -= line.length + 1;
+    if (budget.c < 0) { budget.f = true; return false; }
     out.push(line);
     return true;
   };
-  const pushItems = (items: StackItem[]) => {
-    for (let i = items.length - 1; i >= 0; i--) stack.push(items[i]!);
+  const pushItems = (items: StackItem[], mute = false) => {
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i]!;
+      stack.push(mute && !isStr(it) && !isArr(it) ? [it] : it);
+    }
   };
-  // Stops once the text is full, so no refs are handed out for lines the agent never sees.
-  while (stack.length && !budget.full) {
+  const keyPrefix = `${frameKey}:${loaderId ?? ''}:`;
+  while (stack.length && !budget.f) {
     const item = stack.pop()!;
-    if ('note' in item) { push(item.note); continue; }
-    const { node, quiet } = item;
-    const nodeId = node.backendDOMNodeId;
+    if (isStr(item)) { push(item); continue; }
+    const quiet = isArr(item), node = quiet ? item[0] : item, nodeId = node.backendDOMNodeId;
     let mute = quiet;
     if (!node.ignored) {
-      if (nodeId !== undefined) {
-        if (seen.has(nodeId)) continue;
-        seen.add(nodeId);
-      }
-      const role = getRole(node);
-      if (INTERACTIVE.has(role) && nodeId !== undefined) {
-        const key = nodeKey(frameKey, nodeId, loaderId);
-        const existing = refs.byNode.get(key);
-        if (!existing && refs.byRef.size >= MAX_REFS_PER_TAB) {
-          budget.full = true;
-          break;
-        }
-        const ref = existing ?? `e${refs.next}`;
+      if (nodeId !== undefined) { if (seen.has(nodeId)) continue; seen.add(nodeId); }
+      const role = roleOf(node), f = R[role] ?? 0;
+      if ((f & 1) && nodeId !== undefined) {
+        const key = keyPrefix + nodeId, ex = refs.k.get(key);
+        if (!ex && refs.m.size >= MAX_REFS) { budget.f = true; break; }
+        const ref = ex ?? `e${refs.n}`;
         if (push(`[${ref}] ${describe(node, role)}`)) {
-          if (!existing) registerRef(refs, { frameKey, frameId, loaderId, backendNodeId: nodeId }, key, ref);
-          budget.controls++;
+          if (!ex) registerRef(refs, { frameKey, frameId, loaderId, backendNodeId: nodeId }, key, ref);
+          budget.n++;
         }
-        if (budget.full) break;
-        // A select lists every option: the current value is already on its line.
-        if (role === 'combobox') continue;
+        if (budget.f || role === CB || NATIVE_PICKER.test(String(node.role?.value))) continue;
         mute = true;
-      } else if (role === 'heading') {
+      } else if (f & 2048) {
         const name = text(node.name, true);
-        if (name) push(`${'#'.repeat(Math.min(Number(prop(node, 'level')) || 2, 6))} ${name.slice(0, 200)}`);
+        const lvl = Number(node.properties?.find(p => p.name === 'level')?.value?.value) || 2;
+        if (name) push(`${'#'.repeat(min(lvl, 6))} ${name.slice(0, 200)}`);
         mute = true;
-      } else if (role === 'LabelText') {
-        // The label text is already the name of the field it labels.
-        mute = true;
-      } else if (role === 'StaticText' || role === 'image' || role === 'img') {
+      } else if (f & 4096) mute = true;
+      else if (f & 768) {
         const name = quiet || only ? '' : text(node.name, true);
-        if (role === 'StaticText') {
-          if (name) push(quotePageLine(name.slice(0, 300)));
+        if (f & 512) {
+          if (name) push(quotePageLine(name.length > 300 ? `${name.slice(0, 300)}… (+${name.length - 300} chars: browsen_read)` : name));
           continue;
         }
         if (name) push(`img ${quote(name, 80)}`);
-      } else if (compact && CHROME_LANDMARKS.has(role)) {
-        const items = collectLandmarkItems(node, role);
+      } else if (compact && (f & 48)) {
+        const items = collapseContainer(node, role, !!(f & 32));
         if (items) { pushItems(items); continue; }
-      } else if (compact && TABLE_ROLES.has(role)) {
-        const items = collectTableItems(node);
-        if (items) { pushItems(items); continue; }
-      } else if (!only && !quiet && role === 'row' && renderTextRow(node)) {
-        continue;
-      }
+      } else if (!only && !quiet && role === 'row' && renderTextRow(node)) continue;
     }
-    const childIds = node.childIds;
-    if (budget.full || !childIds) continue;
-    pushItems(planChildren(childIds, mute));
+    const cids = node.childIds;
+    if (budget.f || !cids) continue;
+    let items: (AXNode | string)[] = [];
+    for (let i = 0; i < cids.length; i++) { const c = byId[cids[i]!]; if (c) items.push(c); }
+    if (compact && items.length >= 8) {
+      items = collapseRuns(collapseRuns(items, n => singleLink(n) ? 'L' : '', 'more links'), blockSig, 'similar items');
+    }
+    pushItems(items, mute);
   }
   return title;
 }
 
 function flatten(tree: FrameTree, list: FrameTree['frame'][] = []): FrameTree['frame'][] {
   list.push(tree.frame);
-  for (const child of tree.childFrames ?? []) flatten(child, list);
+  for (const c of tree.childFrames ?? []) flatten(c, list);
   return list;
 }
 
-export interface FrameStat { url: string; nodes: number; lines: number; error?: string }
+export const invalidateTreeCache = (session: TabSession) => { treeCache.delete(session); };
 
-interface FrameAX {
-  id: string;
-  url: string;
-  frameKey: string;
-  loaderId?: string;
-  nodes: AXNode[];
-  error?: string;
+export function frameAt(tree: FrameTree, id?: string): FrameTree['frame'] | undefined {
+  if (id === undefined || tree.frame.id === id) return tree.frame;
+  for (const c of tree.childFrames ?? []) { const f = frameAt(c, id); if (f) return f; }
 }
 
-interface TreeCache {
-  url?: string;
-  navSeq: TabSession['navSeq'];
-  frameTree: Promise<FrameTree>;
-  childTrees: Map<string, FrameTree>;
-  axByFrame: Map<string, AXNode[]>;
-}
-
-const treeCache = new WeakMap<TabSession, TreeCache>();
-
-export function invalidateTreeCache(session: TabSession): void {
-  treeCache.delete(session);
-}
-
-export function frameAt(tree: FrameTree, id?: string) {
-  return id === undefined ? tree.frame : flatten(tree).find(frame => frame.id === id);
-}
-
-function frameUrl(frame: FrameTree['frame']): string {
-  return frame.url + (frame.urlFragment ?? '');
-}
-
-export async function readFrameOrigin(target: TabSession['root'], frameId?: string): Promise<string | undefined> {
-  return frameAt(await readFrameTree(target), frameId)?.securityOrigin;
-}
+export const readFrameOrigin = async (target: TabSession['root'], frameId?: string) => frameAt(await readFrameTree(target), frameId)?.securityOrigin;
 
 async function loadCache(session: TabSession): Promise<TreeCache> {
   let cached = treeCache.get(session);
-  while (cached && cached.navSeq === session.navSeq) {
-    if (cached.url === undefined) return cached;
-    const tab = await chrome.tabs.get?.(session.tabId).catch(() => undefined);
-    const current = treeCache.get(session);
-    if (current === cached) {
-      if (cached.navSeq === session.navSeq && (tab?.url === undefined || tab.url === cached.url)) return cached;
+  while (cached && cached.s === session.navSeq) {
+    if (cached.u === undefined) return cached;
+    const tab = await getTab(session.tabId), cur = treeCache.get(session);
+    if (cur === cached) {
+      if (cached.s === session.navSeq && (tab?.url === undefined || tab.url === cached.u)) return cached;
       break;
     }
-    cached = current;
+    cached = cur;
   }
-  const fresh: TreeCache = {
-    navSeq: session.navSeq,
-    frameTree: readFrameTree(session.root),
-    childTrees: new Map(),
-    axByFrame: new Map(),
-  };
+  const fresh: TreeCache = { s: session.navSeq, f: readFrameTree(session.root), c: mp(), a: mp() };
   treeCache.set(session, fresh);
-  try {
-    fresh.url = frameUrl((await fresh.frameTree).frame);
-    return fresh;
-  } catch (error) {
+  try { fresh.u = frameUrl((await fresh.f).frame); return fresh; } catch (e) {
     if (treeCache.get(session) === fresh) invalidateTreeCache(session);
-    throw error;
+    throw e;
   }
 }
 
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-async function readAX(target: TabSession['root'], frameKey: string, frame: FrameTree['frame'], cache?: TreeCache): Promise<FrameAX> {
+async function readAX(target: TabSession['root'], k: string, frame: FrameTree['frame'], cache?: TreeCache, within?: FindQuery['within']): Promise<FrameAX> {
   const key = `${target.sessionId ?? ''}:${frame.id}`;
   try {
-    let nodes = cache?.axByFrame.get(key);
+    if (within) {
+      const { result } = await send<{ result?: { objectId?: string } }>(target, RT_EVAL, {
+        expression: pageCall(await pageScript(23), 23, within.link), contextId: await isolatedWorld(target, frame.id),
+      });
+      const oid = result?.objectId;
+      if (!oid) return { ...frame, k, n: [] };
+      try {
+        const { nodes } = await send<{ nodes: AXNode[] }>(target, Q_AX, { objectId: oid });
+        return { ...frame, k, n: nodes, s: true };
+      } finally { await releaseObject(target, oid); }
+    }
+    let nodes = cache?.a.get(key);
     if (!nodes) {
       ({ nodes } = await send<{ nodes: AXNode[] }>(target, 'Accessibility.getFullAXTree', { frameId: frame.id }));
-      cache?.axByFrame.set(key, nodes);
+      cache?.a.set(key, nodes);
     }
-    return { ...frame, frameKey, nodes };
-  } catch (error) {
-    return { ...frame, frameKey, nodes: [], error: errorText(error) };
+    return { ...frame, k, n: nodes };
+  } catch (e) { return { ...frame, k, n: [], e: errText(e) }; }
+}
+
+const FRAME_ROLE = /^(?:iframe(?:presentational)?|RootWebArea)$/i;
+const NOISE_FRAME = /^https?:\/\/(?:googleads\.g\.doubleclick\.net\/pagead\/ads(?:[?#]|$)|tpc\.googlesyndication\.com\/safeframe\/|www\.googletagmanager\.com\/ns\.html(?:[?#]|$)|connect\.facebook\.net\/[^/?#]+\/sdk\.html(?:[?#]|$))/i;
+const backgroundFrame = (url: string) => url === 'about:blank' || NOISE_FRAME.test(url);
+
+function noFrameOwners({ n, e }: FrameAX): boolean {
+  const root = n.find(v => !v.ignored && !v.parentId && v.role?.value === 'RootWebArea' && v.childIds);
+  if (e || !root) return false;
+  const ids = new Map(n.map(v => [v.nodeId, v])), seen = st<string>(), stack = [root];
+  while (stack.length) {
+    const v = stack.pop()!;
+    if (seen.has(v.nodeId)) continue;
+    seen.add(v.nodeId);
+    if ((v !== root && FRAME_ROLE.test(String(v.role?.value))) || (v.parentId && !ids.has(v.parentId))) return false;
+    for (const id of v.childIds ?? []) {
+      const child = ids.get(id);
+      if (!child) return false;
+      stack.push(child);
+    }
   }
+  return seen.size === n.length;
 }
 
-async function readScopedFrame(session: TabSession, { frameKey, frameId, loaderId }: ElementRef) {
-  let target: TabSession['root'];
-  let tree: FrameTree;
-  try {
-    target = frameKey ? session.target(frameKey) : session.root;
-    tree = await readFrameTree(target);
-  } catch { throw new Error('REF_STALE'); }
-  const frame = frameAt(tree, frameId);
-  if (!frame || (loaderId && frame.loaderId && loaderId !== frame.loaderId)) throw new Error('REF_STALE');
-  return { frame: await readAX(target, frameKey, frame), mainId: frameKey ? '' : tree.frame.id };
-}
-
-/** Visits the main frame first, then fetches the remaining frames in parallel if needed. */
-async function visitFrames(
-  session: TabSession, visit: (frame: FrameAX, mainId: string) => boolean | void,
-  { debug = false, useCache = false } = {},
-) {
-  const { root, children } = session;
-  const cache = useCache ? await loadCache(session) : undefined;
-  const tree = await (cache?.frameTree ?? readFrameTree(root));
-  const main = tree.frame;
-  const url = frameUrl(main);
-  const stop = visit(await readAX(root, '', main, cache), main.id) === true;
+async function visitFrames(session: TabSession, visit: (frame: FrameAX, mainId: string) => boolean | void, debug = false, useCache = false, within?: FindQuery['within'], trimNoise = false) {
+  const { root, children } = session, cache = useCache ? await loadCache(session) : undefined;
+  const tree = await (cache?.f ?? readFrameTree(root)), main = tree.frame, url = frameUrl(main);
+  const ax = await readAX(root, '', main, cache, within), stop = visit(ax, main.id) === true;
   if (!tree.childFrames?.length && !children.size) return { url, frames: 1 };
-  const roots = flatten(tree);
-  const targets = [...children.values()];
-  const ids = new Set(roots.map(frame => frame.id));
-  if (stop && !debug) {
-    for (const child of targets) ids.add(child.targetId);
-    return { url, frames: ids.size };
-  }
+  const roots = flatten(tree), targets = [...children.values()], ids = st(roots.map(f => f.id));
+  for (const c of targets) ids.add(c.targetId);
+  if (stop && !debug) return { url, frames: ids.size };
 
-  for (const child of targets) ids.add(child.targetId);
-  async function* jobs() {
-    for (const frame of roots.slice(1)) {
-      if (!children.has(frame.id)) yield () => readAX(root, '', frame, cache);
-    }
-    for (const child of targets) {
-      const frameKey = child.targetId;
-      try {
-        const target = session.target(frameKey);
-        let childTree = cache?.childTrees.get(child.sessionId);
-        if (!childTree) {
-          childTree = await readFrameTree(target);
-          cache?.childTrees.set(child.sessionId, childTree);
-        }
-        for (const frame of flatten(childTree)) {
-          if (children.has(frame.id) && frame.id !== frameKey) continue;
-          ids.add(frame.id);
-          yield () => readAX(target, frameKey, frame, cache);
-        }
-      } catch (error) {
-        const frame: FrameAX = { id: frameKey, url: child.url, frameKey, nodes: [], error: errorText(error) };
-        yield async () => frame;
+  // Only omit known background documents when a complete parent AX tree has no
+  // frame owner. Search and debug still inspect every frame, including these.
+  const candidates = trimNoise && !debug ? tree.childFrames?.filter(f => backgroundFrame(f.frame.url)) ?? [] : [];
+  const omitted = st(candidates.length && noFrameOwners(ax) ? candidates.map(f => f.frame.id) : []);
+  const jobs: (() => Promise<FrameAX>)[] = [];
+  for (const f of roots.slice(1)) if (!children.has(f.id) && !omitted.has(f.id)) jobs.push(() => readAX(root, '', f, cache, within));
+  const fetched = await all(targets.filter(c => !omitted.has(c.targetId)).map(async c => {
+    const k = c.targetId;
+    try {
+      const t = session.target(k);
+      let ct = cache?.c.get(c.sessionId);
+      if (!ct) { ct = await readFrameTree(t); cache?.c.set(c.sessionId, ct); }
+      return [k, t, ct] as const;
+    } catch (e) { return [k, c.url, errText(e)] as const; }
+  }));
+  for (const ent of fetched) {
+    if (isStr(ent[1])) {
+      const fr: FrameAX = { id: ent[0], url: ent[1], k: ent[0], n: [], e: ent[2] as string };
+      jobs.push(async () => fr);
+    } else {
+      for (const f of flatten(ent[2] as FrameTree)) {
+        if (children.has(f.id) && f.id !== ent[0]) continue;
+        ids.add(f.id);
+        jobs.push(() => readAX(ent[1] as TabSession['root'], ent[0], f, cache, within));
       }
     }
   }
-
-  let batch: Promise<FrameAX>[] = [];
-  async function visitBatch() {
-    for (const frame of await Promise.all(batch)) {
-      if (visit(frame, main.id) === true && !debug) return true;
-    }
-    return false;
+  for (let i = 0; i < jobs.length; i += 4) {
+    for (const f of await all(jobs.slice(i, i + 4).map(j => j()))) if (visit(f, main.id) === true && !debug) return { url, frames: ids.size };
   }
-  for await (const job of jobs()) {
-    batch.push(job());
-    if (batch.length < 4) continue;
-    if (await visitBatch()) return { url, frames: ids.size };
-    batch = [];
-  }
-  await visitBatch();
   return { url, frames: ids.size };
 }
 
-export interface FindQuery { role?: string; name: string; exact?: boolean; nth?: number; unique?: (find: FindQuery) => void }
+const LATIN1_FOLD = Array.from({ length: 256 }, (_, i) => fold(String.fromCharCode(i)));
 
 export function normalizeName(name: string): string {
-  return name.replace(/\s+/g, ' ').trim().normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  const len = name.length;
+  if (!len) return '';
+  let out = '', space = false;
+  for (let i = 0; i < len; i++) {
+    const c = name.charCodeAt(i);
+    if (c > 255) return fold(name.replace(/\s+/g, ' ').trim());
+    if (c === 32 || c === 160 || (c >= 9 && c <= 13)) { if (out.length) space = true; }
+    else { if (space) { out += ' '; space = false; } out += LATIN1_FOLD[c]!; }
+  }
+  return out;
 }
 
-const CHOICE_ROLES = new Set(['option', 'menuitem', 'menuitemradio', 'gridcell', 'treeitem']);
-
 export async function popupOptions(target: TabSession['root'], objectId: string) {
-  const { nodes } = await send<{ nodes: AXNode[] }>(target, 'Accessibility.queryAXTree', { objectId });
-  return nodes.flatMap(node => {
-    const backendNodeId = node.backendDOMNodeId;
-    if (node.ignored || backendNodeId === undefined || !CHOICE_ROLES.has(roleOf(node))) return [];
-    const name = text(node.name, true);
+  const { nodes } = await send<{ nodes: AXNode[] }>(target, Q_AX, { objectId });
+  return nodes.flatMap(n => {
+    const backendNodeId = n.backendDOMNodeId;
+    if (n.ignored || backendNodeId === undefined || !((R[roleOf(n)] ?? 0) & 8)) return [];
+    const name = text(n.name, true);
     return name ? [{ backendNodeId, name }] : [];
   });
 }
 
-// Never useful targets for a step: the page itself and bare text runs (their element is the useful one).
-const NOT_TARGETS = new Set(['RootWebArea', 'StaticText', 'InlineTextBox', 'LabelText', 'generic', 'none']);
-
 export async function findElement(session: TabSession, query: FindQuery, useCache = false): Promise<string> {
-  const refs = await reserveRefs(session.tabId);
-  const navigation = refs.navigation;
-  const wanted = normalizeName(query.name);
-  const nth = query.nth ?? 0;
-  // Without a role, controls win over other named nodes (a heading or label with the same text).
-  const tiers: ElementRef[][] = [[], []];
-  const seen = new Set<string>();
+  const refs = await reserveRefs(session.tabId), nav = refs.v, wanted = normalizeName(query.name), nth = query.nth ?? 0;
+  const tiers: ElementRef[][] = [[], []], seen = st<string>(), loose: ElementRef[] = [];
   let locator: FindQuery | undefined;
-  await visitFrames(session, ({ id: frameId, frameKey, loaderId, nodes }) => {
+  await visitFrames(session, ({ id: frameId, k: frameKey, loaderId, n: nodes, s: scoped }) => {
+    let byId: Record<string, AXNode> | undefined;
     for (const node of nodes) {
-      const { backendDOMNodeId: nodeId } = node;
+      const nodeId = node.backendDOMNodeId;
       if (node.ignored || nodeId === undefined) continue;
-      const role = roleOf(node);
-      if (query.role !== undefined ? role !== query.role : NOT_TARGETS.has(role)) continue;
-      const name = normalizeName(text(node.name, true));
+      const role = roleOf(node), f = R[role] ?? 0;
+      const bare = !!(f & 512) && !query.role && !query.unique && !loose[nth];
+      if (!bare && (query.role !== undefined ? role !== query.role : !!(f & 128))) continue;
+      if (wanted && node.name?.value === undefined) continue;
+      const rawName = text(node.name, true), name = normalizeName(rawName);
       if (!(query.exact ? name === wanted : name.includes(wanted))) continue;
+      if (bare) {
+        if (!byId) { byId = obj<AXNode>(); for (const n of nodes) byId[n.nodeId] = n; }
+        const bid = node.parentId ? byId[node.parentId]?.backendDOMNodeId : undefined;
+        if (bid !== undefined) loose.push({ frameKey, frameId, loaderId, backendNodeId: bid });
+        continue;
+      }
       const key = nodeKey(frameKey, nodeId);
       if (seen.has(key)) continue;
       seen.add(key);
       if (query.unique) {
         if (seen.size > 1) return true;
-        locator = { role, name: text(node.name, true), exact: true };
+        locator = { role, name: rawName, exact: true, ...(query.within && { within: query.within }) };
       }
-      tiers[query.role !== undefined || INTERACTIVE.has(role) ? 0 : 1]!.push({ frameKey, frameId, loaderId, backendNodeId: nodeId });
+      tiers[query.role !== undefined || (f & 1) ? 0 : 1]!.push({ frameKey, frameId, loaderId, backendNodeId: nodeId });
       if (!query.unique && tiers[0]!.length > nth) return true;
     }
-  }, { useCache });
-  if (query.unique && seen.size > 1) throw new Error('FIND_AMBIGUOUS');
-  const match = tiers[0]!.length ? tiers[0]![nth] : tiers[1]![nth];
-  if (!match) throw new Error('FIND_NO_MATCH');
-  if (refs.navigation !== navigation || tabRefs.get(session.tabId) !== refs) throw new Error('REF_STALE');
+    if (scoped) return true;
+  }, false, useCache, query.within);
+  if (query.unique && seen.size > 1) fail('FIND_AMBIGUOUS');
+  const match = (tiers[0]!.length ? tiers[0]! : tiers[1]!.length ? tiers[1]! : loose)[nth];
+  if (!match) fail(E_NOMATCH);
+  if (refs.v !== nav || tabRefs.get(session.tabId) !== refs) stale();
   if (locator) query.unique?.(locator);
   return refFor(refs, match);
 }
 
-export interface PageTree {
-  url: string; title: string; frames: number; text: string; truncated: boolean; frameStats?: FrameStat[]; hint?: string;
-  hasLargeCanvas?: boolean;
-  diff?: boolean;
-  unchanged?: boolean;
-  unchangedLines?: number;
-  savedChars?: number;
-}
-
 function indexLines(lines: string[]) {
-  const positions = new Map<string, number[]>();
-  for (const [i, line] of lines.entries()) {
-    const hits = positions.get(line);
-    if (hits) hits.push(i);
-    else positions.set(line, [i]);
+  const pos = mp<string, number[]>();
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i]!, h = pos.get(l);
+    if (h) h.push(i); else pos.set(l, [i]);
   }
   return (line: string, after: number) => {
-    const hits = positions.get(line);
-    if (!hits) return Infinity;
-    let low = 0;
-    let high = hits.length;
-    while (low < high) {
-      const mid = (low + high) >>> 1;
-      if (hits[mid]! <= after) low = mid + 1;
-      else high = mid;
-    }
-    return hits[low] ?? Infinity;
+    const h = pos.get(line);
+    if (!h) return Infinity;
+    let lo = 0, hi = h.length;
+    while (lo < hi) { const mid = (lo + hi) >>> 1; if (h[mid]! <= after) lo = mid + 1; else hi = mid; }
+    return h[lo] ?? Infinity;
   };
 }
 
-const CONTROL_IDENTITY_RE = /^(\[e\d+\] [a-z][a-z-]*(?: "(?:\\.|[^"\\])*")?)(?=$| = | (?:checked|selected|expanded|disabled|required|focused)\b)/;
-
-function controlIdentity(line: string): string | undefined {
-  return CONTROL_IDENTITY_RE.exec(line)?.[1];
-}
-
-/** Aligns changed blocks at the nearest matching line in either direction. */
-function diffLines(before: string[], after: string[]) {
+function diffLines(before: string[], after: string[]): [string[], number] {
   const lines: string[] = [];
-  let unchangedLines = 0;
-  let oldFrame = '';
-  let newFrame = '';
-  let shownFrame = '';
-  let pendingFrame = '';
-  let pendingDel: string[] = [];
-  let pendingAdd: string[] = [];
-  let oldIndex: ReturnType<typeof indexLines> | undefined;
-  let newIndex: ReturnType<typeof indexLines> | undefined;
-  const flushHunk = () => {
-    if (!pendingDel.length && !pendingAdd.length) { pendingFrame = ''; return; }
-    const addedIds = new Set<string>();
-    for (const line of pendingAdd) {
-      const id = controlIdentity(line);
-      if (id) addedIds.add(id);
-    }
-    const dels = pendingDel.filter(line => {
-      const id = controlIdentity(line);
-      return !id || !addedIds.has(id);
-    });
-    if (dels.length || pendingAdd.length) {
-      if (pendingFrame && pendingFrame !== shownFrame) {
-        lines.push(pendingFrame);
-        shownFrame = pendingFrame;
-      }
+  let unchanged = 0, oldF = '', newF = '', shownF = '', pendF = '', pDel: string[] = [], pAdd: string[] = [];
+  let oldIdx: ReturnType<typeof indexLines> | undefined, newIdx: ReturnType<typeof indexLines> | undefined;
+  const ctrlId = (l: string) => CONTROL_IDENTITY_RE.exec(l)?.[1];
+  const flush = () => {
+    if (!pDel.length && !pAdd.length) { pendF = ''; return; }
+    const added = st<string>();
+    for (const l of pAdd) { const id = ctrlId(l); if (id) added.add(id); }
+    const dels = pDel.filter(l => { const id = ctrlId(l); return !id || !added.has(id); });
+    if (dels.length || pAdd.length) {
+      if (pendF && pendF !== shownF) { lines.push(pendF); shownF = pendF; }
       if (dels.length >= 4) lines.push(`- ... (${dels.length} lines removed)`);
-      else for (const line of dels) lines.push(`- ${line}`);
-      for (const line of pendingAdd) lines.push(`+ ${line}`);
+      else for (const l of dels) lines.push('- ' + l);
+      for (const l of pAdd) lines.push('+ ' + l);
     }
-    pendingFrame = '';
-    pendingDel = [];
-    pendingAdd = [];
+    pendF = ''; pDel = []; pAdd = [];
   };
-  const queueLine = (kind: 'del' | 'add', line: string, frame: string) => {
-    if (line.startsWith('--- frame ')) {
-      flushHunk();
-      shownFrame = line;
-      (kind === 'del' ? pendingDel : pendingAdd).push(line);
-      return;
-    }
-    const neededFrame = frame && frame !== shownFrame ? frame : '';
-    if (neededFrame && pendingFrame && neededFrame !== pendingFrame) flushHunk();
-    if (neededFrame) pendingFrame = neededFrame;
-    (kind === 'del' ? pendingDel : pendingAdd).push(line);
+  const queue = (del: boolean, line: string, frame: string) => {
+    const dst = del ? pDel : pAdd;
+    if (line.startsWith(FR_HDR)) { flush(); shownF = line; dst.push(line); return; }
+    const need = frame && frame !== shownF ? frame : '';
+    if (need && pendF && need !== pendF) flush();
+    if (need) pendF = need;
+    dst.push(line);
   };
   for (let i = 0, j = 0; i < before.length || j < after.length;) {
-    const old = before[i];
-    const next = after[j];
-    if (old?.startsWith('--- frame ')) oldFrame = old;
-    if (next?.startsWith('--- frame ')) newFrame = next;
-    if (old === next) {
-      flushHunk();
-      if (next === newFrame) shownFrame = '';
-      unchangedLines++;
-      i++;
-      j++;
-    } else {
-      let remove = Infinity;
-      let add = Infinity;
-      if (old !== undefined && next !== undefined) {
-        remove = (oldIndex ??= indexLines(before))(next, i) - i;
-        add = (newIndex ??= indexLines(after))(old, j) - j;
-      }
-      if (old !== undefined && remove <= add) { queueLine('del', old, oldFrame); i++; }
-      if (next !== undefined && (add < remove || remove === Infinity)) { queueLine('add', next, newFrame); j++; }
+    const old = before[i], next = after[j];
+    if (old?.startsWith(FR_HDR)) oldF = old;
+    if (next?.startsWith(FR_HDR)) newF = next;
+    if (old === next) { flush(); if (next === newF) shownF = ''; unchanged++; i++; j++; }
+    else {
+      let rm = Infinity, ad = Infinity;
+      if (old !== undefined && next !== undefined) { rm = (oldIdx ??= indexLines(before))(next, i) - i; ad = (newIdx ??= indexLines(after))(old, j) - j; }
+      if (old !== undefined && rm <= ad) { queue(true, old, oldF); i++; }
+      if (next !== undefined && (ad < rm || rm === Infinity)) { queue(false, next, newF); j++; }
     }
   }
-  flushHunk();
-  return { lines, unchangedLines };
+  flush();
+  return [lines, unchanged];
 }
 
 export function hasLargeCanvas(): boolean {
@@ -903,118 +654,113 @@ export function hasLargeCanvas(): boolean {
 }
 export const LARGE_CANVAS_EXPRESSION = `(${hasLargeCanvas.toString()})()`;
 const EMPTY_TREE = 'No text or controls in the accessibility tree';
+const FRAME_ERR = 'Some frames could not be read; see frameStats.';
 
-function probe(target: TabSession['root'], expression: string) {
-  return send<{ result?: AXValue }>(target, 'Runtime.evaluate', { expression, returnByValue: true }).catch((error: unknown) => {
-    if (debuggerLost(error)) throw error;
-    return undefined;
-  });
+async function hiddenFiles(target: TabSession['root'], refs: TabRefs, { id, k: frameKey, loaderId }: FrameAX, limit: number): Promise<string[]> {
+  const objectGroup = 'browsen-files-' + id;
+  let found: string | undefined;
+  try {
+    const { result } = await send<{ result?: { objectId?: string } }>(target, RT_EVAL, {
+      expression: pageCall(pageFunction(await pageScript(22), '22'), limit), contextId: await isolatedWorld(target, id), objectGroup,
+    });
+    if (!(found = result?.objectId)) return [];
+    const [{ result: items }, { result: names }] = await all([
+      send<{ result: { name: string; value?: { objectId?: string } }[] }>(target, RT_PROPS, { objectId: found, ownProperties: true }),
+      callPage<string[]>(target, { objectId: found }, await pageScript(25), [{ value: 25 }]),
+    ]);
+    return await all(items.filter(({ name, value }) => /^\d+$/.test(name) && value?.objectId).map(async ({ name, value }) => {
+      const { node } = await send<{ node: { backendNodeId: number } }>(target, DOM_DESC, { objectId: value!.objectId });
+      const label = text({ value: names?.value?.[+name] }, true);
+      return `[${refFor(refs, { frameKey, frameId: id, loaderId, backendNodeId: node.backendNodeId })}] file input (hidden)${label ? ' ' + quote(label) : ''}`;
+    }));
+  } catch (e) { if (debuggerLost(e)) throw e; return []; }
+  finally { if (found) await releaseGroup(target, objectGroup); }
 }
 
-export interface TreeOptions {
-  maxChars?: number;
-  debug?: boolean;
-  diff?: boolean;
-  interactiveOnly?: boolean;
-  filter?: string;
-  scope?: string;
-}
+const probe = (target: TabSession['root'], expression: string) =>
+  send<{ result?: AXValue }>(target, RT_EVAL, { expression, returnByValue: true }).catch((e: unknown) => { if (debuggerLost(e)) throw e; });
 
-/** Reads the tab and its frames as one compact text tree. */
 export async function readPageTree(
-  session: TabSession,
-  maxCharsOrOptions: number | TreeOptions = 15_000,
-  debugArg = false,
-  diffArg = false,
+  session: TabSession, maxCharsOrOptions: number | TreeOptions = 15_000, debugArg = false, diffArg = false,
 ): Promise<PageTree> {
   const opts: TreeOptions = typeof maxCharsOrOptions === 'object' && maxCharsOrOptions !== null
-    ? maxCharsOrOptions
-    : { maxChars: maxCharsOrOptions, debug: debugArg, diff: diffArg };
-  const maxChars = opts.maxChars ?? 15_000;
-  const debug = opts.debug === true;
-  const diff = opts.diff === true;
-  const { tabId } = session;
-  const rawFilter = opts.filter?.trim() ?? '';
-  const filter = normalizeName(rawFilter);
-  const only = opts.interactiveOnly === true;
+    ? maxCharsOrOptions : { maxChars: maxCharsOrOptions, debug: debugArg, diff: diffArg };
+  const maxChars = opts.maxChars ?? 15_000, debug = opts.debug === true, diff = opts.diff === true;
+  const { tabId } = session, rawFilter = opts.filter?.trim() ?? '', filter = normalizeName(rawFilter), only = opts.interactiveOnly === true;
   const scope = opts.scope === undefined ? undefined : lookupRef(tabId, opts.scope);
-  const view: TreeView = { only, filter, scope };
-  const key = JSON.stringify([tabId, maxChars, debug, only, rawFilter, opts.scope]);
-  const refs = await reserveRefs(tabId);
-  const navigation = refs.navigation;
-  const current = () => tabRefs.get(tabId) === refs && refs.navigation === navigation;
-  const out: string[] = [];
-  const seen = new Map<string, Set<number>>();
-  const stats: FrameStat[] = [];
-  const budget: Budget = { chars: maxChars, full: false, controls: 0 };
+  const key = jStr([tabId, maxChars, debug, only, rawFilter, opts.scope]);
+  const refs = await reserveRefs(tabId), nav = refs.v;
+  const current = () => tabRefs.get(tabId) === refs && refs.v === nav;
+  const out: string[] = [], seen = mp<string, Set<number>>(), stats: FrameStat[] = [], budget: Budget = { c: maxChars, f: false, n: 0 };
   let title = '';
-  function visit(frame: FrameAX, mainId: string): boolean {
-    if (!current()) throw new Error('REF_STALE');
-    const { id, url, frameKey, nodes, error } = frame;
-    const isMain = id === mainId;
-    const before = out.length;
-    const safeUrl = redactUrl(url);
-    if (!isMain) out.push(`--- frame ${safeUrl}`);
-    if (!budget.full && (nodes.length || scope)) {
-      let seenNodes = seen.get(frameKey);
-      if (!seenNodes) seen.set(frameKey, seenNodes = new Set());
-      const wantTitle = isMain || !!scope;
-      const frameTitle = renderFrame(refs, frame, out, seenNodes, budget, wantTitle, view);
-      if (wantTitle) title = frameTitle;
+  const ends: [FrameAX, number, string | undefined][] = [];
+  const visit = (frame: FrameAX, mainId: string): boolean => {
+    if (!current()) stale();
+    const { id, url, k: fk, n: nodes, e: error } = frame, isMain = id === mainId, before = out.length, safeUrl = redactUrl(url);
+    if (!isMain) out.push(FR_HDR + safeUrl);
+    if (!budget.f && (nodes.length || scope)) {
+      let s = seen.get(fk);
+      if (!s) seen.set(fk, s = st());
+      const wantTitle = isMain || !!scope, ft = renderFrame(refs, frame, out, s, budget, wantTitle, only, filter, scope);
+      if (wantTitle) title = ft;
     }
     const lines = out.length - before - Number(!isMain);
-    if (!isMain && lines === 0) out.pop();
-    stats.push({ url: safeUrl, nodes: nodes.length, lines, ...(error !== undefined ? { error } : {}) });
-    return budget.full;
-  }
-  let url: string;
-  let frames: number;
+    if (!isMain && !lines) out.pop();
+    ends.push([frame, out.length, isMain || lines ? undefined : FR_HDR + safeUrl]);
+    stats.push({ url: safeUrl, nodes: nodes.length, lines, ...(error !== undefined && { error }) });
+    return budget.f;
+  };
+  let url: string, frames: number;
   if (scope) {
-    const { frame, mainId } = await readScopedFrame(session, scope);
-    if (!current()) throw new Error('REF_STALE');
-    visit(frame, mainId);
-    url = frame.url;
-    frames = 1;
-  } else {
-    ({ url, frames } = await visitFrames(session, visit, { debug }));
-  }
-  const [fallback, canvas] = scope ? [] : await Promise.all([
+    let target: TabSession['root'], ft: FrameTree;
+    try { target = scope.frameKey ? session.target(scope.frameKey) : session.root; ft = await readFrameTree(target); } catch { stale(); }
+    const fr = frameAt(ft, scope.frameId);
+    if (!fr || (scope.loaderId && fr.loaderId && scope.loaderId !== fr.loaderId)) stale();
+    const ax = await readAX(target, scope.frameKey, fr);
+    visit(ax, scope.frameKey ? '' : ft.frame.id);
+    url = ax.url; frames = 1;
+  } else ({ url, frames } = await visitFrames(session, visit, debug, false, undefined, true));
+
+  const [fallback, canvas] = scope ? [] : await all([
     title ? undefined : probe(session.root, 'document.title'),
-    budget.controls >= 5 ? undefined : probe(session.root, LARGE_CANVAS_EXPRESSION),
+    budget.n >= 5 ? undefined : probe(session.root, LARGE_CANVAS_EXPRESSION),
   ]);
-  if (!current()) throw new Error('REF_STALE');
-  if (typeof fallback?.result?.value === 'string') title = text(fallback.result, true);
+  if (!scope && !budget.f && typeof maxCharsOrOptions === 'object') {
+    const found = await all(ends.slice(0, 10).map(async ([f]) => {
+      if (f.e !== undefined) return [];
+      const ls = await hiddenFiles(f.k ? session.target(f.k) : session.root, refs, f, filter ? 50 : 11);
+      return filter ? ls.filter(l => normalizeName(l).includes(filter)) : ls.length > 10 ? [...ls.slice(0, 10), '... more hidden file inputs: use filter with their label'] : ls;
+    }));
+    for (let i = found.length; i--;) {
+      const [, at, hdr] = ends[i]!;
+      if (found[i]!.length) out.splice(at, 0, ...(hdr ? [hdr] : []), ...found[i]!);
+    }
+  }
+  if (!current()) stale();
+  if (isStr(fallback?.result?.value)) title = text(fallback.result, true);
   let textOut = out.join('\n');
-  const truncated = budget.full;
-  if (truncated && !filter) textOut = `${textOut}\n... (truncated: raise maxChars or use read on a ref)`;
+  const truncated = budget.f, hasLargeCanvas = canvas?.result?.value === true, frameError = stats.some(s => s.error !== undefined);
+  if (truncated && !filter) textOut += '\n... (truncated: raise maxChars or use read on a ref)';
   const tree: PageTree = { url: redactUrl(url), title, frames, text: textOut, truncated };
-  const hasLargeCanvas = canvas?.result?.value === true;
-  const frameError = stats.some(stat => stat.error !== undefined);
-  // An empty tree says nothing on its own: explain what each frame returned.
   if (debug || !textOut || (hasLargeCanvas && frameError)) tree.frameStats = stats;
   if (hasLargeCanvas) {
     tree.hasLargeCanvas = true;
-    const message = 'Large <canvas>; use screenshot.';
-    const detail = frameError ? 'Some frames could not be read. See frameStats.'
-      : !textOut ? `${EMPTY_TREE}.` : '';
-    tree.hint = detail ? `${detail} ${message}` : message;
+    const msg = 'Large <canvas>: content not in tree. Use browsen_screenshot with maskSensitive:false, then act with at{x,y}.';
+    const detail = frameError ? FRAME_ERR : !textOut ? EMPTY_TREE + '.' : '';
+    tree.hint = detail ? `${detail} ${msg}` : msg;
   } else if (!textOut) {
-    tree.hint = frameError ? 'Some frames could not be read; see frameStats.'
-      : filter ? 'No tree lines match the filter.'
-      : `${EMPTY_TREE}: the page may still be loading, draw on a canvas or hide its content from assistive technology. Try again after a wait, or use read/extract_table.`;
+    tree.hint = frameError ? FRAME_ERR : filter ? 'No tree lines match the filter.'
+      : `${EMPTY_TREE}: page may be loading, canvas-based or hidden from AT. Retry after wait, or use read/extract_table.`;
   }
   if (diff) tree.diff = false;
   if (current()) {
-    const diffable = !truncated && !frameError;
-    const previous = baselines.get(key);
-    baselines.delete(key);
-    baselines.set(key, { tabId, url: tree.url, lines: out, diffable });
+    const diffable = !truncated && !frameError, prev = baselines.get(key);
+    baselines.delete(key); baselines.set(key, [tabId, tree.url, out, diffable]);
     if (baselines.size > 32) baselines.delete(baselines.keys().next().value!);
-    if (diff && diffable && previous?.url === tree.url && previous.diffable) {
-      const { lines, unchangedLines } = diffLines(previous.lines, out);
-      const unchanged = lines.length === 0;
+    if (diff && diffable && prev?.[1] === tree.url && prev[3]) {
+      const [lines, unchangedLines] = diffLines(prev[2], out), unchanged = !lines.length;
       tree.text = unchanged ? '(no changes since last read)' : lines.join('\n');
-      Object.assign(tree, { diff: true, unchanged, unchangedLines, savedChars: Math.max(0, textOut.length - tree.text.length) });
+      assign(tree, { diff: true, unchanged, unchangedLines, savedChars: max(0, textOut.length - tree.text.length) });
     }
   }
   return tree;

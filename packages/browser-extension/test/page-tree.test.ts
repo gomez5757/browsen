@@ -75,7 +75,118 @@ beforeEach(async () => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+describe('normalizeName', () => {
+  it.each([
+    '', '  Confirmar   envío rápido Nº 12  ', "Löschen / Supprimer l'élément #9", '\t \u00a0 ÀÉÎÖÜ Ñ\r\n',
+    ' Ångström Æsir ß Ø ÷ ', ' İSTANBUL Ÿ ', ' ΟΣ  ΚΟΣΜΟΣ ', 'e\u0301\u2003\u2003日本語\u3000 👩🏽‍💻 ',
+    Array.from({ length: 256 }, (_, i) => String.fromCharCode(i)).join(' x '),
+  ])('normalizes Latin-1 runs and preserves Unicode folding (%j)', input => {
+    expect(api.normalizeName(input)).toBe(input.replace(/\s+/g, ' ').trim().normalize('NFD').replace(/\p{M}/gu, '').toLowerCase());
+  });
+});
+
 describe('readPageTree', () => {
+  it('omits unexposed background frames while retaining the cart in three CDP commands', async () => {
+    const { session, frameTrees, sendCommand } = setUp({ nodes: {
+      main: [root('Checkout', 'b1', 'b2', 'b3', 'b4', 'b5'), ...[1, 2, 3, 4, 5].map(id => button(id))],
+      same: [button(6, 'Cart')],
+    } });
+    frameTrees['']!.childFrames = [SAME,
+      { id: 'ad1', url: 'https://googleads.g.doubleclick.net/pagead/ads?client=x' },
+      { id: 'ad2', url: 'https://tpc.googlesyndication.com/safeframe/1/html/container.html' },
+      { id: 'tracker1', url: 'https://www.googletagmanager.com/ns.html?id=x' },
+      { id: 'tracker2', url: 'https://connect.facebook.net/en_US/sdk.html' },
+      { id: 'blank1', url: 'about:blank' }, { id: 'blank2', url: 'about:blank' },
+    ].map(frame => ({ frame }));
+    const tree = await api.readPageTree(session);
+    expect(tree).toMatchObject({ frames: 8, truncated: false });
+    expect(tree.text).toContain('[e6] button "Cart"');
+    expect(sendCommand.mock.calls.map(([, method]) => method)).toEqual([
+      'Page.getFrameTree', 'Accessibility.getFullAXTree', 'Accessibility.getFullAXTree',
+    ]);
+  });
+
+  it.each(['Iframe', 'IframePresentational'])('retains about:blank content and exposed ad controls with a %s owner', async role => {
+    const { session, frameTrees, axCalls } = setUp({ nodes: {
+      main: [root('Checkout', 'owner'), ax('owner', role, undefined, { parentId: 'root', ignored: true, childIds: [] })],
+      blank: [button(1, 'Continue payment')], ad: [button(2, 'Ad options')],
+    } });
+    frameTrees['']!.childFrames = [
+      { frame: { id: 'blank', url: 'about:blank' } },
+      { frame: { id: 'ad', url: 'https://googleads.g.doubleclick.net/pagead/ads?client=x' } },
+    ];
+    const tree = await api.readPageTree(session);
+    expect(tree.text).toContain('Continue payment');
+    expect(tree.text).toContain('Ad options');
+    expect(axCalls()).toHaveLength(3);
+  });
+
+  it.each([
+    'https://payments.example.test/checkout', 'https://accounts.google.com/o/oauth2/auth',
+    'https://connect.facebook.net/en_US/oauth.html', 'https://googleads.g.doubleclick.net/payment',
+    'https://www.googletagmanager.com/widget', 'https://googleads.g.doubleclick.net.evil.test/pagead/ads',
+    'https://unknown.test/widget', 'about:srcdoc',
+  ])('retains a useful frame with an unrecognised URL (%s)', async url => {
+    const { session, frameTrees } = setUp({ nodes: {
+      main: [root('Checkout')], useful: [button(1, 'Authorize payment')],
+    } });
+    frameTrees['']!.childFrames = [{ frame: { id: 'useful', url } }];
+    expect((await api.readPageTree(session)).text).toContain('[e1] button "Authorize payment"');
+  });
+
+  it.each([
+    [ax('only', 'generic')],
+    [root('Checkout', 'missing-owner')],
+    [root('Checkout'), ax('detached', 'generic', undefined, { parentId: 'missing-parent' })],
+    [root('Checkout'), ax('unlisted', 'generic', undefined, { parentId: 'root' })],
+    [root('Checkout'), ax('a', 'generic', undefined, { parentId: 'b', childIds: ['b'] }),
+      ax('b', 'generic', undefined, { parentId: 'a', childIds: ['a'] })],
+  ].map(main => ({ main })))('does not infer an empty background frame from an incomplete parent AX tree (%j)', async ({ main }) => {
+    const { session, frameTrees } = setUp({ nodes: { main, blank: [button(1, 'Continue')] } });
+    frameTrees['']!.childFrames = [{ frame: { id: 'blank', url: 'about:blank' } }];
+    expect((await api.readPageTree(session)).text).toContain('Continue');
+  });
+
+  it('keeps background frames searchable and includes them in debug reads', async () => {
+    const { session, frameTrees, axCalls } = setUp({ nodes: {
+      main: [root('Checkout')], blank: [button(1, 'Continue')], ad: [button(2, 'Close ad')],
+    } });
+    frameTrees['']!.childFrames = [
+      { frame: { id: 'blank', url: 'about:blank' } },
+      { frame: { id: 'ad', url: 'https://googleads.g.doubleclick.net/pagead/ads?client=x' } },
+    ];
+    expect(await api.findElement(session, { name: 'Continue' })).toBe('e1');
+    const tree = await api.readPageTree(session, { debug: true });
+    expect(tree.text).toContain('[e1] button "Continue"');
+    expect(tree.text).toContain('Close ad');
+    expect(tree.frameStats).toHaveLength(3);
+    expect(axCalls()).toHaveLength(6);
+  });
+
+  it('reads background frames after the parent AX request fails', async () => {
+    const { session, frameTrees, sendCommand } = setUp({ nodes: { blank: [button(1, 'Continue')] } });
+    frameTrees['']!.childFrames = [{ frame: { id: 'blank', url: 'about:blank' } }];
+    const dispatch = sendCommand.getMockImplementation()!;
+    sendCommand.mockImplementation((target, method, params) => method === 'Accessibility.getFullAXTree' && params?.frameId === 'main'
+      ? Promise.reject(new Error('AX unavailable')) : dispatch(target, method, params));
+    expect((await api.readPageTree(session)).text).toContain('Continue');
+  });
+
+  it('does not use the main AX tree to omit nested frames or targets with an unknown parent', async () => {
+    const { session, frameTrees } = setUp({ children: true, nodes: {
+      main: [root('Checkout')], nested: [button(1, 'Nested payment')],
+      cross: [button(2, 'Detached payment')], 'cross-nested': [button(3, 'Cross-site payment')],
+    } });
+    frameTrees['']!.childFrames![0]!.childFrames = [{ frame: { id: 'nested', url: 'about:blank' } }];
+    frameTrees.cross!.frame = { ...CROSS, url: 'about:blank' };
+    frameTrees.cross!.childFrames![0]!.frame = { ...CROSS_NESTED, url: 'about:blank' };
+    session.children.get('cross')!.url = 'about:blank';
+    const tree = await api.readPageTree(session);
+    expect(tree.text).toContain('Nested payment');
+    expect(tree.text).toContain('Detached payment');
+    expect(tree.text).toContain('Cross-site payment');
+  });
+
   it('uses the first non-empty main RootWebArea title among the roots', async () => {
     const { session, evaluations } = setUp({ nodes: { main: [
       root(' \u200b '), ax('other', 'RootWebArea', '  Title\u202e   from AX  '), ax('third', 'RootWebArea', 'Later title'),
@@ -101,6 +212,108 @@ describe('readPageTree', () => {
     expect(await api.readPageTree(session)).toMatchObject({ hasLargeCanvas: true, hint: expect.stringContaining('<canvas>') });
     expect(evaluations()).toHaveLength(1);
     expect(sendCommand).toHaveBeenCalledWith(session.root, 'Runtime.evaluate', expect.objectContaining({ returnByValue: true }));
+  });
+
+  // Found by the final tester on 2026-12-18: past ten hidden file inputs in a frame the rest vanished, even for a filter.
+  it('says when a frame has more hidden file inputs and lets a filter look through them', async () => {
+    const { session, sendCommand } = setUp({ nodes: { main: [root('Title')] } });
+    const base = sendCommand.getMockImplementation()!;
+    const limits: string[] = [];
+    let count = 0;
+    sendCommand.mockImplementation(async (target, method, params) => {
+      if (method === 'Page.createIsolatedWorld') return { executionContextId: 5 };
+      if (method === 'Runtime.evaluate' && params?.contextId === 5) {
+        const limit = /(?:slice\(0,|\)\()(\d+)\)/.exec(String(params.expression))![1]!;
+        limits.push(limit);
+        count = Math.min(14, Number(limit));
+        return { result: { objectId: 'list' } };
+      }
+      if (method === 'Runtime.getProperties') return { result: Array.from({ length: count }, (_, i) => ({ name: String(i), value: { objectId: `f${i}` } })) };
+      if (method === 'Runtime.callFunctionOn') return { result: { value: Array.from({ length: count }, (_, i) => `Anexo ${i + 1}`) } };
+      if (method === 'DOM.describeNode') return { node: { backendNodeId: 100 + Number(String(params?.objectId).slice(1)) } };
+      if (method === 'Runtime.releaseObjectGroup') return {};
+      return base(target, method, params);
+    });
+    const lines = (await api.readPageTree(session, {})).text.split('\n');
+    expect(lines.filter(line => line.includes('file input (hidden)'))).toHaveLength(10);
+    expect(lines.at(-1)).toBe('... more hidden file inputs: use filter with their label');
+    expect((await api.readPageTree(session, { filter: 'anexo 14' })).text).toMatch(/^\[e\d+\] file input \(hidden\) "Anexo 14"$/);
+    expect(limits).toEqual(['11', '50']);
+  });
+
+  // Found by the tester on 2026-12-17: a display:none file input behind a styled label had no ref, so nothing could be uploaded.
+  it('lists hidden file inputs with a ref for uploads', async () => {
+    const { session, sendCommand } = setUp({ nodes: { main: [root('Title')] } });
+    const base = sendCommand.getMockImplementation()!;
+    sendCommand.mockImplementation(async (target, method, params) => {
+      if (method === 'Page.createIsolatedWorld') return { executionContextId: 5 };
+      if (method === 'Runtime.evaluate' && params?.contextId === 5) return { result: { objectId: 'list' } };
+      if (method === 'Runtime.getProperties') return { result: [{ name: '0', value: { objectId: 'f0' } }, { name: 'length', value: {} }] };
+      if (method === 'Runtime.callFunctionOn') return { result: { value: ['Subir  DNI\n'] } };
+      if (method === 'DOM.describeNode') return { node: { backendNodeId: 42 } };
+      if (method === 'Runtime.releaseObjectGroup') return {};
+      return base(target, method, params);
+    });
+    expect((await api.readPageTree(session, 20_000)).text).not.toContain('file input');
+    const tree = await api.readPageTree(session, {});
+    const ref = /\[(e\d+)\] file input \(hidden\) "Subir DNI"$/.exec(tree.text)?.[1];
+    expect(ref).toBeDefined();
+    expect(api.lookupRef(7, ref!)).toMatchObject({ frameKey: '', backendNodeId: 42 });
+    expect(sendCommand).toHaveBeenCalledWith(session.root, 'Runtime.releaseObjectGroup', { objectGroup: expect.stringMatching(/^browsen-files-/) });
+    // The upload error tells the agent to look for "file input (hidden)", so a filter must keep the ones it matches.
+    for (const filter of ['file input', 'hidden', 'subir dni']) {
+      expect((await api.readPageTree(session, { filter })).text).toMatch(/^\[e\d+\] file input \(hidden\) "Subir DNI"$/);
+    }
+    expect((await api.readPageTree(session, { filter: 'factura' })).text).toBe('');
+    // Found by the final tester on 2026-12-18: an input named only by aria-label was listed by its id.
+    const naming = sendCommand.mock.calls.map(([, , params]) => String(params?.functionDeclaration ?? '')).find(source => source.includes('labels'))!;
+    const names = new Function(`return (${naming})`)() as (this: object[]) => string[];
+    // ...and one named by aria-labelledby, inside a shadow root too, fell back to its id.
+    const shadow = { getElementById: (id: string) => ({ a: { textContent: 'Anexo' }, b: { textContent: ' firmado ' } })[id] ?? null };
+    const input = (labels: object[], attributes: Record<string, string>, id = 'file-7') =>
+      ({ labels, id, title: '', name: '', getAttribute: (key: string) => attributes[key] ?? null, getRootNode: () => shadow });
+    expect(names.call([
+      input([], { 'aria-label': ' Adjuntar contrato ' }), input([{ innerText: 'Subir DNI' }], { 'aria-label': 'otro' }), input([], {}),
+      input([], { 'aria-labelledby': 'a  b' }), input([], { 'aria-labelledby': 'missing' }),
+    ])).toEqual(['Adjuntar contrato', 'Subir DNI', 'file-7', 'Anexo  firmado', 'file-7']);
+  });
+
+  it('lists hidden file inputs under their own frame, including frames without other lines', async () => {
+    const { session, sendCommand } = setUp({ children: true, nodes: { main: [root('Title'), button(1)], same: [], cross: [button(4)] } });
+    const base = sendCommand.getMockImplementation()!;
+    const lists: Record<string, string> = {};
+    const released = new Set<string>();
+    let world = 0;
+    sendCommand.mockImplementation(async (target, method, params) => {
+      if (method === 'Page.createIsolatedWorld') return { executionContextId: 100 + world++ };
+      const where = target.sessionId ?? 'root';
+      if (method === 'Runtime.evaluate' && Number(params?.contextId) >= 100) {
+        const key = `${where}:${String(params?.contextId)}`;
+        lists[key] = `${where}/${String(params?.objectGroup)}`;
+        return { result: { objectId: key } };
+      }
+      const alive = () => {
+        // Releasing a group drops its objects on that target only.
+        if (released.has(lists[String(params?.objectId).split('/')[0]!]!)) throw new Error('Could not find object with given id');
+      };
+      if (method === 'Runtime.getProperties') { alive(); if (String(params?.objectId) === Object.keys(lists)[0]) await new Promise(done => setTimeout(done, 5)); return { result: [{ name: '0', value: { objectId: `${String(params?.objectId)}/0` } }] }; }
+      if (method === 'Runtime.callFunctionOn') return { result: { value: [`Subir ${String(params?.objectId)}`] } };
+      if (method === 'DOM.describeNode') { alive(); return { node: { backendNodeId: 900 + Object.keys(lists).indexOf(String(params?.objectId).split('/')[0]!) } }; }
+      if (method === 'Runtime.releaseObjectGroup') { released.add(`${where}/${String(params?.objectGroup)}`); return {}; }
+      return base(target, method, params);
+    });
+    const lines = (await api.readPageTree(session, {})).text.split('\n').map(line => line.replace(/:\d+"$/, '"').replace(/^\[e\d+\] file/, '[e] file'));
+    expect(lines).toEqual([
+      '[e1] button "Button 1"',
+      '[e] file input (hidden) "Subir root"',
+      '--- frame https://main.test/menu',
+      '[e] file input (hidden) "Subir root"',
+      '--- frame https://cross.test/',
+      '[e2] button "Button 4"',
+      '[e] file input (hidden) "Subir cross"',
+      '--- frame https://cross.test/nested',
+      '[e] file input (hidden) "Subir cross"',
+    ]);
   });
 
   it('skips the canvas probe at five controls across all frames', async () => {
@@ -218,6 +431,28 @@ describe('readPageTree', () => {
     ]);
   });
 
+  // Found by the final tester on 2026-12-17: date, time and color inputs were missing; only their inner spin
+  // buttons showed, and filling those refs failed with NOT_FILLABLE.
+  it('shows native date, time and color inputs as one text box without their inner parts', async () => {
+    const { session } = setUp({ nodes: { main: [
+      root('Title', 'date', 'time', 'color'),
+      ax('date', 'Date', 'Fecha factura', { backendDOMNodeId: 1, value: { value: '2026-01-15' }, childIds: ['day', 'pick'] }),
+      ax('day', 'spinbutton', 'Día', { backendDOMNodeId: 11 }), ax('pick', 'button', 'Mostrar selector', { backendDOMNodeId: 12 }),
+      ax('time', 'InputTime', 'Hora cita', { backendDOMNodeId: 2 }), ax('color', 'ColorWell', 'Color marca', { backendDOMNodeId: 3 }),
+    ] } });
+    const tree = await api.readPageTree(session);
+    expect(tree.text.split('\n')).toEqual(['[e1] textbox "Fecha factura" = "2026-01-15"', '[e2] textbox "Hora cita"', '[e3] textbox "Color marca"']);
+  });
+
+  // Found by the tester on 2026-12-17: a long paragraph was cut mid-word without any sign.
+  it('says how much of a long text the tree leaves out and where to read it', async () => {
+    const long = 'Párrafo de relleno '.repeat(30);
+    const { session } = setUp({ nodes: { main: [root('Title', 'p'), ax('p', 'StaticText', long)] } });
+    const tree = await api.readPageTree(session);
+    const kept = long.trim().slice(0, 300);
+    expect(tree.text).toBe(`${kept}… (+${long.trim().length - 300} chars: browsen_read)`);
+  });
+
   it('limits concurrent AX reads across root and child targets to four', async () => {
     vi.useFakeTimers();
     const { session, frameTrees, sendCommand } = setUp({ children: true });
@@ -329,6 +564,16 @@ describe('readPageTree views', () => {
       .toBe(`[e1] button "Revisión"\n--- frame ${CROSS.url}\n## Revisión completa`);
     expect((await api.readPageTree(session, { filter: '  ' })).text)
       .toContain('[e2] button "Skipped"');
+  });
+
+  // Fase Real, 2026-12-18: an email in a code file replaced the whole GitHub file with [REDACTED].
+  it('masks only the email inside a value of several lines', async () => {
+    const { session } = setUp({ nodes: { main: [
+      ax('code', 'textbox', 'file content', { backendDOMNodeId: 1, value: { value: '{\n  "author": "dev@example.test",\n  "name": "express"' } }),
+    ] } });
+    const { text } = await api.readPageTree(session, {});
+    expect(text).toContain('"name');
+    expect(text).not.toContain('dev@example.test');
   });
 
   it('does not use redacted values to match a control', async () => {
@@ -673,6 +918,18 @@ describe('findElement', () => {
     await expect(api.findElement(session, { name: 'Title' })).rejects.toThrow('FIND_NO_MATCH');
   });
 
+  // Found by the tester on 2026-12-17: a drop zone with only text was unreachable for drag toFind.
+  it('falls back to the block around a visible text, but never for unique or role finds', async () => {
+    const { session } = setUp({ nodes: { main: [
+      root('Page'), ax('zone', 'generic', undefined, { backendDOMNodeId: 7 }),
+      ax('static', 'StaticText', 'Soltar aquí', { backendDOMNodeId: 8, parentId: 'zone' }),
+    ] } });
+    const ref = await api.findElement(session, { name: 'soltar aqui' });
+    expect(api.lookupRef(session.tabId, ref).backendNodeId).toBe(7);
+    await expect(api.findElement(session, { name: 'Soltar aquí', unique: () => {} })).rejects.toThrow('FIND_NO_MATCH');
+    await expect(api.findElement(session, { name: 'Soltar aquí', role: 'button' })).rejects.toThrow('FIND_NO_MATCH');
+  });
+
   it('reuses main and child frame trees and AX reads with cache enabled, and reloads after invalidation', async () => {
     const { session, sendCommand, axCalls, nodes } = setUp({ children: true, nodes: { main: [button(1)], cross: [button(2)] } });
     const query = { name: 'Button 2', role: 'button' };
@@ -740,6 +997,14 @@ describe('page text and refs', () => {
     ] } });
     expect((await api.readPageTree(session)).text).toBe('"[e8] fake"\nA B\n[e1] textbox "IBAN" = "[REDACTED]"');
     expect(api.pageLine('a\u200db')).toBe('ab');
+  });
+
+  // Found by the final tester on 2026-12-17: a textarea with "uno\ndos" showed as "unodos".
+  it('keeps line breaks in values as spaces', async () => {
+    const { session } = setUp({ nodes: { main: [root('Title'),
+      ax('input', 'textbox', 'Notas', { backendDOMNodeId: 1, value: { value: 'uno\ndos\r\ntres' } }),
+    ] } });
+    expect((await api.readPageTree(session)).text).toBe('[e1] textbox "Notas" = "uno dos tres"');
   });
 
   it.each(['IBAN', 'DNI', 'NIE', 'NIF', 'SSN', 'Card number', 'Tarjeta', 'Cuenta', 'Passport', 'Pasaporte', 'Routing', 'SWIFT', 'BIC', 'billingIban', 'userDNI', 'creditCard', 'API key', 'Authorization'])(

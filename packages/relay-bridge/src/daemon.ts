@@ -2,14 +2,15 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, unwatchFile, watchFile, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { blockedSiteOrigin, HandshakeRequestSchema, negotiateCapabilities, PROTOCOL_VERSION, type SitePolicy } from '@browsen/core-protocol';
+import { blockedSiteOrigin, CollectSchema, ExtensionViewerPayloadSchema, HandshakeRequestSchema, negotiateCapabilities, PROTOCOL_VERSION, type SitePolicy } from '@browsen/core-protocol';
 import { startBridge } from '@browsen/native-host';
 import type { BridgePeer, TransportOptions } from '@browsen/native-host';
 import { z } from 'zod';
-import { sanitizeOutput } from './security/log-sanitizer.js';
+import { scrubText } from './data/scrub.js';
+import { CollectJobs, type CollectChunk } from './data/collect-jobs.js';
 import { parseRecording, saveRecording } from './io/recording.js';
 import { savePdf } from './io/pdf.js';
-import { agentTools, createAgentToolContext, LONG_EXEC_MS, runAgentTool } from './agent-tools.js';
+import { agentTools, createAgentToolContext, LONG_EXEC_MS, runAgentTool, type CallExtension } from './agent-tools.js';
 import { detectPasswordManagers, PasswordManagerHub } from './auth/password-managers.js';
 import { CredentialVault, normalizeLoginOrigin } from './auth/vault.js';
 import type { BlindLoginField } from './auth/vault.js';
@@ -19,11 +20,12 @@ import { attachSecrets, finishSecretRun, prepareSecretRun, rememberNewPassword, 
 import { RecipeSchedules, type Batch as ScheduleBatch } from './recipes/schedules.js';
 import { daemonDataRoot, readSitePolicy } from './site-policy.js';
 import { ActivityLog, activityOrigin, collectEvidence, type Activity } from './activity-log.js';
+import { ViewerHub, type ViewerExtensionHandle } from './viewer-hub.js';
 
 const EXEC_TIMEOUT_MS = 20_000;
 // Heavy reads and waits get the long timeout; the extension stops a little earlier, so it never acts after the reply.
 const LONG_ACTIONS = new Set(['tab.run', 'tab.wait', 'tab.tree', 'tab.read', 'tab.timings', 'tab.tables', 'tab.state_blocks', 'tab.screenshot', 'tab.diagnostics', 'tab.fetch', 'user.handover',
-  'download.watch', 'tab.set_files', 'tab.act']);
+  'download.watch', 'tab.set_files', 'tab.act', 'tab.collect', 'tab.accessibility', 'tabs.open']);
 const DEADLINE_MARGIN_MS = 3000;
 const MAX_ARGS_BYTES = 512 * 1024;
 const MAX_CONCURRENT_PER_PEER = 32;
@@ -33,7 +35,7 @@ const MAX_PENDING_WRITE_BYTES = 4 * 1024 * 1024;
 
 function actionTimeout(action: string): number {
   if (LONG_ACTIONS.has(action)) return LONG_EXEC_MS;
-  return action === 'tabs.open' ? 40_000 : EXEC_TIMEOUT_MS;
+  return EXEC_TIMEOUT_MS;
 }
 const handshake = {
   minVersion: PROTOCOL_VERSION, maxVersion: PROTOCOL_VERSION, capabilities: { features: [], security: [] },
@@ -41,25 +43,33 @@ const handshake = {
 const id = z.string().min(1).max(256);
 const mode = z.enum(['strict_read', 'interactive']);
 const browserName = z.string().min(1).max(32);
+const profileName = z.string().trim().min(1).max(40);
 const command = z.discriminatedUnion('type', [
   z.object({ type: z.literal('cli:status'), requestId: id }),
   z.object({ type: z.literal('cli:panic'), requestId: id }),
   z.object({ type: z.literal('cli:cancel'), requestId: id }),
-  z.object({ type: z.literal('cli:exec'), requestId: id, action: id, args: z.json(), mode, browser: browserName.optional() }),
-  z.object({ type: z.literal('cli:tool'), requestId: id, name: id, arguments: z.json(), mode, browser: browserName.optional() }),
+  z.object({ type: z.literal('cli:exec'), requestId: id, action: id, args: z.json(), mode, browser: browserName.optional(), profile: profileName.optional() }),
+  z.object({ type: z.literal('cli:tool'), requestId: id, name: id, arguments: z.json(), mode, browser: browserName.optional(), profile: profileName.optional() }),
   // Only the `browsen bitwarden` command sends this; MCP tools have no way to build it.
   z.object({ type: z.literal('cli:bitwarden'), requestId: id, session: z.string().min(1).max(4096).nullable() }),
 ]);
 const extensionIds = { connectionId: id, panicId: z.string().max(256) };
 const panicState = z.array(z.tuple([browserName, extensionIds.panicId.nullable()]));
 const extensionMessage = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('extension:hello'), ...extensionIds, browser: browserName.optional() }),
+  z.object({ type: z.literal('extension:hello'), ...extensionIds, browser: browserName.optional(), profile: profileName.optional().catch(undefined), viewer: z.literal(1).optional() }),
+  z.object({ type: z.literal('extension:viewer'), ...extensionIds, payload: ExtensionViewerPayloadSchema }),
   z.object({ type: z.literal('extension:panic'), ...extensionIds }),
   z.object({ type: z.literal('extension:resume'), ...extensionIds }),
   z.object({ type: z.literal('extension:log'), ...extensionIds, requestId: id, day: z.string().max(10),
     offset: z.int().nonnegative().optional(), image: z.string().max(100).optional() }),
   z.object({ type: z.literal('extension:pdf'), ...extensionIds, requestId: id,
     step: z.int().min(0).max(49), folder: z.string().max(128), name: z.string().max(120), data: z.string() }),
+  z.object({ type: z.literal('extension:collect'), ...extensionIds, requestId: id,
+    url: z.string().max(2048).optional(), body: z.string().max(4_200_000).optional(), status: z.int().min(100).max(599).optional(),
+    bodyError: z.boolean().optional(), skippedLarge: z.boolean().optional(),
+    visible: z.enum(['visible', 'hidden']).optional(), scrolled: z.boolean().optional(),
+    retryAfter: z.int().min(0).max(86400).optional(), remaining: z.int().nonnegative().optional(), reset: z.int().min(0).max(4_000_000_000).optional(),
+    dom: z.array(z.object({ key: z.string().max(8192), text: z.string().max(8192), date: z.string().max(200).optional() })).max(100).optional() }),
   z.object({ type: z.literal('extension:exec-result'), requestId: id, ok: z.boolean(),
     result: z.json().optional(), error: z.string().optional(), logOrigin: z.string().max(2048).optional(),
     connectionId: extensionIds.connectionId.optional(), panicId: extensionIds.panicId.optional() }),
@@ -84,19 +94,22 @@ interface Extension {
   connectionId: string;
   panicId: string;
   browser: string;
+  /** Name the user gave this browser profile in the popup. */
+  profile?: string;
+  viewerSupported: boolean;
 }
 
-const readActions = new Set(['tabs.list', 'tab.snapshot', 'tab.tree', 'tab.read', 'tab.timings', 'tab.tables',
+const readActions = new Set(['tabs.list', 'tab.snapshot', 'tab.tree', 'tab.read', 'tab.timings', 'tab.tables', 'tab.accessibility',
   'tab.screenshot', 'tab.diagnostics', 'tab.wait', 'spaces.list', 'permissions.get']);
 // MCP tool names that run a live extension action directly.
-const toolActions: Record<string, string> = {
+export const toolActions: Record<string, string> = {
   browsen_snapshot: 'tab.snapshot', browsen_tabs: 'tabs.list', browsen_spaces: 'spaces.list', browsen_tree: 'tab.tree',
-  browsen_timings: 'tab.timings', browsen_screenshot: 'tab.screenshot', browsen_diagnostics: 'tab.diagnostics', browsen_read: 'tab.read',
+  browsen_timings: 'tab.timings', browsen_accessibility: 'tab.accessibility', browsen_screenshot: 'tab.screenshot', browsen_diagnostics: 'tab.diagnostics', browsen_read: 'tab.read',
   browsen_open: 'tabs.open', browsen_run: 'tab.run', browsen_space_close: 'space.close', browsen_tab_close: 'tab.close',
 };
 const snapshotTarget = z.object({ document: z.object({ tabId: z.int().nonnegative() }) });
 // tab.set_files is not here on purpose: only browsen_upload_local may reach it, after checking the upload folder.
-const interactiveActions = new Set(['tabs.open', 'tab.act', 'tab.run', 'tab.close', 'space.close', 'extension.reload', 'tab.fetch', 'user.handover', 'download.watch', 'permissions.raise']);
+const interactiveActions = new Set(['tabs.open', 'tab.act', 'tab.run', 'tab.close', 'space.close', 'extension.reload', 'tab.fetch', 'user.handover', 'download.watch', 'permissions.raise', 'tab.collect']);
 
 // Daemon-only flags may sit on the call or on a step; an agent can set neither.
 function withoutDaemonArgs(value: Json): Json {
@@ -104,10 +117,6 @@ function withoutDaemonArgs(value: Json): Json {
   if (!value || typeof value !== 'object') return value;
   return Object.fromEntries(Object.entries(value).filter(([key]) => key !== '__daemon')
     .map(([key, entry]) => [key, withoutDaemonArgs(entry)]));
-}
-
-function scrubText(value: string): string {
-  return sanitizeOutput(value).replace(/[\w.!#$%&'*+/=?^`{|}~-]+@[\w-]+(?:\.[\w-]+)+/g, '[REDACTED]');
 }
 
 function scrubResult(value: Json, recipeIds = false): Json {
@@ -121,8 +130,12 @@ const recipeResultId = z.uuid();
 
 function scrubObject(value: Record<string, Json>, recipeIds = false): Record<string, Json> {
   return Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'evidence').map(([key, entry]) => {
-    if (recipeIds && (key === 'jobId' || key === 'scheduleId') && recipeResultId.safeParse(entry).success) return [key, entry];
-    const sensitive = /^(?:username|password|passwd|pwd|contrase(?:ñ|n)a|secret|otp|totp|(?:api|access|refresh)[_-]?(?:key|token)|token)$/i.test(key);
+    if (recipeIds && ((key === 'jobId' || key === 'scheduleId') && recipeResultId.safeParse(entry).success ||
+        typeof entry === 'string' && (key === 'planId' && entry.startsWith('p_') || key === 'snapshotId' && entry.startsWith('r_')) &&
+        recipeResultId.safeParse(entry.slice(2)).success)) return [key, entry];
+    // A true or false flag, such as a recipe parameter's secret mark, cannot hold a secret.
+    const sensitive = typeof entry !== 'boolean'
+      && /^(?:username|password|passwd|pwd|contrase(?:ñ|n)a|secret|otp|totp|(?:api|access|refresh)[_-]?(?:key|token)|token)$/i.test(key);
     return [scrubText(key), sensitive ? '[REDACTED]' : scrubResult(entry, recipeIds)];
   }));
 }
@@ -227,6 +240,9 @@ function defaultLoginVault(): CredentialVault | null {
   const legacy = join(root, 'credentials.dpapi');
   return new CredentialVault(!existsSync(path) && existsSync(legacy) ? legacy : path);
 }
+
+/** Internal steps that are not part of a login, so their errors reach the agent as they are. */
+const OWN_ERRORS = new Set(['tab.fields', 'permissions.batch', 'tab.recipe_record', 'tab.session_export', 'tab.state_blocks']);
 
 async function silentLogin(
   raw: Json, hub: PasswordManagerHub, vault: CredentialVault | null, signal: AbortSignal,
@@ -403,7 +419,9 @@ export async function startDaemon(options: DaemonOptions = {}) {
   function siteFailure(action: string, args: Json): Extract<Result, { ok: false }> | undefined {
     if (!args || typeof args !== 'object' || Array.isArray(args)) return;
     let targets: unknown[];
-    if (action === 'tabs.open' || action === 'tab.fetch' || action === 'auth.silent_login') {
+    if (action === 'tab.collect') {
+      targets = [args.expectedOrigin];
+    } else if (action === 'tabs.open' || action === 'tab.fetch' || action === 'auth.silent_login' || action === 'browsen_collect') {
       targets = [args.url];
     } else if (action === 'tab.run' && Array.isArray(args.steps)) {
       targets = args.steps.flatMap(step => step && typeof step === 'object' && !Array.isArray(step) &&
@@ -416,7 +434,8 @@ export async function startDaemon(options: DaemonOptions = {}) {
   const firefox: { latestSnapshot: Json } = { latestSnapshot: null };
   let firefoxPeer: BridgePeer | undefined;
   const pending = new Map<string, { extension: Extension; action: string; internal: boolean; activity: Activity | undefined; pdfs?: PdfSaves;
-    secrets?: SecretRun | undefined; finish(result: Result): void }>();
+    secrets?: SecretRun | undefined; finish(result: Result): void;
+    onChunk?: ((chunk: CollectChunk) => void) | undefined; origin?: string | undefined }>();
   let panicActive = existsSync(panicPath);
   let panic = new AbortController();
   // A browser has a confirmed panic ID, an empty ID while unconfirmed, or null once resumed.
@@ -498,7 +517,25 @@ export async function startDaemon(options: DaemonOptions = {}) {
       persistPanic();
     } finally {
       for (const extension of toConfirm) confirmPanic(extension);
+      viewerHub.notifyPanicChanged();
     }
+  }
+
+  const viewerHub = new ViewerHub({
+    isPanicActive: () => panicActive,
+    activatePanic: () => activatePanic(),
+  });
+
+  function viewerHandle(extension: Extension): ViewerExtensionHandle {
+    return {
+      peer: extension.peer,
+      browser: extension.browser,
+      ...(extension.profile && { profile: extension.profile }),
+      connectionId: extension.connectionId,
+      panicId: extension.panicId,
+      viewerSupported: extension.viewerSupported,
+      sendViewer: payload => sendToExtension(extension, { type: 'host:viewer', ...payload }),
+    };
   }
 
   const abortResult = (signal: AbortSignal): Extract<Result, { ok: false }> => ({
@@ -506,10 +543,12 @@ export async function startDaemon(options: DaemonOptions = {}) {
   });
 
   async function execute(extension: Extension, action: string, args: Json, signal: AbortSignal, internal = false,
-    timeoutMs = actionTimeout(action), activity?: Activity): Promise<Result> {
+    timeoutMs = actionTimeout(action), activity?: Activity, onChunk?: (chunk: CollectChunk) => void): Promise<Result> {
     // Secret fields become daemon-marked steps here, before anything is logged or sent.
     let secrets: SecretRun | undefined;
-    if (action === 'tab.run' && !internal) {
+    const daemonArgs = args && typeof args === 'object' && !Array.isArray(args) ? args.__daemon : undefined;
+    const probing = daemonArgs && typeof daemonArgs === 'object' && !Array.isArray(daemonArgs) && daemonArgs.probe === true;
+    if (action === 'tab.run' && !internal && !probing) {
       const prepared = await prepareSecretRun(args, secretsHome);
       if ('error' in prepared) return { ok: false, error: prepared.error };
       ({ args, run: secrets } = prepared);
@@ -554,7 +593,9 @@ export async function startDaemon(options: DaemonOptions = {}) {
         void sendToExtension(extension, { type: 'host:cancel', requestId }).catch(() => undefined);
         finish(abortResult(signal));
       }
-      pending.set(requestId, { extension, action, internal, activity, secrets, finish });
+      const origin = action === 'tab.collect' && args && typeof args === 'object' && !Array.isArray(args) &&
+        typeof args.expectedOrigin === 'string' ? args.expectedOrigin : undefined;
+      pending.set(requestId, { extension, action, internal, activity, secrets, finish, onChunk, origin });
       signal.addEventListener('abort', onAbort, { once: true });
       const deadlineAt = Date.now() + Math.max(1000, timeoutMs - DEADLINE_MARGIN_MS);
       void sendToExtension(extension, {
@@ -564,11 +605,12 @@ export async function startDaemon(options: DaemonOptions = {}) {
     });
   }
 
-  function chooseExtension(entries: Extension[], browser?: string): Extension | undefined {
-    const newest = [...entries].reverse();
+  function chooseExtension(entries: Extension[], browser?: string, profile?: string): Extension | undefined {
+    const named = profile ? entries.filter(entry => entry.profile?.toLowerCase() === profile.toLowerCase()) : entries;
+    const newest = [...named].reverse();
     const latest = (name: string) => newest.find(entry => entry.browser === name);
     // A reconnecting Brave should not take over while Chrome is connected.
-    return browser ? latest(browser) : latest('chrome') ?? entries.at(-1);
+    return browser ? latest(browser) : latest('chrome') ?? named.at(-1);
   }
 
   function tickSchedules() {
@@ -583,6 +625,11 @@ export async function startDaemon(options: DaemonOptions = {}) {
       } finally {
         logActivity('browsen_recipe_run', null, outcome, activity, startedAt, true);
       }
+    }, (recipeId, result) => {
+      // Only the daemon sends this action; agents cannot (it is in neither action list).
+      const live = extension && extensions.has(extension.peer) ? extension : chooseExtension([...extensions.values()]);
+      if (live) void execute(live, 'notify.recipe', { recipeId, ok: result.ok, ...(result.error && { error: result.error }) },
+        AbortSignal.timeout(10_000)).catch(() => undefined);
     });
   }
 
@@ -595,7 +642,7 @@ export async function startDaemon(options: DaemonOptions = {}) {
       const signal = AbortSignal.any([scheduler.signal, panic.signal, extension.signal]);
       const result = await runAgentTool(toolContext, 'browsen_recipe_run', { recipeId, space, ...(batch ?? { values }), snapshot: false },
         async (action, input, timeoutMs) => {
-          const args = approved && action === 'tab.run' && input && typeof input === 'object' && !Array.isArray(input)
+          const args = approved && (action === 'tab.run' || action === 'tabs.open') && input && typeof input === 'object' && !Array.isArray(input)
             ? { ...input, __daemon: { ...(input.__daemon && typeof input.__daemon === 'object' && !Array.isArray(input.__daemon) ? input.__daemon : {}), approval: 'schedule' } } : input;
           const reply = await execute(extension, action, args, signal, false, timeoutMs, activity);
           if (action !== 'tab.run' || signal.aborted) return reply;
@@ -668,6 +715,11 @@ export async function startDaemon(options: DaemonOptions = {}) {
       await peer.send(negotiated);
       clearTimeout(handshakeTimeout);
       if (!negotiated.ok) return;
+      if (peer.role === 'viewer') {
+        if (!(await viewerHub.attachClient(peer))) return;
+        for await (const raw of peer.messages) viewerHub.handleClientMessage(peer, raw);
+        return;
+      }
       for await (const raw of peer.messages) {
         const event = peer.role === 'extension' ? extensionMessage.safeParse(raw) : undefined;
         if (event?.success) {
@@ -678,9 +730,11 @@ export async function startDaemon(options: DaemonOptions = {}) {
             if (!panicActive) firefox.latestSnapshot = scrubResult(message.snapshot);
             await write({ type: 'host:firefox-structure-received' });
           } else if (message.type === 'extension:hello' && !extension) {
-            const registered = {
+            const registered: Extension = {
               peer, write, signal: disconnected.signal, connectionId: message.connectionId, panicId: message.panicId,
               browser: (message.browser ?? 'chromium').toLowerCase(),
+              ...(message.profile && { profile: message.profile }),
+              viewerSupported: message.viewer === 1,
             };
             refreshSitePolicy();
             extensions.set(peer, registered);
@@ -689,6 +743,7 @@ export async function startDaemon(options: DaemonOptions = {}) {
               if (registered.panicId) {
                 extensions.delete(peer);
                 peer.close();
+                continue;
               }
             } else if (registered.panicId) {
               activatePanic(registered);
@@ -699,11 +754,21 @@ export async function startDaemon(options: DaemonOptions = {}) {
               }
               confirmPanic(registered);
             }
+            viewerHub.registerExtension(viewerHandle(registered));
+          } else if (message.type === 'extension:hello' && extension?.connectionId === message.connectionId) {
+            // The user renamed this profile in the popup.
+            if (message.profile) extension.profile = message.profile;
+            else delete extension.profile;
+            if (message.viewer === 1) extension.viewerSupported = true;
+            viewerHub.updateExtension(viewerHandle(extension));
+          } else if (message.type === 'extension:viewer' && extension && message.connectionId === extension.connectionId) {
+            viewerHub.handleExtensionPayload(peer, message.payload);
           } else if (message.type === 'extension:panic' && extension?.connectionId === message.connectionId) {
             if (!message.panicId) continue;
             extension.panicId = message.panicId;
             activatePanic(extension);
             acknowledgedPanic(peer);
+            viewerHub.updateExtension(viewerHandle(extension));
           } else if (message.type === 'extension:resume' && extension?.connectionId === message.connectionId) {
             // Only the user can resume, from the extension popup; agents have no way to send this.
             if (!panicActive || message.panicId || !extension.panicId || awaitingPanic.has(peer) ||
@@ -723,6 +788,7 @@ export async function startDaemon(options: DaemonOptions = {}) {
             } else {
               persistPanic();
             }
+            viewerHub.updateExtension(viewerHandle(extension));
           } else if (message.type === 'extension:log' && extension && message.connectionId === extension.connectionId) {
             let result: Result;
             try {
@@ -732,6 +798,24 @@ export async function startDaemon(options: DaemonOptions = {}) {
               result = { ok: false, error: 'LOG_UNAVAILABLE' };
             }
             void sendToExtension(extension, { type: 'host:log', requestId: message.requestId, ...result }).catch(() => undefined);
+          } else if (message.type === 'extension:collect' && extension && message.connectionId === extension.connectionId &&
+              message.panicId === extension.panicId && !panicActive) {
+            const request = pending.get(message.requestId);
+            if (request?.extension === extension && request.action === 'tab.collect' && !request.internal && request.origin && request.onChunk) {
+              const { url, dom, body, status, bodyError, skippedLarge, retryAfter, remaining, reset, visible, scrolled } = message;
+              if (url && URL.canParse(url)) {
+                refreshSitePolicy();
+                const target = new URL(url);
+                const site = new URL(request.origin);
+                if (blockedSiteOrigin(sitePolicy, url) || (target.origin !== site.origin &&
+                    (target.protocol !== site.protocol || target.port !== site.port ||
+                      !target.hostname.endsWith('.' + site.hostname.replace(/^www\./, ''))))) continue;
+                try { request.onChunk({ url, body, status, bodyError, skippedLarge, retryAfter, remaining, reset }); }
+                catch { request.finish({ ok: false, error: 'COLLECT_FAILED' }); }
+              } else if (!url && (dom || visible || scrolled)) {
+                try { request.onChunk({ dom, visible, scrolled }); } catch { request.finish({ ok: false, error: 'COLLECT_FAILED' }); }
+              }
+            }
           } else if (message.type === 'extension:pdf' && extension && message.connectionId === extension.connectionId &&
               message.panicId === extension.panicId) {
             const request = pending.get(message.requestId);
@@ -753,18 +837,26 @@ export async function startDaemon(options: DaemonOptions = {}) {
               // Save browser-generated files and recorded video before scrubbing and replying.
               if (message.ok && !request.internal && request.action === 'tab.run' && result && typeof result === 'object' &&
                   !Array.isArray(result)) {
-                const { recording, ...rest } = result;
+                const { recording, networkLog, ...rest } = result;
+                // A full capture stays in the daemon, redacted; the agent gets a short list and an id for browsen_network.
+                const stored = Array.isArray(networkLog) ? toolContext.network!.add(networkLog,
+                  typeof (networkLog[0] as { url?: unknown } | undefined)?.url === 'string' ? (networkLog[0] as { url: string }).url : undefined) : undefined;
+                const capture: Record<string, Json> = stored ? { networkId: stored.networkId, networkTotal: stored.total,
+                  network: stored.calls as unknown as Json, ...(stored.more && { networkMore: true }) } : {};
                 const parsed = parseRecording(recording);
                 const video = recording === undefined ? {} : (parsed ? saveRecording(parsed) : Promise.reject(new Error('RECORDING_INVALID')))
                   .then((video): Record<string, Json> => ({ video: { ...video } }), (error: unknown) => ({ videoError: error instanceof Error && /^[A-Z_]+$/.test(error.message)
                     ? error.message : 'RECORDING_FAILED' }));
                 const files = addPdfFiles(rest, request.pdfs).then(files => finishSecretRun(files, request.secrets, secretDeps));
                 void Promise.all([files, video]).then(([files, video]) => request.finish({ ok: true,
-                  result: attachSecrets(scrubActionResult('tab.run', { ...files.result, ...video }), files.attach) }));
+                  // The video entry is the daemon's own file path: scrubbing took its timestamp for a phone number.
+                  result: attachSecrets({ ...scrubActionResult('tab.run', files.result) as Record<string, Json>, ...video, ...capture }, files.attach) }));
                 continue;
               }
               request.finish(message.ok ? { ok: true, result: request.internal ? result : scrubActionResult(request.action, result) }
-                : { ok: false, error: request.internal && request.action !== 'tab.fields' &&
+                // Login steps hide their page errors; tools that keep their reply raw, such as recipe recording
+                // (RECORDING_ACTIVE) or saving a session (TAB_NOT_AUTHORIZED), keep their own codes.
+                : { ok: false, error: request.internal && !OWN_ERRORS.has(request.action) && !/^TAB_PRIVATE_BATCH\b/.test(message.error ?? '') &&
                   !(request.action === 'tab.act' && isLoginOriginError(message.error))
                   ? 'LOGIN_ACTION_FAILED' : scrubText(message.error ?? 'EXEC_FAILED') });
             }
@@ -783,7 +875,7 @@ export async function startDaemon(options: DaemonOptions = {}) {
         if (clientControllers.has(requestId)) continue;
         const startedAt = new Date();
         const activity: Activity = { evidence: [] };
-        const loggedTool = message.type === 'cli:tool' ? message.name
+        const loggedTool = message.type === 'cli:tool' ? (message.name === 'browsen_collect' ? undefined : message.name)
           : message.type === 'cli:exec' && message.action === 'tab.run' ? message.action : undefined;
         if (message.type === 'cli:tool' || message.type === 'cli:exec') activity.browser = message.browser;
         const logInput = message.type === 'cli:tool' ? message.arguments : message.type === 'cli:exec' ? message.args : null;
@@ -797,7 +889,7 @@ export async function startDaemon(options: DaemonOptions = {}) {
           continue;
         }
         if (message.type === 'cli:status') {
-          const browsers = [...extensions.values()].map(entry => entry.browser);
+          const browsers = [...extensions.values()].map(entry => entry.profile ? `${entry.browser} (${entry.profile})` : entry.browser);
           await reply(requestId, { ok: true, result: { connectedExtensions: extensions.size, browsers, panicActive, pid: process.pid } });
         } else if (message.type === 'cli:panic') {
           activatePanic();
@@ -833,7 +925,7 @@ export async function startDaemon(options: DaemonOptions = {}) {
           const startRequest = (run: () => Promise<Result>, onFinish?: () => void) => {
             clientControllers.set(requestId, reqController);
             void Promise.resolve().then(run).catch((): Result => ({ ok: false, error: 'EXEC_FAILED' }))
-              .then(result => reply(requestId, signal.aborted ? abortResult(signal)
+              .then(result => reply(requestId, signal.aborted && action !== 'browsen_collect' ? abortResult(signal)
               : result.ok ? (recordingRecipe ? { ...result, result: scrubResult(result.result) } : result)
                 : { ok: false, error: scrubText(result.error) }))
               .catch(() => peer.close())
@@ -852,7 +944,7 @@ export async function startDaemon(options: DaemonOptions = {}) {
           const recordingRecipe = action === 'browsen_recipe_run' && args !== null &&
             typeof args === 'object' && !Array.isArray(args) && args.record !== undefined;
           if (message.mode === 'strict_read' && action === 'tab.screenshot' &&
-              args !== null && typeof args === 'object' && !Array.isArray(args) && args.maskSensitive === false) {
+              args !== null && typeof args === 'object' && !Array.isArray(args) && (args.maskSensitive === false || args.emulate !== undefined)) {
             await reply(requestId, { ok: false, error: 'ACTION_NOT_ALLOWED' });
             continue;
           }
@@ -866,50 +958,107 @@ export async function startDaemon(options: DaemonOptions = {}) {
             args = { ...args, tabId: target.data.document.tabId };
           }
           const requestedBrowser = message.browser?.toLowerCase();
+          const requestedProfile = message.profile;
+          const choose = (entries: Extension[], browser?: string) => chooseExtension(entries, browser, requestedProfile);
+          const missing = requestedProfile ? `PROFILE_NOT_CONNECTED:${requestedProfile}`
+            : requestedBrowser ? `BROWSER_NOT_CONNECTED:${requestedBrowser}` : undefined;
           const allExtensions = [...extensions.values()];
-          const extension = chooseExtension(allExtensions, requestedBrowser);
+          // With some browser connected, a choice that matches none names what is missing; with none, nothing is.
+          const notConnected = (browser?: string) => !extensions.size ? 'NO_EXTENSION_CONNECTED'
+            : requestedProfile ? `PROFILE_NOT_CONNECTED:${requestedProfile}` : browser ? `BROWSER_NOT_CONNECTED:${browser}` : 'NO_EXTENSION_CONNECTED';
+          const extension = choose(allExtensions, requestedBrowser);
           activity.browser = extension?.browser ?? requestedBrowser;
           refreshSitePolicy();
+          if (message.type === 'cli:tool' && message.name === 'browsen_collect') {
+            const request = CollectSchema.safeParse(args);
+            const blocked = siteFailure(action, args);
+            if (message.mode !== 'interactive' || !request.success || blocked ||
+                (panicActive && (!request.data.jobId || request.data.resume))) {
+              const error = message.mode !== 'interactive' ? 'ACTION_NOT_ALLOWED' : !request.success ? 'INVALID_COLLECT_ARGS'
+                : blocked?.error ?? 'PANIC_ACTIVE';
+              await reply(requestId, { ok: true, result: { ok: false, error,
+                next: error === 'PANIC_ACTIVE' ? 'Wait for the user to click Reanudar' : 'Check url, permissions and collection arguments' } });
+              continue;
+            }
+            const collections = toolContext.collections ??= new CollectJobs(toolContext.tables);
+            startRequest(async () => {
+              const result = await collections.run(request.data, browser => {
+                const selectedBrowser = browser ?? requestedBrowser;
+                const selected = choose([...extensions.values()], selectedBrowser);
+                const lifetime = AbortSignal.any([panic.signal, scheduler.signal, ...(selected ? [selected.signal] : [])]);
+                return {
+                  browser: selected?.browser ?? selectedBrowser, signal: lifetime,
+                  call: (step, input, timeoutMs, stream) => selected
+                    ? execute(selected, step, input, stream?.signal ?? lifetime, false, timeoutMs, undefined, stream?.onChunk)
+                    : Promise.resolve({ ok: false, error: notConnected(selectedBrowser) }),
+                };
+              }, signal, (summary, origin, browser) => {
+                const value = JSON.parse(JSON.stringify(summary)) as Json;
+                logActivity('browsen_collect', value, 'error' in summary && typeof summary.error === 'string'
+                  ? { ok: false, error: summary.error } : { ok: true }, { origin, browser, evidence: [] }, startedAt);
+              });
+              return { ok: true, result: scrubResult(JSON.parse(JSON.stringify(result)) as Json) };
+            });
+            continue;
+          }
+          if (action === 'tab.collect') {
+            await reply(requestId, { ok: false, error: 'ACTION_NOT_ALLOWED' });
+            continue;
+          }
           if (message.type === 'cli:tool' && Object.hasOwn(agentTools, message.name)) {
             const jobStatus = message.name === 'browsen_recipe_run' && args && typeof args === 'object' &&
               !Array.isArray(args) && typeof args.jobId === 'string' && (args.resume === undefined || args.resume === false) &&
-              Object.keys(args).every(key => ['jobId', 'resume', 'browser'].includes(key));
+              Object.keys(args).every(key => ['jobId', 'resume', 'report', 'wait', 'browser'].includes(key));
             if (jobStatus && message.mode === 'interactive') {
-              const status = await runAgentTool(toolContext, message.name, args, async () => ({ ok: false, error: 'ACTION_NOT_ALLOWED' }));
-              await reply(requestId, status.ok ? { ok: true, result: scrubResult(status.result) } : status);
+              startRequest(async () => {
+                const status = await runAgentTool(toolContext, message.name, args,
+                  async () => ({ ok: false, error: 'ACTION_NOT_ALLOWED' }), signal);
+                return status.ok ? { ok: true, result: scrubResult(status.result, true) } : status;
+              });
             } else if (panicActive) {
               await reply(requestId, { ok: false, error: 'PANIC_ACTIVE' });
             } else if (agentTools[message.name] === 'interactive' && message.mode !== 'interactive') {
               await reply(requestId, { ok: false, error: 'ACTION_NOT_ALLOWED' });
             } else {
-              const error = requestedBrowser && allExtensions.length ? `BROWSER_NOT_CONNECTED:${requestedBrowser}` : 'NO_EXTENSION_CONNECTED';
+              const error = missing && allExtensions.length ? missing : 'NO_EXTENSION_CONNECTED';
               startRequest(async () => {
                 const isRecipe = message.name === 'browsen_recipe_run';
                 let recipeExtension = extension;
                 let recipeBrowser = extension?.browser ?? requestedBrowser;
                 const result = await runAgentTool(toolContext, message.name, args, (step, input, timeoutMs) => {
                   if (isRecipe && step === 'tabs.open' && (!recipeExtension || recipeExtension.signal.aborted)) {
-                    recipeExtension = chooseExtension([...extensions.values()], recipeBrowser);
+                    recipeExtension = choose([...extensions.values()], recipeBrowser);
                     recipeBrowser ??= recipeExtension?.browser;
                   }
                   const live = isRecipe ? recipeExtension : extension;
                   // Recorder metadata and field candidates are kept raw here; the tool reply is scrubbed.
                   if (live && extensions.has(live.peer)) {
                     return execute(live, step, input, signal,
-                      step === 'tab.state_blocks' || step === 'tab.recipe_record' || step === 'tab.fields', timeoutMs, activity);
+                      // A session export holds cookie values: the daemon encrypts it and the agent never sees it.
+                      step === 'tab.state_blocks' || step === 'tab.recipe_record' || step === 'tab.fields' || step === 'tab.session_export', timeoutMs, activity);
                   }
                   refreshSitePolicy();
                   return Promise.resolve(siteFailure(step, input) ?? { ok: false,
-                    error: isRecipe ? live ? 'EXTENSION_DISCONNECTED' : 'NO_EXTENSION_CONNECTED' : error });
+                    error: isRecipe ? live ? 'EXTENSION_DISCONNECTED' : notConnected(recipeBrowser) : error });
                 }, signal, message.mode, isRecipe ? {
                   background: browser => {
-                    const selected = chooseExtension([...extensions.values()], browser ?? requestedBrowser);
+                    const selected = choose([...extensions.values()], browser ?? requestedBrowser);
                     const lifetime = AbortSignal.any([panic.signal, scheduler.signal, ...(selected ? [selected.signal] : [])]);
+                    const backgroundCall = (itemActivity?: Activity): CallExtension => (step, input, timeoutMs) =>
+                      selected && !selected.signal.aborted
+                        ? execute(selected, step, input, lifetime, step === 'permissions.batch', timeoutMs, itemActivity)
+                        : Promise.resolve({ ok: false, error: selected ? 'EXTENSION_DISCONNECTED' : notConnected(browser ?? requestedBrowser) });
                     return {
                       browser: selected?.browser ?? browser ?? requestedBrowser, signal: lifetime,
-                      call: (step, input, timeoutMs) => selected && !selected.signal.aborted
-                        ? execute(selected, step, input, lifetime, false, timeoutMs)
-                        : Promise.resolve({ ok: false, error: selected ? 'EXTENSION_DISCONNECTED' : 'NO_EXTENSION_CONNECTED' }),
+                      call: backgroundCall(),
+                      item: async (row, play) => {
+                        const started = new Date();
+                        const itemActivity: Activity = { browser: selected?.browser ?? browser, evidence: [] };
+                        const result = await play(backgroundCall(itemActivity));
+                        logActivity('browsen_recipe_run', { row }, { ok: result.ok,
+                          ...(result.error && { error: result.error }) }, itemActivity, started);
+                        return result;
+                      },
                     };
                   },
                 } : undefined);
@@ -923,7 +1072,7 @@ export async function startDaemon(options: DaemonOptions = {}) {
             }
           } else if (panicActive || !extension) {
             const error = panicActive ? 'PANIC_ACTIVE'
-              : requestedBrowser && allExtensions.length ? `BROWSER_NOT_CONNECTED:${requestedBrowser}` : 'NO_EXTENSION_CONNECTED';
+              : missing && allExtensions.length ? missing : 'NO_EXTENSION_CONNECTED';
             const blocked = !panicActive && message.mode === 'interactive' && siteFailure(action, args);
             await reply(requestId, blocked ? { ok: false, error: scrubText(blocked.error) } : { ok: false, error });
           } else if (!readActions.has(action) && !(message.mode === 'interactive' &&
@@ -947,7 +1096,9 @@ export async function startDaemon(options: DaemonOptions = {}) {
     } finally {
       disconnected.abort();
       clearTimeout(handshakeTimeout);
+      if (peer.role === 'viewer') viewerHub.detachClient(peer);
       extensions.delete(peer);
+      viewerHub.unregisterExtension(peer);
       acknowledgedPanic(peer);
       if (firefoxPeer === peer) {
         firefoxPeer = undefined;

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import {
-  extractUrlSecrets, isSecretName, isSensitiveValue, luhnValid, REDACTED, redactSensitiveText, screenshotValueSource,
+  extractUrlSecrets, isSecretName, isSensitiveValue, luhnValid, mayBeSensitive, REDACTED, redactSensitiveText, screenshotValueSource,
 } from '../src/mv3/redact-sensitive.js';
 
 it('detects camelCase, snake_case and localized secret field names without false positives', () => {
@@ -50,6 +50,14 @@ it('keeps plain text and catches sensitive values in both text and screenshot ma
     expect(redactSensitiveText(value)).toBe(REDACTED);
     expect(screenshot(value)).toBe(true);
   }
+  // Found by the tester on 2026-12-17: provider keys were redacted in text only for OpenAI and never in screenshots.
+  for (const value of ['sk-proj-Abc123def456ghi789', 'sk-live-0123456789abcdef', 'ghp_1234567890abcdef1234567890abcdef1234',
+    'github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz', 'AKIAIOSFODNN7EXAMPLE', 'sk_live_51Habcdefghijklmn',
+    'xoxb-1234567890-abcdefghij', 'AIzaSyA1234567890abcdefghijklmnopqrstuv', 'npm_abcdefghijklmnopqrstuvwxyz0123456789']) {
+    expect(redactSensitiveText(`Clave: ${value}.`), value).toBe(`Clave: ${REDACTED}.`);
+    expect(screenshot(value), value).toBe(true);
+  }
+  for (const safe of ['mask-image-gradient-long', 'task-runner-2026', 'AKIA', 'ghp_short']) expect(screenshot(safe), safe).toBe(false);
   expect(redactSensitiveText('Antes\u00A0después\uFE0F')).toBe('Antes después');
   for (const key of ['sessionId', 'SESSION_ID', 'jsessionid', 'phpsessid', 'aspsessionid', 'API-key', 'accessToken',
     'refresh_secret', 'idToken', 'auth_code', 'private-key', 'clientSecret', 'passwd', 'pwd', 'Contraseña', 'contrasena',
@@ -66,4 +74,57 @@ it('extracts distinct decoded secrets from URL credentials, query and fragment, 
     .toEqual([jwt, 'opaque-session-99', 'long user', 'password!', 'dup-value']);
   expect(extractUrlSecrets('https://site.test/#token%3Dencoded%2520secret')).toEqual(['encoded secret']);
   expect(extractUrlSecrets('not a URL')).toEqual([]);
+});
+
+// Found in the real phase on 2026-12-19 (Vue docs, GitHub, France 24): readable text came back redacted.
+it('keeps headings, package versions and dated slugs, but still hides credentials, emails and DNI', () => {
+  for (const text of ['Basic Usage', 'basic setup', 'release @hono/deno@1.0.5', 'npm i vue@3.5.13',
+    'https://www.france24.com/es/am%C3%A9rica-latina/20251218-d%C3%ADa-internacional', '20251218-día internacional']) {
+    expect(redactSensitiveText(text), text).toBe(text);
+  }
+  expect(redactSensitiveText('Authorization: Basic dXNlcjpwYXNz')).toBe(`Authorization: ${REDACTED}`);
+  expect(redactSensitiveText('Basic dXNlcjpwYXNz')).toBe(REDACTED);
+  expect(redactSensitiveText('bearer abcdef')).toBe(REDACTED);
+  expect(redactSensitiveText('Escribe a ana@example.es')).toBe(`Escribe a ${REDACTED}`);
+  expect(redactSensitiveText('DNI 12345678-Z.')).toBe(`DNI ${REDACTED}.`);
+  // A field value that is a package version is no address either.
+  expect(isSensitiveValue('pnpm@9.15.0')).toBe(false);
+  expect(isSensitiveValue('ana@example.es')).toBe(true);
+});
+
+it('keeps the fast text and JSON-string hints conservative for every secret family', () => {
+  for (const secret of ['user@example.es', 'eyJabc.def.ghi', 'bEaReR opaque', 'bAsIc dXNlcjpwYXNz',
+    'token=opaque', 'Authorization: opaque', 'https://u:p@app.test/?state=opaque',
+    'sk-proj-Abc123def456ghi789', 'ghp_1234567890abcdef1234567890abcdef1234',
+    'github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz', 'AKIAIOSFODNN7EXAMPLE',
+    'ASIAIOSFODNN7EXAMPLE', 'rk_test_abcdefghij', 'xoxb-1234567890-abcdefghij',
+    'AIzaSyA1234567890abcdefghijklmnopqrstuv', 'npm_abcdefghijklmnopqrstuvwxyz0123456789',
+    'ES76 2077 0024 0031 0257 5766', '12345678-Z', '12.345.678-Z', 'X 1234567-L',
+    '4111111111111111', '1234-5678-9012-3456', '4 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1',
+    'user@\u200Bexample.test', 'tok\u034Fen=opaque']) {
+    expect(mayBeSensitive(secret), secret).toBe(true);
+    const wrapped = 'prefix "' + secret + '" suffix';
+    expect(mayBeSensitive(wrapped, 8, 8 + secret.length), secret).toBe(true);
+    expect(redactSensitiveText(secret), secret).not.toBe(secret);
+  }
+  expect(mayBeSensitive('token=opaque "public"', 14, 20)).toBe(false);
+  expect(mayBeSensitive('public " token=opaque', 0, 6)).toBe(false);
+});
+
+it('redacts every provider prefix beside punctuation and Unicode text', () => {
+  const tokens = [
+    'sk-abcdefgh12345678', ...['p', 'o', 'u', 's', 'r'].map(c => 'gh' + c + '_' + 'a'.repeat(30)),
+    'github_pat_' + 'a'.repeat(22), ...['AKIA', 'ASIA'].map(prefix => prefix + 'A1'.repeat(8)),
+    ...['s', 'r'].flatMap(c => ['live', 'test'].map(mode => c + 'k_' + mode + '_' + 'a'.repeat(10))),
+    ...['a', 'b', 'p', 'o', 's', 'r'].map(c => 'xox' + c + '-' + 'a'.repeat(10)),
+    'AIza' + 'a'.repeat(35), 'npm_' + 'a'.repeat(36),
+  ];
+  for (const token of tokens) {
+    for (const boundary of ['|', 'é', 'λ']) {
+      const value = boundary + token + boundary;
+      expect(mayBeSensitive(value), value).toBe(true);
+      expect(redactSensitiveText(value), value).toBe(boundary + REDACTED + boundary);
+    }
+  }
+  expect(redactSensitiveText(tokens.join('~'))).toBe(tokens.map(() => REDACTED).join('~'));
 });

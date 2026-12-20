@@ -64,6 +64,11 @@ interface Storage {
 }
 
 interface Env {
+  /**
+   * Comma-separated route IDs (the owner device IDs) allowed to start a route. Unset allows none, so a
+   * deployed relay cannot be filled with routes by strangers; each route is a Durable Object that costs money.
+   */
+  ROUTES?: string;
   RELAY: {
     idFromName(name: string): unknown;
     get(id: unknown): { fetch(request: Request): Promise<Response> };
@@ -134,6 +139,8 @@ export default {
       const packet = await readPacket(request);
       if (!packet) return invalid();
       const route = packet.kind === 'send' ? packet.envelope.route : packet.route;
+      if ('command' in packet && packet.command.kind === 'init' &&
+          !(env.ROUTES ?? '').split(',').map(id => id.trim()).includes(route)) return response({ error: 'route not allowed' }, 403);
       return await env.RELAY.get(env.RELAY.idFromName(route)).fetch(new Request(fixedPath, {
         method: 'POST', body: JSON.stringify(packet),
       }));

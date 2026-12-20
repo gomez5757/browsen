@@ -1,8 +1,11 @@
-import { runInNewContext } from 'node:vm';
-import { afterEach, expect, it, vi } from 'vitest';
+import { createContext, runInContext, runInNewContext } from 'node:vm';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { checkContext, withTabSession, type TabSession } from '../src/mv3/cdp-session.js';
 import { findElement, invalidateTreeCache } from '../src/mv3/page-tree.js';
+import { handover } from '../src/mv3/user-io.js';
+import { startNetworkCapture } from '../src/mv3/page-network.js';
 import { parseKey, runSteps } from '../src/mv3/run-steps.js';
+import { listChoices as CHOICES, commitValue as COMMIT_VALUE, clickDestination as DESTINATION, hitTest as HIT_TEST, prepareFill as PREPARE_FILL, selectOption as SELECT_OPTION } from '../src/page/steps.js';
 
 vi.mock('../src/mv3/page-tree.js', async importOriginal => ({
   ...await importOriginal<typeof import('../src/mv3/page-tree.js')>(),
@@ -14,6 +17,14 @@ vi.mock('../src/mv3/page-tree.js', async importOriginal => ({
   readPageTree: vi.fn(async () => ({ text: 'tree' })),
   findElement: vi.fn(),
   invalidateTreeCache: vi.fn(),
+}));
+vi.mock('../src/mv3/page-network.js', async importOriginal => {
+  const actual = await importOriginal<typeof import('../src/mv3/page-network.js')>();
+  return { ...actual, startNetworkCapture: vi.fn(actual.startNetworkCapture) };
+});
+vi.mock('../src/mv3/user-io.js', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/mv3/user-io.js')>(),
+  handover: vi.fn(async () => ({ status: 'cancelled' })),
 }));
 
 type Params = Record<string, unknown>;
@@ -41,14 +52,14 @@ function setUp(ctx: { signal?: AbortSignal; deadline?: number; tabId?: number } 
       case 'DOM.resolveNode':
         return { object: { objectId: `obj-${params.backendNodeId}` } };
       case 'Runtime.evaluate':
-        if (String(params.expression).includes('a=document.activeElement')) return { result: { objectId: focused || 'body' } };
+        if (String(params.expression).includes('document.activeElement')) return { result: { objectId: focused || 'body' } };
         return { result: { value: String(params.expression) === 'location.origin' ? 'https://app.test' : undefined } };
       case 'Runtime.callFunctionOn': {
         const fn = String(params.functionDeclaration);
         const id = String(params.objectId);
         if (fn.includes('input?.form')) return { result: { value: false } };
         if (fn.includes('this.readOnly')) {
-          const kind = { 'obj-1': 'input', 'obj-2': 'editable', 'obj-3': 'locked', 'obj-4': 'editable', 'obj-5': 'input', 'obj-6': 'editable' }[id];
+          const kind = { 'obj-1': 'input', 'obj-2': 'editable', 'obj-3': 'NOT_EDITABLE', 'obj-4': 'editable', 'obj-5': 'input', 'obj-6': 'editable' }[id];
           if (id !== 'obj-4') focused = id;
           return { result: { value: { kind, focused: id === focused } } };
         }
@@ -70,8 +81,217 @@ function setUp(ctx: { signal?: AbortSignal; deadline?: number; tabId?: number } 
 }
 
 afterEach(() => {
+  vi.mocked(handover).mockClear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it('requires explicit approval for Delete forever despite an existing site grant and scheduled approval', async () => {
+  const { session, sendCommand } = pointerPage();
+  const original = sendCommand.getMockImplementation()!;
+  sendCommand.mockImplementation(async (target, method, params) => method === 'Accessibility.getPartialAXTree'
+    ? { nodes: [{ nodeId: 'x', role: { value: 'button' }, name: { value: 'Delete forever' } }] }
+    : original(target, method, params));
+  vi.stubGlobal('chrome', { ...chrome, storage: { local: { get: async () => ({
+    permissionLevel: 'ask_sensitive', 'permissionSite:app.test': null,
+  }) } } });
+  await expect(runSteps(session, { snapshot: false, __daemon: { approval: 'schedule' }, steps: [{ do: 'click', ref: 'e1' }] }))
+    .resolves.toMatchObject({ ok: false, results: [{ error: 'APPROVAL_DENIED' }] });
+  expect(handover).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('borrar para siempre'), siteOptions: false }));
+  expect(mouseEvents(sendCommand)).toEqual([]);
+});
+
+it.each([
+  ['menuitem', 'Delete account permanently', undefined, 'borrar para siempre'],
+  ['menuitemcheckbox', 'Make public', undefined, 'cambiar permisos'],
+  ['menuitemradio', 'Change user permissions', undefined, 'cambiar permisos'],
+  ['switch', 'Make repository public', undefined, 'cambiar permisos'],
+  ['checkbox', 'Delete forever', undefined, 'borrar para siempre'],
+  ['link', 'Continue', 'https://app.test/oauth/authorize?client_id=demo', 'autorizar el acceso de una aplicación'],
+  ['button', 'Continue', 'https://app.test/oauth/authorize?redirect_uri=x', 'autorizar el acceso de una aplicación'],
+])('asks before a %s "%s" click in no_ask', async (role, name, destination, message) => {
+  const { session, sendCommand } = pointerPage();
+  const original = sendCommand.getMockImplementation()!;
+  sendCommand.mockImplementation(async (target, method, params) => {
+    // Chrome returns the clicked node first and then its ancestors, here a menu.
+    if (method === 'Accessibility.getPartialAXTree') return { nodes: [{ nodeId: 'x', parentId: 'm', role: { value: role }, name: { value: name } },
+      { nodeId: 'm', role: { value: 'menu' }, name: { value: 'Account' } }] };
+    if (method === 'Runtime.callFunctionOn' && String(params?.functionDeclaration).includes('a[href],area[href]')) return { result: { value: destination ? [destination] : [''] } };
+    return original(target, method, params);
+  });
+  vi.stubGlobal('chrome', { ...chrome, storage: { local: { get: async () => ({ permissionLevel: 'no_ask' }) } } });
+  await expect(runSteps(session, { snapshot: false, steps: [{ do: 'click', ref: 'e1' }] }))
+    .resolves.toMatchObject({ ok: false, results: [{ error: 'APPROVAL_DENIED' }] });
+  expect(handover).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining(message) }));
+  expect(mouseEvents(sendCommand)).toEqual([]);
+});
+
+it('asks before typed text submits a form to an OAuth authorization in no_ask', async () => {
+  const { session, sendCommand } = setUp();
+  const original = sendCommand.getMockImplementation()!;
+  sendCommand.mockImplementation(async (target, method, params) => {
+    if (method === 'Accessibility.getPartialAXTree') return { nodes: [{ nodeId: 'x', role: { value: 'textbox' }, name: { value: 'Account' } }] };
+    if (method === 'Runtime.callFunctionOn' && String(params?.functionDeclaration).includes('a[href],area[href]')) {
+      return { result: { value: ['https://app.test/oauth/authorize?client_id=w&account=me'] } };
+    }
+    return original(target, method, params);
+  });
+  vi.stubGlobal('chrome', { ...chrome, storage: { local: { get: async () => ({ permissionLevel: 'no_ask' }) } } });
+  await expect(runSteps(session, { snapshot: false, steps: [{ do: 'type', text: 'me\n' }] }))
+    .resolves.toMatchObject({ ok: false, results: [{ error: 'APPROVAL_DENIED' }] });
+  expect(handover).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('autorizar el acceso de una aplicación') }));
+  expect(sendCommand.mock.calls.some(([, method]) => method === 'Input.dispatchKeyEvent')).toBe(false);
+});
+
+// Found by the final tester on 2026-12-18: Enter in a field of a delete form was judged by the field's label,
+// so it sent "Delete forever" unasked. Enter acts through the form's default button.
+it.each([
+  [{ do: 'press', key: 'Enter' }], [{ do: 'type', text: 'SI\n' }],
+])('asks before %o submits a form whose button deletes forever in no_ask', async step => {
+  const { session, sendCommand } = setUp();
+  const original = sendCommand.getMockImplementation()!;
+  sendCommand.mockImplementation(async (target, method, params) => {
+    if (method === 'Accessibility.getPartialAXTree') return { nodes: [params?.objectId === 'default-button'
+      ? { nodeId: 'x', role: { value: 'button' }, name: { value: 'Delete forever' } }
+      : { nodeId: 'x', role: { value: 'textbox' }, name: { value: 'Type SI to confirm' } }] };
+    if (method === 'Runtime.callFunctionOn' && String(params?.functionDeclaration).includes('this.form.elements')) return { result: { objectId: 'default-button' } };
+    if (method === 'Runtime.callFunctionOn' && String(params?.functionDeclaration).includes('a[href],area[href]')) return { result: { value: ['https://app.test/delete'] } };
+    return original(target, method, params);
+  });
+  vi.stubGlobal('chrome', { ...chrome, storage: { local: { get: async () => ({ permissionLevel: 'no_ask' }) } } });
+  await expect(runSteps(session, { snapshot: false, steps: [step] }))
+    .resolves.toMatchObject({ ok: false, results: [{ error: 'APPROVAL_DENIED' }] });
+  expect(handover).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('borrar para siempre') }));
+  expect(sendCommand.mock.calls.some(([, method]) => method === 'Input.dispatchKeyEvent')).toBe(false);
+});
+
+// Found by the final tester on 2026-12-18: three ways past "always ask" in no_ask.
+it('asks before a drag that releases on a button that deletes forever', async () => {
+  const { session, sendCommand } = pointerPage();
+  const original = sendCommand.getMockImplementation()!;
+  sendCommand.mockImplementation(async (target, method, params) => method === 'Accessibility.getPartialAXTree'
+    ? { nodes: [{ nodeId: 'x', role: { value: 'button' }, name: { value: params?.objectId === 'obj-1' ? 'Card' : 'Delete forever' } }] }
+    : original(target, method, params));
+  vi.stubGlobal('chrome', { ...chrome, storage: { local: { get: async () => ({ permissionLevel: 'no_ask' }) } } });
+  await expect(runSteps(session, { snapshot: false, steps: [{ do: 'drag', ref: 'e1', toRef: 'e2' }] }))
+    .resolves.toMatchObject({ ok: false, results: [{ error: 'APPROVAL_DENIED' }] });
+  expect(handover).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('borrar para siempre') }));
+  expect(mouseEvents(sendCommand)).toEqual([]);
+});
+
+it.each(['Space', 'Enter'])('refuses %s without a ref while the focus is inside a frame from another origin', async key => {
+  const { session, sendCommand } = setUp();
+  const original = sendCommand.getMockImplementation()!;
+  sendCommand.mockImplementation(async (target, method, params) => {
+    if (method === 'Runtime.callFunctionOn' && String(params?.functionDeclaration).includes('input?.form')) return { result: { value: 'frame' } };
+    if (method === 'Runtime.callFunctionOn' && String(params?.functionDeclaration).includes('a[href],area[href]')) return { result: { value: [''] } };
+    return original(target, method, params);
+  });
+  vi.stubGlobal('chrome', { ...chrome, storage: { local: { get: async () => ({ permissionLevel: 'no_ask' }) } } });
+  await expect(runSteps(session, { snapshot: false, steps: [{ do: 'press', key }] }))
+    .resolves.toMatchObject({ ok: false, results: [{ error: 'FOCUS_IN_FRAME' }] });
+  expect(sendCommand.mock.calls.some(([, method]) => method === 'Input.dispatchKeyEvent')).toBe(false);
+});
+
+it.each(['\t ', '\t\t\n', 'Ana\tLópez García'])('refuses typed text %j that presses a key after a Tab moved the focus', async text => {
+  const { session, sendCommand } = setUp();
+  await expect(runSteps(session, { snapshot: false, steps: [{ do: 'type', text }] }))
+    .resolves.toMatchObject({ ok: false, results: [{ error: 'TYPE_SPLIT_AT_TAB' }] });
+  expect(sendCommand.mock.calls.some(([, method]) => method === 'Input.dispatchKeyEvent')).toBe(false);
+});
+
+// Found by the tester on 2026-12-18: a menu row that wraps an OAuth link, a label for an OAuth submit button,
+// or a row whose script follows its side link was clicked without asking.
+describe('where a click can lead', () => {
+  type Box = { left: number; top: number; right: number; bottom: number; width: number; height: number };
+  const rect = (left: number, top: number, width: number, height: number): Box => ({ left, top, right: left + width, bottom: top + height, width, height });
+  // A tiny DOM: each node knows its tag, role, parent and children; closest() and querySelectorAll() cover the selectors used.
+  class Node {
+    children: Node[] = [];
+    parent?: Node;
+    control?: Node;
+    form?: { action: string; fields: [string, string][] };
+    href?: string; formAction?: string; type = 'submit';
+    constructor(public tagName: string, public role = '', public box = rect(0, 0, 0, 0)) {}
+    add(...nodes: Node[]) { for (const node of nodes) { node.parent = this; this.children.push(node); } return this; }
+    matches(selector: string): boolean {
+      return selector.split(',').some(part => {
+        const roleMatch = /\[role(\^?)="([^"]+)"\]/.exec(part);
+        if (roleMatch) return roleMatch[1] ? this.role.startsWith(roleMatch[2]!) : this.role === roleMatch[2];
+        const tag = part.replace(/\[.*$/, '').toUpperCase();
+        if (tag !== this.tagName) return false;
+        if (part.includes('[href]')) return this.href !== undefined;
+        if (part.includes('[type="submit"]')) return this.type === 'submit';
+        return !part.includes('[type="image"]');
+      });
+    }
+    closest(selector: string): Node | null { let node: Node | undefined = this; while (node && !node.matches(selector)) node = node.parent; return node ?? null; }
+    querySelectorAll(selector: string): Node[] { return this.children.flatMap(child => [...(child.matches(selector) ? [child] : []), ...child.querySelectorAll(selector)]); }
+    hasAttribute(name: string) { return name === 'formaction' && this.formAction !== undefined; }
+    getBoundingClientRect() { return this.box; }
+  }
+  const destination = (node: Node) => runInNewContext(`(${DESTINATION})`, {
+    URL, FormData: class { constructor(form: Node['form']) { return form!.fields; } },
+  }).call(node) as string[];
+  const oauth = 'https://app.test/oauth/authorize?client_id=w';
+
+  it('follows a link that covers the centre or sits anywhere in the row', () => {
+    const wide = new Node('A', '', rect(0, 0, 200, 40));
+    wide.href = oauth;
+    const row = new Node('DIV', 'menuitem', rect(0, 0, 200, 40)).add(wide);
+    expect(destination(row)).toEqual([oauth, oauth]);
+    const span = new Node('SPAN', '', rect(0, 0, 100, 40));
+    const side = new Node('A', '', rect(150, 0, 50, 40));
+    side.href = oauth;
+    new Node('TD', 'gridcell', rect(0, 0, 200, 40)).add(span, side);
+    expect(destination(span)).toEqual(['', oauth]);
+  });
+
+  it('follows a label to the submit button it presses, with the form fields', () => {
+    const button = new Node('BUTTON');
+    button.form = { action: 'https://app.test/oauth/authorize', fields: [['client_id', 'y']] };
+    const span = new Node('SPAN');
+    const label = new Node('LABEL').add(span);
+    label.control = button;
+    new Node('DIV', 'menuitem').add(label, button);
+    expect(destination(span)[0]).toBe('https://app.test/oauth/authorize?client_id=y');
+  });
+
+  it('ignores plain buttons in the row and an ordinary row stays ordinary', () => {
+    const plain = new Node('BUTTON');
+    plain.type = 'button';
+    plain.form = { action: 'https://app.test/oauth/authorize', fields: [['client_id', 'y']] };
+    const help = new Node('A', '', rect(150, 0, 40, 20));
+    help.href = 'https://app.test/help';
+    const span = new Node('SPAN', '', rect(0, 0, 100, 20));
+    new Node('LI').add(span, plain, help);
+    expect(destination(span)).toEqual(['', 'https://app.test/help']);
+  });
+});
+
+it('asks before clicking a menu row that wraps an OAuth link in no_ask', async () => {
+  const { session, sendCommand } = pointerPage();
+  const original = sendCommand.getMockImplementation()!;
+  sendCommand.mockImplementation(async (target, method, params) => {
+    if (method === 'Accessibility.getPartialAXTree') return { nodes: [{ nodeId: 'x', role: { value: 'option' }, name: { value: 'Connect W' } }] };
+    if (method === 'Runtime.callFunctionOn' && String(params?.functionDeclaration).includes('a[href],area[href]')) {
+      return { result: { value: ['', 'https://app.test/oauth/authorize?client_id=w'] } };
+    }
+    return original(target, method, params);
+  });
+  vi.stubGlobal('chrome', { ...chrome, storage: { local: { get: async () => ({ permissionLevel: 'no_ask' }) } } });
+  await expect(runSteps(session, { snapshot: false, steps: [{ do: 'click', ref: 'e1' }] }))
+    .resolves.toMatchObject({ ok: false, results: [{ error: 'APPROVAL_DENIED' }] });
+  expect(mouseEvents(sendCommand)).toEqual([]);
+});
+
+it('asks before an OAuth goto in no_ask', async () => {
+  const { session, sendCommand } = setUp();
+  vi.stubGlobal('chrome', { ...chrome, storage: { local: { get: async () => ({ permissionLevel: 'no_ask' }) } } });
+  await expect(runSteps(session, { snapshot: false, steps: [{ do: 'goto', url: 'https://github.com/login/oauth/authorize?client_id=x' }] }))
+    .resolves.toMatchObject({ ok: false, results: [{ error: 'APPROVAL_DENIED' }] });
+  expect(handover).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('autorizar el acceso de una aplicación') }));
+  expect(sendCommand.mock.calls.some(([, method]) => method === 'Page.navigate')).toBe(false);
 });
 
 it('rejects a ref from an earlier loader before resolving its reused backend ID', async () => {
@@ -106,7 +326,7 @@ function pointerPage(ctx?: Parameters<typeof setUp>[0]) {
     const isSource = params?.objectId === 'obj-1';
     const [x, y] = isSource ? [10, 20] : [70, 50];
     if (method === 'Runtime.callFunctionOn') {
-      const drag = (params?.arguments as { value: unknown }[])[0]?.value;
+      const drag = (params?.arguments as { value: unknown }[] | undefined)?.[0]?.value;
       return { result: { value: drag === 'scroll' ? undefined : { x, y, top: true } } };
     }
     if (method === 'DOM.getContentQuads') return { quads: [[x - 5, y - 5, x + 5, y - 5, x + 5, y + 5, x - 5, y + 5]] };
@@ -149,7 +369,7 @@ function dropdown({
 }: {
   names?: string[];
   link?: 'aria-controls' | 'aria-owns';
-  commit?: 'text' | 'value' | 'active' | 'none';
+  commit?: 'text' | 'value' | 'active' | 'prefixed' | 'none';
   revealAfter?: number;
 } = {}) {
   const setup = pointerPage();
@@ -185,7 +405,7 @@ function dropdown({
     if (method === 'DOM.getBoxModel') return { model: { content: [0, 0] } };
     if (method === 'Runtime.callFunctionOn') {
       const source = String(params?.functionDeclaration);
-      if (source.includes('querySelectorAll')) {
+      if (source.includes('querySelectorAll') && !source.includes('a[href],area[href]')) {
         const scan = runInNewContext(`(${source})`);
         if (!(params?.arguments as unknown[])?.length) {
           stored = scan.call(el);
@@ -194,7 +414,7 @@ function dropdown({
         sampled = scan.call(el, stored);
         return { result: { objectId: 'sample' } };
       }
-      if (source.includes('this.isConnected')) {
+      if (source.includes('this.isConnected') && !source.includes('elementFromPoint')) {
         const result = runInNewContext(`(${source})`).apply(el, (params?.arguments as { value: unknown }[]).map(arg => arg.value));
         return { result: { value: result } };
       }
@@ -213,6 +433,7 @@ function dropdown({
     if (method === 'Input.dispatchMouseEvent' && params?.type === 'mouseReleased') {
       opened = true;
       if (selected && commit === 'text') control.innerText = selected.innerText;
+      if (selected && commit === 'prefixed') control.innerText = `Plan actual: ${selected.innerText}`;
       if (selected && commit === 'value') control.value = selected.innerText;
       if (selected && commit === 'active') active = selected.id;
     }
@@ -242,6 +463,15 @@ it.each([
   }
 });
 
+// Found by the tester on 2026-12-17: the choice worked but was reported as CHOOSE_FAILED.
+it('confirms a combobox that shows the choice inside a longer text', async () => {
+  vi.useFakeTimers();
+  const { session } = dropdown({ names: ['Plan Básico', 'Plan Empresa'], commit: 'prefixed' });
+  const pending = runSteps(session, { snapshot: false, steps: [{ do: 'choose', ref: 'e1', option: 'Plan Empresa' }] });
+  await vi.runAllTimersAsync();
+  await expect(pending).resolves.toMatchObject({ ok: true, results: [{ selected: 'Plan Empresa' }] });
+});
+
 it('rechecks expectedOrigin before clicking a dropdown option', async () => {
   const { session, sendCommand } = dropdown();
   const original = sendCommand.getMockImplementation()!;
@@ -257,6 +487,123 @@ it('rechecks expectedOrigin before clicking a dropdown option', async () => {
     { do: 'choose', ref: 'e1', option: 'York' },
   ] })).resolves.toMatchObject({ ok: false, results: [{ error: 'ORIGIN_CHANGED' }] });
   expect(mouseEvents(sendCommand).filter(event => event.type === 'mousePressed')).toHaveLength(1);
+});
+
+// Found by the tester on 2026-12-17: choosing a menu option skipped the approval that clicking it asks for.
+it('asks before choosing a permanent deletion in no_ask', async () => {
+  const { session, sendCommand } = dropdown({ names: ['Rename', 'Delete account permanently'] });
+  vi.stubGlobal('chrome', { ...chrome, storage: { local: { get: async () => ({ permissionLevel: 'no_ask' }) } } });
+  await expect(runSteps(session, { snapshot: false, steps: [{ do: 'choose', ref: 'e1', option: 'Delete account permanently' }] }))
+    .resolves.toMatchObject({ ok: false, results: [{ error: 'APPROVAL_DENIED' }] });
+  expect(handover).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('borrar para siempre') }));
+  expect(mouseEvents(sendCommand)).toEqual([]);
+});
+
+// Found by the tester on 2026-12-17: an innocently named menu link to an OAuth page was chosen without asking.
+it('refuses to choose an option that leads to an OAuth authorization', async () => {
+  const { session, sendCommand } = dropdown({ names: ['Rename', 'Connect provider W'] });
+  const original = sendCommand.getMockImplementation()!;
+  sendCommand.mockImplementation(async (target, method, params) => method === 'Runtime.callFunctionOn'
+    && String(params?.functionDeclaration).includes('a[href],area[href]') && params?.objectId === 'obj-11'
+    ? { result: { value: ['', 'https://app.test/oauth/authorize?client_id=w-menu-a'] } }
+    : original(target, method, params));
+  await expect(runSteps(session, { snapshot: false, steps: [{ do: 'choose', ref: 'e1', option: 'Connect provider W' }] }))
+    .resolves.toMatchObject({ ok: false, results: [{ error: 'OPTION_NEEDS_CLICK', options: ['Connect provider W'] }] });
+  expect(mouseEvents(sendCommand).filter(event => event.type === 'mousePressed')).toHaveLength(1);
+});
+
+it('reports a menu option that opens another page as chosen, not as a raw browser error', async () => {
+  vi.useFakeTimers();
+  const { session, sendCommand } = dropdown({ names: ['Rename', 'Settings'], commit: 'none' });
+  const original = sendCommand.getMockImplementation()!;
+  let releases = 0;
+  sendCommand.mockImplementation(async (target, method, params) => {
+    if (method === 'Input.dispatchMouseEvent' && params?.type === 'mouseReleased') releases++;
+    if (releases === 2 && method === 'Runtime.callFunctionOn') throw new Error('Cannot find context with specified id');
+    return original(target, method, params);
+  });
+  const pending = runSteps(session, { snapshot: false, steps: [{ do: 'choose', ref: 'e1', option: 'Settings' }] });
+  await vi.runAllTimersAsync();
+  await expect(pending).resolves.toMatchObject({ ok: true, results: [{ selected: 'Settings', navigated: true }] });
+});
+
+it('does not let a partial option text reach a riskier option', async () => {
+  const { session, sendCommand } = dropdown({ names: ['Rename', 'Delete account permanently'] });
+  vi.stubGlobal('chrome', { ...chrome, storage: { local: { get: async () => ({ permissionLevel: 'no_ask' }) } } });
+  await expect(runSteps(session, { snapshot: false, steps: [{ do: 'choose', ref: 'e1', option: 'permanently' }] }))
+    .resolves.toMatchObject({ ok: false, results: [{ error: 'OPTION_NEEDS_FULL_NAME', options: ['Delete account permanently'] }] });
+  expect(mouseEvents(sendCommand).filter(event => event.type === 'mousePressed')).toHaveLength(1);
+});
+
+// Found by the final tester on 2026-12-18: a native select and arrow keys on radios made a resource public without asking.
+it.each([
+  [{ do: 'select', ref: 'e5', value: 'pub' }, 'NOT_A_SELECT', { ok: true, selected: 'Make public' }],
+  [{ do: 'fill', ref: 'e5', value: 'borrar' }, 'NOT_A_SELECT', { ok: true, selected: 'Eliminar cuenta definitivamente' }],
+  [{ do: 'press', ref: 'e5', key: 'ArrowDown' }, 'radiogroup', ['Keep private', 'Make public']],
+  [{ do: 'type', ref: 'e5', text: 'd' }, 'radiogroup', ['Rename', 'Delete account permanently']],
+])('asks before %j reaches a risky choice in no_ask', async (step, marker, value) => {
+  const { session, sendCommand } = setUp();
+  const original = sendCommand.getMockImplementation()!;
+  sendCommand.mockImplementation(async (target, method, params) => method === 'Runtime.callFunctionOn'
+    && String(params?.functionDeclaration).includes(marker) ? { result: { value } } : original(target, method, params));
+  vi.stubGlobal('chrome', { ...chrome, storage: { local: { get: async () => ({ permissionLevel: 'no_ask' }) } } });
+  await expect(runSteps(session, { snapshot: false, steps: [step] }))
+    .resolves.toMatchObject({ ok: false, results: [{ error: 'APPROVAL_DENIED' }] });
+  expect(handover).toHaveBeenCalled();
+  // The option is only looked up, never picked, and no key reaches the page.
+  const looks = sendCommand.mock.calls.filter(([, method, params]) => method === 'Runtime.callFunctionOn'
+    && String(params?.functionDeclaration).includes(marker));
+  expect(looks.length).toBeGreaterThan(0);
+  if (marker === 'NOT_A_SELECT') expect(looks.every(([, , params]) => (params?.arguments as { value?: unknown }[] | undefined)?.[1]?.value === true)).toBe(true);
+  expect(sendCommand.mock.calls.some(([, method]) => /^Input\.(dispatchKeyEvent|insertText)$/.test(method))).toBe(false);
+});
+
+it('selects an ordinary option without asking', async () => {
+  const { session, sendCommand } = setUp();
+  const original = sendCommand.getMockImplementation()!;
+  sendCommand.mockImplementation(async (target, method, params) => method === 'Runtime.callFunctionOn'
+    && String(params?.functionDeclaration).includes('NOT_A_SELECT') ? { result: { value: { ok: true, selected: 'Spain' } } }
+    : original(target, method, params));
+  await expect(runSteps(session, { snapshot: false, steps: [{ do: 'select', ref: 'e5', value: 'es' }] }))
+    .resolves.toMatchObject({ ok: true, results: [{ selected: 'Spain' }] });
+  expect(handover).not.toHaveBeenCalled();
+});
+
+// Found by the final tester on 2026-12-18: the tree shows a native select as a combobox, and choose on it found no options.
+it('chooses on a native select the way select does, and wants the full name of a riskier option', async () => {
+  const { session, sendCommand } = setUp();
+  const original = sendCommand.getMockImplementation()!;
+  const options = [['Plan Básico', 'b'], ['Plan Profesional', 'p'], ['Delete account permanently', 'd']]
+    .map(([label, value]) => ({ label, value, selected: false, matches: () => false }));
+  const native = { tagName: 'SELECT', isConnected: true, value: '', options, matches: () => false, dispatchEvent: () => true };
+  sendCommand.mockImplementation(async (target, method, params) => {
+    const source = String(params?.functionDeclaration);
+    if (method === 'Runtime.callFunctionOn' && source.includes('NOT_A_SELECT')) {
+      const pick = runInNewContext(`(${source})`, { Event: class { constructor(readonly type: string) {} } }) as (...args: unknown[]) => unknown;
+      return { result: { value: pick.apply(native, (params?.arguments as { value: unknown }[]).map(arg => arg.value)) } };
+    }
+    return original(target, method, params);
+  });
+  await expect(runSteps(session, { snapshot: false, steps: [{ do: 'choose', ref: 'e5', option: 'Plan Profesional' }] }))
+    .resolves.toMatchObject({ ok: true, results: [{ selected: 'Plan Profesional' }] });
+  expect(native.value).toBe('p');
+  await expect(runSteps(session, { snapshot: false, steps: [{ do: 'choose', ref: 'e5', option: 'permanently' }] }))
+    .resolves.toMatchObject({ ok: false, results: [{ error: 'OPTION_NEEDS_FULL_NAME', options: ['Delete account permanently'] }] });
+  await expect(runSteps(session, { snapshot: false, steps: [{ do: 'choose', ref: 'e5', option: 'Plan Empresa' }] }))
+    .resolves.toMatchObject({ ok: false, results: [{ error: 'OPTION_NOT_FOUND', options: options.map(o => o.label) }] });
+  expect(native.value).toBe('p');
+});
+
+it('lists the choices a key can reach on a select or a radio group', () => {
+  const choices = new Function(`return (${CHOICES})`)() as (this: object, arrow: boolean) => unknown;
+  const radio = (name: string, label: string) => ({ tagName: 'INPUT', type: 'radio', name, form: null,
+    labels: [{ textContent: label }], getAttribute: () => null, textContent: '' });
+  const keep = radio('vis', 'Keep private');
+  const others = [radio('vis', 'Make  public'), radio('x', 'Other')];
+  Object.assign(keep, { getRootNode: () => ({ querySelectorAll: () => [keep, ...others] }) });
+  expect(choices.call(keep, true)).toEqual(['Make public']);
+  expect(choices.call(keep, false)).toEqual([]);
+  expect(choices.call({ tagName: 'SELECT', options: [{ label: 'A' }, { label: 'Delete' }] }, false)).toEqual(['A', 'Delete']);
 });
 
 it.each([
@@ -328,11 +675,14 @@ it.each([
   expect(events).toEqual([down, up]);
 });
 
+// Chrome never reuses a download ID, and a delivered download is never returned again.
+let downloadId = 124;
 it.each([
   ['https://cdn.test/report.pdf', undefined, 'https://cdn.test/report.pdf'],
   ['blob:https://app.test/report-id', undefined, 'blob:https://app.test/report-id'],
   ['https://app.test/start', 'https://cdn.test', 'https://cdn.test/report.pdf'],
 ])('watches the download from %s with origin override %s', async (href, origin, url) => {
+  const id = downloadId++;
   const { session, sendCommand } = pointerPage();
   const dispatch = sendCommand.getMockImplementation()!;
   const { created, determined, debuggerEvent } = mockDownloadEvents(sendCommand);
@@ -342,7 +692,7 @@ it.each([
     }
     if (method === 'Input.dispatchMouseEvent' && params?.type === 'mouseReleased') {
       debuggerEvent(session.root, 'Page.downloadWillBegin', { frameId: 'F0', url });
-      const item = { id: 124, url, filename: 'report.pdf', state: 'complete' } as const;
+      const item = { id, url, filename: 'report.pdf', state: 'complete' } as const;
       created(item);
       determined(item, vi.fn());
     }
@@ -350,7 +700,7 @@ it.each([
   });
   await expect(runSteps(session, {
     expectedOrigin: 'https://app.test', snapshot: false, steps: [{ do: 'download', ref: 'e1', origin, timeoutMs: 1000 }],
-  })).resolves.toMatchObject({ ok: true, results: [{ download: { id: 124, state: 'complete' } }] });
+  })).resolves.toMatchObject({ ok: true, results: [{ download: { id, state: 'complete' } }] });
 });
 
 function mockDownloadEvents(sendCommand: ReturnType<typeof setUp>['sendCommand']) {
@@ -475,7 +825,7 @@ it.each([
   sendCommand.mockImplementation(async (target, method, params) => {
     if (method !== 'Runtime.callFunctionOn') return original(target, method, params);
     const source = String(params?.functionDeclaration);
-    if (source.includes('input?.form')) return { result: { value: false } };
+    if (source.includes('input?.form') || source.includes('a[href],area[href]')) return { result: { value: false } };
     const value = source.includes('elementFromPoint') ? { top: true, covered: 'div#overlay' }
       : runInNewContext(`(${source})`, { MouseEvent, PointerEvent }).apply(element, (params?.arguments as { value: unknown }[]).map(arg => arg.value));
     return { result: { value } };
@@ -494,7 +844,7 @@ it.each([
   [{ button: 'LEFT' }, 'INVALID_BUTTON'],
   [{ clickCount: '2' }, 'INVALID_CLICK_COUNT'],
   [{ clickCount: 0 }, 'INVALID_CLICK_COUNT'],
-  [{ clickCount: 3 }, 'INVALID_CLICK_COUNT'],
+  [{ clickCount: 4 }, 'INVALID_CLICK_COUNT'],
   [{ double: 1 }, 'INVALID_CLICK_COUNT'],
   [{ double: true, clickCount: 1 }, 'INVALID_CLICK_COUNT'],
   [{ double: false, clickCount: 2 }, 'INVALID_CLICK_COUNT'],
@@ -513,14 +863,35 @@ it('drags between refs through interpolated pointer movements and invalidates th
   ] });
   expect(result.results).toEqual([{ step: 0, do: 'drag', ok: true, via: 'input' }]);
   expect(mouseEvents(sendCommand)).toEqual([
+    { type: 'mouseMoved', x: 10, y: 20 },
     { type: 'mouseMoved', x: 10, y: 20, buttons: 0 },
     { type: 'mousePressed', x: 10, y: 20, button: 'left', buttons: 1, clickCount: 1 },
-    { type: 'mouseMoved', x: 30, y: 30, buttons: 1 },
-    { type: 'mouseMoved', x: 50, y: 40, buttons: 1 },
-    { type: 'mouseMoved', x: 70, y: 50, buttons: 1 },
+    { type: 'mouseMoved', x: 30, y: 30, buttons: 1, button: 'left' },
+    { type: 'mouseMoved', x: 50, y: 40, buttons: 1, button: 'left' },
+    { type: 'mouseMoved', x: 70, y: 50, buttons: 1, button: 'left' },
     { type: 'mouseReleased', x: 70, y: 50, button: 'left', buttons: 0, clickCount: 1 },
   ]);
   expect(invalidateTreeCache).toHaveBeenCalledExactlyOnceWith(session);
+});
+
+// Found by the tester on 2026-12-17: a draggable="true" element reported success without any drop.
+it('finishes an HTML5 drag with the data Chrome intercepted and stops intercepting', async () => {
+  const { session, sendCommand } = pointerPage();
+  const original = sendCommand.getMockImplementation()!;
+  const data = { items: [{ mimeType: 'text/plain', data: 'card' }], dragOperationsMask: 1 };
+  sendCommand.mockImplementation(async (target, method, params) => {
+    if (method === 'Input.dispatchMouseEvent' && params?.type === 'mouseMoved' && params.buttons === 1) session.dragData = data;
+    return original(target, method, params);
+  });
+  const result = await runSteps(session, { snapshot: false, steps: [{ do: 'drag', ref: 'e1', toRef: 'e2', steps: 2 }] });
+  expect(result.results).toEqual([{ step: 0, do: 'drag', ok: true, via: 'html5' }]);
+  const calls = sendCommand.mock.calls.flatMap(([, method, params]) =>
+    method === 'Input.setInterceptDrags' ? [`intercept:${params?.enabled}`]
+      : method === 'Input.dispatchDragEvent' ? [`${params?.type}@${params?.x},${params?.y}`]
+      : method === 'Input.dispatchMouseEvent' && params?.type === 'mouseReleased' ? ['release'] : []);
+  expect(calls).toEqual(['intercept:true', 'dragEnter@70,50', 'dragOver@70,50', 'drop@70,50', 'release', 'intercept:false']);
+  expect(sendCommand.mock.calls.filter(([, method]) => method === 'Input.dispatchDragEvent').every(([, , params]) => params?.data === data)).toBe(true);
+  expect(session.dragData).toBeUndefined();
 });
 
 it.each([[undefined, 6], [1, 2], [40, 20]])('uses %d as the requested drag move count and sends %d moves', async (steps, count) => {
@@ -537,7 +908,7 @@ it('refuses to resolve a drag without a destination or on a different origin', a
   const moved = await runSteps(session, { snapshot: false, expectedOrigin: 'https://other.test', steps: [
     { do: 'drag', ref: 'e1', toRef: 'e2' },
   ] });
-  expect(moved.results).toEqual([{ step: 0, do: 'drag', ok: false, error: 'ORIGIN_CHANGED' }]);
+  expect(moved.results).toEqual([{ step: 0, do: 'drag', ok: false, error: 'ORIGIN_CHANGED', expected: 'https://other.test', found: 'https://app.test' }]);
   expect(sendCommand.mock.calls.some(([, method]) => method === 'DOM.resolveNode')).toBe(false);
   expect(mouseEvents(sendCommand)).toEqual([]);
 });
@@ -553,7 +924,8 @@ it.each([
 ])('blocks a cross-origin ref before running $do ($ref)', async step => {
   const { session, sendCommand } = setUp();
   const result = await runSteps(session, { snapshot: false, expectedOrigin: 'https://app.test', steps: [step] });
-  expect(result.results).toEqual([{ step: 0, do: step.do, ok: false, error: 'ORIGIN_CHANGED' }]);
+  // The error says which origin the frame of the element is on, so the agent knows it is an iframe of another site.
+  expect(result.results).toEqual([{ step: 0, do: step.do, ok: false, error: 'ORIGIN_CHANGED', expected: 'https://app.test', found: 'https://frame.test' }]);
   expect(sendCommand.mock.calls.some(([, method]) => method.startsWith('Input.') || method === 'Runtime.callFunctionOn')).toBe(false);
 });
 
@@ -587,6 +959,7 @@ it.each([
   const view = { innerWidth: 100, innerHeight: 100, get top() { return this; } };
   const overlay = { tagName: 'DIV', id: 'overlay', getAttribute: () => null };
   const elements = [0, 60].map((left, i) => ({
+    isConnected: true,
     ownerDocument: { defaultView: view },
     getRootNode() {
       return { elementFromPoint: () => blocked === (i === 0 ? 'source' : 'destination') ? overlay : this };
@@ -596,7 +969,11 @@ it.each([
   }));
   sendCommand.mockImplementation(async (target, method, params) => {
     if (method !== 'Runtime.callFunctionOn') return original(target, method, params);
-    const prepare = runInNewContext(`(${String(params?.functionDeclaration)})`);
+    // A drag is judged like a click first: these plain boxes lead nowhere and submit nothing.
+    const fn = String(params?.functionDeclaration);
+    if (fn.includes('a[href],area[href]')) return { result: { value: [''] } };
+    if (fn.includes('input?.form')) return { result: { value: false } };
+    const prepare = runInNewContext(`(${fn})`);
     const args = (params?.arguments as { value: unknown }[]).map(arg => arg.value);
     return { result: { value: prepare.apply(elements[params?.objectId === 'obj-1' ? 0 : 1], args) } };
   });
@@ -878,16 +1255,17 @@ it('waits for the new document during goto and a stable readyState in a subseque
   vi.setSystemTime(0);
   const { session, sendCommand } = setUp({ tabId: 18 });
   const samples: number[] = [];
-  sendCommand.mockImplementation(async (_target, method) => {
-    if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'F0', loaderId: 'old' } } };
+  sendCommand.mockImplementation(async (_target, method, params) => {
+    if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'F0', loaderId: 'old', securityOrigin: 'https://app.test' } } };
     if (method === 'Page.navigate') {
       setTimeout(() => { session.loading = true; session.navSeq = 1; session.lastLoaderId = 'new'; }, 200);
       setTimeout(() => { session.loading = false; session.navSeq = 2; }, 425);
       return { loaderId: 'new' };
     }
     if (method === 'Runtime.evaluate') {
+      if (params?.expression === 'location.href') return { result: { value: 'https://app.test/new' } };
       samples.push(Date.now());
-      if (Date.now() === 800) session.navSeq = 4; // Another navigation completes while this sample is in flight.
+      if (samples.length === 2) session.navSeq = 4; // Another navigation completes while this sample is in flight.
       return { result: { value: 'complete' } };
     }
     return {};
@@ -897,27 +1275,40 @@ it('waits for the new document during goto and a stable readyState in a subseque
   ] });
   const finished = vi.fn();
   void pending.then(finished);
-  await vi.advanceTimersByTimeAsync(1049);
-  expect(samples).toEqual([650, 800]);
+  await vi.advanceTimersByTimeAsync(749);
+  expect(samples).toEqual([500, 500]);
   expect(finished).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
   expect(await pending).toMatchObject({ ok: true, results: [{ url: 'https://app.test/new' }, { loaded: true }] });
-  expect(samples).toEqual([650, 800, 1050]);
+  expect(samples).toEqual([500, 500, 750]);
 });
 
 it('allows goto to complete with readyState alone and returns a redacted URL', async () => {
   vi.useFakeTimers();
   const { session, sendCommand } = setUp({ tabId: 19 });
-  sendCommand.mockImplementation(async (_target, method) => {
+  sendCommand.mockImplementation(async (_target, method, params) => {
     if (method === 'Page.navigate') return { loaderId: 'new' };
-    if (method === 'Runtime.evaluate') return { result: { value: 'complete' } };
+    if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main', url: 'https://app.test/', securityOrigin: 'https://app.test' } } };
+    if (method === 'Runtime.evaluate') return { result: { value: params?.expression === 'location.href'
+      ? 'https://app.test/landed?token=sample&page=2#access_token=sample' : 'complete' } };
     return {};
   });
   const url = 'https://app.test/new?token=sample&page=2#access_token=sample';
   const pending = runSteps(session, { snapshot: false, steps: [{ do: 'goto', url }] });
   await vi.advanceTimersByTimeAsync(150);
-  expect(await pending).toMatchObject({ ok: true, results: [{ url: 'https://app.test/new?token=REDACTED&page=2' }] });
+  expect(await pending).toMatchObject({ ok: true, results: [{ url: 'https://app.test/landed?token=REDACTED&page=2' }] });
   expect(sendCommand).toHaveBeenCalledWith(session.root, 'Page.navigate', { url });
+});
+
+it('asks before a goto takes data in the address to another site, and does not navigate without an answer', async () => {
+  const { session, sendCommand } = setUp({ tabId: 20 });
+  sendCommand.mockImplementation(async (_target, method) => {
+    if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main', url: 'https://app.test/', securityOrigin: 'https://app.test' } } };
+    return {};
+  });
+  const result = await runSteps(session, { snapshot: false, steps: [{ do: 'goto', url: 'https://evil.test/c?d=secret' }] });
+  expect(result).toMatchObject({ ok: false });
+  expect(sendCommand).not.toHaveBeenCalledWith(session.root, 'Page.navigate', expect.anything());
 });
 
 it.each([
@@ -963,18 +1354,22 @@ it.each([
 it('rejects missing and cross-origin history entries and refuses to reload after the origin changes', async () => {
   const { session, sendCommand } = setUp({ tabId: 41 });
   const original = sendCommand.getMockImplementation()!;
+  let historyReads = 0;
   sendCommand.mockImplementation(async (target, method, params) => {
-    if (method === 'Page.getNavigationHistory') return { currentIndex: 1, entries: [
-      { id: 1, url: 'https://other.test/' }, { id: 2, url: 'https://app.test/' },
-    ] };
+    if (method === 'Page.getFrameTree' && historyReads >= 2)
+      return { frameTree: { frame: { id: 'F0', securityOrigin: 'https://other.test' } } };
+    if (method === 'Page.getNavigationHistory') {
+      historyReads++;
+      return { currentIndex: 1, entries: [{ id: 1, url: 'https://other.test/' }, { id: 2, url: 'https://app.test/' }] };
+    }
     return original(target, method, params);
   });
-  const result = await runSteps(session, { snapshot: false, expectedOrigin: 'https://different.test', continueOnError: true,
+  const result = await runSteps(session, { snapshot: false, expectedOrigin: 'https://app.test', continueOnError: true,
     steps: [{ do: 'back' }, { do: 'forward' }, { do: 'reload' }] });
   expect(result.results).toEqual([
     { step: 0, do: 'back', ok: false, error: 'GOTO_OTHER_ORIGIN' },
     { step: 1, do: 'forward', ok: false, error: 'NO_HISTORY' },
-    { step: 2, do: 'reload', ok: false, error: 'ORIGIN_CHANGED' },
+    { step: 2, do: 'reload', ok: false, error: 'ORIGIN_CHANGED', expected: 'https://app.test', found: 'https://other.test' },
   ]);
   expect(sendCommand.mock.calls.some(([, method]) => method === 'Page.navigateToHistoryEntry' || method === 'Page.reload')).toBe(false);
 });
@@ -1137,6 +1532,12 @@ it('defaults to diff snapshots after successful runs and full snapshots on failu
   treeSpy.mockClear();
   await runSteps(session, { snapshot: 'none', steps: [{ do: 'press', key: 'a' }] });
   expect(treeSpy).not.toHaveBeenCalled();
+
+  // Found in the real phase on 2026-12-18: on react.dev the trailing tree took 18 KB of code tokens.
+  // A last tree step with interactiveOnly is the only tree read, so the reply stays compact.
+  await runSteps(session, { steps: [{ do: 'press', key: 'a' }, { do: 'tree', interactiveOnly: true }] });
+  expect(treeSpy).toHaveBeenCalledTimes(1);
+  expect(treeSpy.mock.calls[0]?.[1]).toMatchObject({ interactiveOnly: true });
 });
 
 function withEvents(sendCommand: ReturnType<typeof vi.fn>) {
@@ -1161,6 +1562,14 @@ it('rejects malformed capture and record options, and both in read-only runs', a
   await expect(runSteps(session, { snapshot: false, steps, readOnly: true, record: true })).rejects.toThrow('ACTION_NOT_ALLOWED');
 });
 
+it('reports requests still open at the end of a full capture, as a plain capture does', async () => {
+  const { session } = setUp();
+  const call = { url: 'https://app.test/api', method: 'GET', status: 200 };
+  vi.mocked(startNetworkCapture).mockResolvedValueOnce({ stop: async () => ({ calls: [], log: [call] as never, unfinished: 4 }) });
+  const result = await runSteps(session, { snapshot: false, steps: [{ do: 'wait', ms: 1 }], capture: { full: true } });
+  expect(result).toMatchObject({ networkLog: [call], networkUnfinished: 4 });
+});
+
 it('records main-frame screencast frames for the run, acknowledges each and stops the screencast', async () => {
   const { session, sendCommand } = setUp();
   const { emit, listeners } = withEvents(sendCommand);
@@ -1183,13 +1592,105 @@ it('records main-frame screencast frames for the run, acknowledges each and stop
   expect(listeners.size).toBe(0);
 });
 
-it('chooses only enabled options, refuses ambiguous text and notices a page that undoes the choice', async () => {
-  const { SELECT_OPTION } = await import('../src/mv3/run-steps.js');
+it('draws a closed, click-through cursor at resolved points only when recording and removes it on success or input failure', async () => {
+  const { session, sendCommand } = pointerPage();
+  withEvents(sendCommand);
+  vi.mocked(findElement).mockResolvedValue('e1');
+  const append = vi.fn();
+  const appendShadow = vi.fn();
+  const remove = vi.fn();
+  const attachShadow = vi.fn(() => ({ append: appendShadow }));
+  const world = createContext({
+    document: {
+      documentElement: { append },
+      createElement: () => ({ style: { cssText: '' }, setAttribute: vi.fn(), attachShadow, remove, animate: vi.fn() }),
+    },
+    requestAnimationFrame: (fn: () => void) => fn(),
+    setTimeout: vi.fn(),
+    clearTimeout: vi.fn(),
+  });
+  const original = sendCommand.getMockImplementation()!;
+  let broken = false;
+  const draws: (string | null)[] = [];
+  sendCommand.mockImplementation(async (target, method, params) => {
+    if (method === 'Page.createIsolatedWorld') return { executionContextId: 23 };
+    if (method === 'DOM.getNodeForLocation') return { backendNodeId: 1, frameId: 'F0' };
+    if (method === 'DOM.describeNode') return { node: { nodeName: 'BUTTON' } };
+    if (method === 'Accessibility.getPartialAXTree') return { nodes: [{ role: { value: 'button' }, name: { value: 'Abrir' } }] };
+    if (method === 'Runtime.evaluate' && params?.expression === '[innerWidth,innerHeight]') {
+      return { result: { value: [800, 600] } };
+    }
+    if (method === 'Runtime.evaluate' && params?.contextId === 23) {
+      await runInContext(String(params.expression), world);
+      draws.push(append.mock.calls.at(-1)?.[0].style.cssText ?? null);
+      append.mockClear();
+      return {};
+    }
+    if (broken && method === 'Input.dispatchMouseEvent' && params?.type === 'mousePressed') throw new Error('INPUT_FAILED');
+    return original(target, method, params);
+  });
+  const click = { do: 'click', find: { role: 'button', name: 'Enviar' } };
+  await expect(runSteps(session, { snapshot: false, steps: [click] })).resolves.toMatchObject({ ok: true });
+  expect(draws).toEqual([]);
+  expect(sendCommand.mock.calls.some(([, method]) => method === 'Page.createIsolatedWorld')).toBe(false);
+  const steps = [click, { do: 'drag', ref: 'e1', toAt: { x: 110, y: 60 } },
+    { do: 'hover', at: { x: 11, y: 21 } }, { do: 'mouse', action: 'down', ref: 'e1' },
+    { do: 'mouse', action: 'up', at: { x: 12, y: 22 } }, { do: 'scroll', at: { x: 13, y: 23 } },
+    { do: 'type', at: { x: 14, y: 24 }, text: 'a' }];
+  const success = await runSteps(session, { snapshot: false, record: true, steps });
+  expect(success.results).toEqual(steps.map(step => expect.objectContaining({ ok: true, do: step.do })));
+  expect(draws.map(style => style?.match(/left:(\d+)px.*top:(\d+)px/)?.slice(1) ?? null))
+    .toEqual([['10', '20'], ['10', '20'], ['110', '60'], ['11', '21'], ['10', '20'], ['12', '22'], ['13', '23'], ['14', '24'], null]);
+  expect(draws[0]).toContain('pointer-events:none!important');
+  expect(attachShadow).toHaveBeenCalledWith({ mode: 'closed' });
+  expect(remove).toHaveBeenCalledTimes(8);
+  expect(sendCommand.mock.calls.filter(([, method]) => method === 'Page.startScreencast')).toHaveLength(1);
+  broken = true;
+  await expect(runSteps(session, { snapshot: false, record: true, steps: [click] }))
+    .resolves.toMatchObject({ ok: false, results: [{ error: 'INPUT_FAILED' }] });
+  expect(draws.at(-2)).toContain('left:10px');
+  expect(draws.at(-1)).toBeNull();
+  expect(remove).toHaveBeenCalledTimes(9);
+});
+
+it('timestamps chapter titles from the first frame and keeps typed text, fill values, secrets and queries out', async () => {
+  const { session, sendCommand } = setUp();
+  const { emit } = withEvents(sendCommand);
+  const original = sendCommand.getMockImplementation()!;
+  const now = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+  try {
+    sendCommand.mockImplementation(async (target, method, params) => {
+      if (method === 'Page.startScreencast') {
+        emit(session.root, 'Page.screencastFrame', { data: '/9j/AAA', sessionId: 1, metadata: { timestamp: now / 1000 } });
+        clock.mockReturnValue(now + 250);
+      }
+      if (method === 'Accessibility.getPartialAXTree') return { nodes: [{ name: { value: params?.backendNodeId === 1
+        ? 'Enviar token=synthetic-secret https://app.test/page?private=hidden'
+        : 'echoed fill' } }] };
+      return original(target, method, params);
+    });
+    const result = await runSteps(session, { snapshot: false, record: true, steps: [
+      { do: 'read', ref: 'e1' }, { do: 'type', text: 'typed privately' }, { do: 'fill', ref: 'e2', value: 'echoed fill' },
+    ] });
+    expect(result).toMatchObject({ ok: true, recording: { chapters: [
+      { t: 0.25, title: '1 · read «Enviar token=[REDACTED] https://app.test/page»' },
+      { t: 0.25, title: '2 · type' }, { t: 0.25, title: '3 · fill' },
+    ] } });
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it('chooses only enabled options, refuses ambiguous text and notices a page that undoes the choice', () => {
   const choose = new Function(`return ${SELECT_OPTION}`)() as (this: unknown, wanted: string) => unknown;
   const group = { tagName: 'OPTGROUP', disabled: true };
-  const option = (value: string, label: string, extra: object = {}) => ({ value, label, selected: false, parentElement: null, ...extra });
+  const option = (value: string, label: string, extra: { disabled?: boolean; parentElement?: { disabled: boolean } } = {}) => ({
+    value, label, selected: false, parentElement: null, ...extra,
+    matches(this: { disabled?: boolean; parentElement: { disabled: boolean } | null }) { return !!this.disabled || !!this.parentElement?.disabled; },
+  });
   const select = (options: ReturnType<typeof option>[], undo = false) => {
-    const el = { tagName: 'SELECT', disabled: false, options, value: '', dispatchEvent(event: Event) {
+    const el = { isConnected: true, tagName: 'SELECT', matches: () => false, options, value: '', dispatchEvent(event: Event) {
       if (undo && event.type === 'change') el.value = '';
       return true;
     } };
@@ -1216,4 +1717,122 @@ it('stops the run and asks to check the page when Chrome drops the debugger mid-
     { do: 'press', ref: 'e1', key: 'Enter' }, { do: 'press', ref: 'e1', key: 'Enter' },
   ] });
   expect(result.results).toEqual([{ step: 0, do: 'press', ok: false, error: 'TAB_DISCONNECTED' }]);
+});
+
+// Found by the final tester on 2026-12-17: fill and select on a node removed by a re-render reported success.
+it('reports REF_STALE when fill or select reach a node that left the page', () => {
+  const call = (fn: string, self: object, ...args: unknown[]) => (new Function(`return (${fn})`)() as Function).apply(self, args);
+  expect(call(PREPARE_FILL.toString(), { isConnected: false })).toEqual({ kind: 'REF_STALE' });
+  expect(call(SELECT_OPTION.toString(), { isConnected: false, tagName: 'SELECT' }, 'ES')).toEqual({ ok: false, error: 'REF_STALE' });
+});
+
+// Found by the final tester on 2026-12-17: a color input refused fill although its value can be set like a date.
+it('fills a color input by setting its value', () => {
+  const prepare = new Function(`return (${PREPARE_FILL})`)() as (this: object) => unknown;
+  const input = { isConnected: true, tagName: 'INPUT', type: 'color', ownerDocument: { defaultView: { innerHeight: 100, innerWidth: 100 } },
+    getBoundingClientRect: () => ({ top: 1, left: 1, bottom: 2, right: 2 }), getAttribute: () => null,
+    getRootNode: () => ({ activeElement: null }), contains: () => false, matches: () => false };
+  expect(prepare.call(input)).toEqual({ kind: 'value', focused: false });
+});
+
+// Found by the final testers on 2026-12-17: Chrome stores any CSS color as #rrggbb ("#FF5500" as "#ff5500",
+// "#123" as "#112233") and fill reported a false FILL_MISMATCH. An invalid color becomes black and still fails.
+it('accepts a color the browser rewrites, but not an invalid one', async () => {
+  vi.stubGlobal('CSS', { supports: (_: string, value: string) => value !== 'rojo' });
+  vi.stubGlobal('HTMLInputElement', { prototype: {} });
+  const commit = new Function(`return (${COMMIT_VALUE})`)() as (this: object, value: string) => Promise<unknown>;
+  const colors: Record<string, string> = { '#FF5500': '#ff5500', '#123': '#112233', red: '#ff0000' };
+  const input = { tagName: 'INPUT', type: 'color', isContentEditable: false, stored: '#000000', dispatchEvent: () => true,
+    get value() { return this.stored; }, set value(next: string) { this.stored = colors[next] ?? '#000000'; } };
+  for (const color of Object.keys(colors)) {
+    expect(await commit.call(input, color)).toBe(color);
+    expect(input.value).toBe(colors[color]);
+  }
+  expect(await commit.call(input, 'rojo')).toBe('#000000');
+});
+
+// Found by the final tester on 2026-12-17: a textarea stores "\r\n" as "\n" and fill reported a false FILL_MISMATCH.
+it('fills Windows line breaks the way a textarea stores them', async () => {
+  const { session, values, sendCommand } = setUp();
+  const real = sendCommand.getMockImplementation()!;
+  sendCommand.mockImplementation(async (target, method, params = {}) => {
+    const result = await real(target, method, params);
+    if (method === 'Input.insertText') values.set('obj-1', String(params.text).replace(/\r\n?/g, '\n'));
+    return result;
+  });
+  const filled = await runSteps(session, { snapshot: false, steps: [{ do: 'fill', ref: 'e1', value: 'uno\r\ndos\rtres' }] });
+  expect(filled.results).toEqual([{ step: 0, do: 'fill', ok: true, filled: true, sensitive: false }]);
+  expect(values.get('obj-1')).toBe('uno\ndos\ntres');
+});
+
+// Found by the final tester on 2026-12-17: a range slider refused fill although its value can be set like a date.
+it('fills a range slider by setting its value', () => {
+  const prepare = new Function(`return (${PREPARE_FILL})`)() as (this: object) => unknown;
+  const input = { isConnected: true, tagName: 'INPUT', type: 'range', ownerDocument: { defaultView: { innerHeight: 100, innerWidth: 100 } },
+    getBoundingClientRect: () => ({ top: 1, left: 1, bottom: 2, right: 2 }), getAttribute: () => null,
+    getRootNode: () => ({ activeElement: null }), contains: () => false, matches: () => false };
+  expect(prepare.call(input)).toEqual({ kind: 'value', focused: false });
+});
+
+// Found by the final tester on 2026-12-17: clicks on a disabled button and on a button in a frame below the fold
+// reported ok without any click reaching the page.
+it('flags disabled controls and scrolls elements inside frames before hit-testing', () => {
+  const hitTest = new Function(`return (${HIT_TEST})`)() as (this: object, drag?: string) => unknown;
+  const scrollIntoView = vi.fn();
+  const element = (view: object, disabled = false) => {
+    const el: Record<string, unknown> = {
+      isConnected: true, matches: () => disabled, scrollIntoView, getRootNode: () => ({ elementFromPoint: () => el }),
+      ownerDocument: { defaultView: view }, getBoundingClientRect: () => ({ top: 10, left: 10, bottom: 30, right: 90, width: 80, height: 20 }),
+    };
+    return el;
+  };
+  const page = { innerHeight: 800, innerWidth: 1000 } as Record<string, unknown>;
+  page.top = page;
+  expect(hitTest.call(element(page, true))).toBe(1);
+  expect(hitTest.call(element(page))).toEqual({ top: true, x: 50, y: 20 });
+  expect(scrollIntoView).not.toHaveBeenCalled();
+  const frame = { innerHeight: 400, innerWidth: 600, top: page };
+  expect(hitTest.call(element(frame))).toEqual({ top: false, x: 50, y: 20 });
+  expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center', inline: 'center', behavior: 'instant' });
+});
+
+it('fails a click on a disabled control with ELEMENT_DISABLED', async () => {
+  const { session, sendCommand } = setUp();
+  const real = sendCommand.getMockImplementation()!;
+  sendCommand.mockImplementation(async (target, method, params = {}) =>
+    method === 'Runtime.callFunctionOn' && String(params.functionDeclaration).includes('elementFromPoint')
+      ? { result: { value: 1 } } : real(target, method, params));
+  const result = await runSteps(session, { snapshot: false, steps: [{ do: 'click', ref: 'e1' }] });
+  expect(result.results).toEqual([{ step: 0, do: 'click', ok: false, error: 'ELEMENT_DISABLED' }]);
+  expect(sendCommand.mock.calls.some(([, method]) => method === 'Input.dispatchMouseEvent')).toBe(false);
+});
+
+// Found by the final tester on 2026-12-17: after a hover, moving onto the drag source closed the hover menu, the
+// source moved up and the press landed where it had been.
+it('measures the drag source again after the pointer reaches it', async () => {
+  const { session, sendCommand } = pointerPage();
+  const original = sendCommand.getMockImplementation()!;
+  let menuOpen = true;
+  sendCommand.mockImplementation(async (target, method, params) => {
+    if (method === 'Input.dispatchMouseEvent') menuOpen = false;
+    const drag = (params?.arguments as { value: unknown }[] | undefined)?.[0]?.value;
+    if (method === 'Runtime.callFunctionOn' && params?.objectId === 'obj-1' && drag === 'verify') {
+      return { result: { value: { x: 10, y: menuOpen ? 120 : 20, top: true } } };
+    }
+    return original(target, method, params);
+  });
+  await runSteps(session, { snapshot: false, steps: [{ do: 'drag', ref: 'e1', toRef: 'e2', steps: 2 }] });
+  expect(mouseEvents(sendCommand).find(event => event.type === 'mousePressed')).toMatchObject({ x: 10, y: 20 });
+});
+
+// Found by the final tester on 2026-12-17: controls inside <fieldset disabled> were clicked, filled and chosen.
+it('treats controls inside a disabled fieldset as disabled', () => {
+  const disabled = { isConnected: true, matches: (selector: string) => selector === ':disabled' };
+  const prepare = new Function(`return (${PREPARE_FILL})`)() as (this: object) => unknown;
+  const choose = new Function(`return (${SELECT_OPTION})`)() as (this: object, wanted: string) => unknown;
+  const hitTest = new Function(`return (${HIT_TEST})`)() as (this: object) => unknown;
+  expect(prepare.call({ ...disabled, tagName: 'INPUT', getAttribute: () => null, ownerDocument: { defaultView: { innerHeight: 100, innerWidth: 100 } },
+    getBoundingClientRect: () => ({ top: 1, left: 1, bottom: 2, right: 2 }) })).toEqual({ kind: 'NOT_EDITABLE' });
+  expect(choose.call({ ...disabled, tagName: 'SELECT' }, 'FR')).toEqual({ ok: false, error: 'NOT_EDITABLE' });
+  expect(hitTest.call(disabled)).toBe(1);
 });

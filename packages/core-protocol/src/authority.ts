@@ -8,7 +8,7 @@ export { OriginSchema } from './common.js';
 export { LIVE_ACTIONS } from './live-actions.js';
 export type { LiveActionName } from './live-actions.js';
 
-export const BridgeRoleSchema = z.enum(['extension', 'cli']);
+export const BridgeRoleSchema = z.enum(['extension', 'cli', 'viewer']);
 export type BridgeRole = z.infer<typeof BridgeRoleSchema>;
 
 export const ClientMaxModeSchema = z.enum(['strict_read', 'interactive']);
@@ -43,24 +43,15 @@ const ActionVariants = [
   ownObject(z.strictObject({ kind: z.literal('send'), element: ElementRefSchema, recipient: IdSchema })),
   ownObject(z.strictObject({ kind: z.literal('oauth'), element: ElementRefSchema, recipient: IdSchema })),
   ownObject(z.strictObject({ kind: z.literal('sensitive_change'), element: ElementRefSchema, change: IdSchema })),
-  ownObject(z.strictObject({ kind: z.literal('network_summary') })),
+  ownObject(z.strictObject({ kind: z.literal('permanent_delete'), element: ElementRefSchema })),
 ] as const;
 export const ActionSchema = withOwnFields(z.discriminatedUnion('kind', ActionVariants), ['kind']);
 export type Action = z.infer<typeof ActionSchema>;
 export const ActionKindSchema = z.enum([
   'snapshot', 'click', 'fill', 'fill_pii', 'scroll', 'navigate', 'payment', 'send', 'oauth',
-  'sensitive_change', 'network_summary',
+  'sensitive_change', 'permanent_delete',
 ] as const satisfies readonly Action['kind'][]);
 export type ActionKind = z.infer<typeof ActionKindSchema>;
-
-export const PolicyRuleSchema = ownObject(z.strictObject({
-  id: IdSchema,
-  origin: OriginSchema,
-  mode: AuthorityModeSchema,
-  actions: withOwnFields(z.array(ActionKindSchema).min(1)),
-  effect: z.enum(['allow', 'deny', 'approval_required']),
-}));
-export type PolicyRule = z.infer<typeof PolicyRuleSchema>;
 
 export const DocumentTargetSchema = ownObject(z.strictObject({
   document: DocumentRefSchema,
@@ -79,10 +70,3 @@ export const ActionRequestSchema = ownObject(DocumentTargetSchema.extend({
 }).refine(({ action, document }) => actionMatchesDocument(action, document), 'Action refers to a different document'));
 export type ActionRequest = z.infer<typeof ActionRequestSchema>;
 
-export const ActionDecisionSchema = withOwnFields(z.discriminatedUnion('decision', [
-  ownObject(z.strictObject({ decision: z.literal('allow') })),
-  ownObject(z.strictObject({ decision: z.literal('deny'), code: z.enum(['POLICY_DENIED', 'STALE_REF', 'GRANT_EXPIRED', 'GRANT_REVOKED']) })),
-  ownObject(z.strictObject({ decision: z.literal('approval_required'), approvalId: IdSchema })),
-  ownObject(z.strictObject({ decision: z.literal('handover_required'), code: z.literal('HANDOVER_REQUIRED') })),
-]), ['decision']);
-export type ActionDecision = z.infer<typeof ActionDecisionSchema>;

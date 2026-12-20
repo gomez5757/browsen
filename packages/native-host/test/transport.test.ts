@@ -15,6 +15,11 @@ vi.mock(import('node:fs/promises'), async importOriginal => {
   return { ...fs, rename: vi.fn(fs.rename) };
 });
 
+vi.mock(import('../src/windows.js'), async importOriginal => {
+  const windows = await importOriginal();
+  return { ...windows, runHelper: vi.fn(windows.runHelper) };
+});
+
 let sandbox: string;
 let helperPath: string;
 beforeAll(async () => {
@@ -33,6 +38,87 @@ async function echo(peer: BridgePeer) {
 }
 
 describe('local authenticated bridge', () => {
+  it('rejects a missing lock before starting any ACL helper', async () => {
+    vi.mocked(runHelper).mockClear();
+    await expect(connectBridge({ root: join(sandbox, 'missing'), helperPath })).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(runHelper).not.toHaveBeenCalled();
+  });
+
+  it.skipIf(process.platform !== 'win32')('checks all connection ACLs and obtains the SID in one helper call', async () => {
+    const root = join(sandbox, 'batched-acl');
+    const options = { root, namespace: randomUUID(), helperPath };
+    const bridge = await startBridge(echo, options);
+    try {
+      vi.mocked(runHelper).mockClear();
+      const peer = await connectBridge({ ...options, role: 'viewer', mode: 'interactive' });
+      try {
+        expect(vi.mocked(runHelper).mock.calls).toEqual([[helperPath, 'acl-batch',
+          'directory', root, 'file', join(root, 'bridge.lock'), 'file', join(root, 'bridge.viewer.key')]]);
+        await peer.send('batched');
+        expect((await peer.messages.next()).value).toBe('batched');
+      } finally { peer.close(); }
+    } finally { await bridge.close(); }
+  }, 12000);
+
+  it.skipIf(process.platform !== 'win32')('validates every ACL with an older helper before using its SID command', async () => {
+    const root = join(sandbox, 'legacy-acl');
+    const options = { root, namespace: randomUUID(), helperPath };
+    const bridge = await startBridge(echo, options);
+    const windows = await vi.importActual<typeof import('../src/windows.js')>('../src/windows.js');
+    vi.mocked(runHelper).mockClear();
+    vi.mocked(runHelper).mockImplementation((path, ...args) => {
+      if (args[0] === 'acl-batch') return Promise.reject(Object.assign(new Error('Unknown command'), { code: 1, stderr: '' }));
+      return windows.runHelper(path, ...args);
+    });
+    try {
+      const peer = await connectBridge({ ...options, mode: 'interactive' });
+      try {
+        const calls = vi.mocked(runHelper).mock.calls;
+        expect(calls).toContainEqual([helperPath, 'acl', 'directory', root]);
+        expect(calls).toContainEqual([helperPath, 'acl', 'file', join(root, 'bridge.lock')]);
+        expect(calls).toContainEqual([helperPath, 'acl', 'file', join(root, 'bridge.interactive.key')]);
+        expect(calls.at(-1)).toEqual([helperPath, 'sid']);
+        await peer.send('legacy');
+        expect((await peer.messages.next()).value).toBe('legacy');
+      } finally { peer.close(); }
+    } finally {
+      vi.mocked(runHelper).mockImplementation(windows.runHelper);
+      await bridge.close();
+    }
+  }, 12000);
+
+  it.skipIf(process.platform !== 'win32')('does not retry or bypass a helper ACL rejection', async () => {
+    const root = join(sandbox, 'rejected-acl');
+    const options = { root, transport: 'tcp' as const, helperPath };
+    const bridge = await startBridge(echo, options);
+    const windows = await vi.importActual<typeof import('../src/windows.js')>('../src/windows.js');
+    vi.mocked(runHelper).mockClear();
+    const denial = Object.assign(new Error('Denied'), { code: 1, stderr: 'UnauthorizedAccessException' });
+    vi.mocked(runHelper).mockRejectedValueOnce(denial);
+    try {
+      await expect(connectBridge(options)).rejects.toBe(denial);
+      expect(runHelper).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.mocked(runHelper).mockImplementation(windows.runHelper);
+      await bridge.close();
+    }
+  });
+
+  it.skipIf(process.platform !== 'win32')('rejects changed directory, lock and key ACLs on subsequent connections', async () => {
+    const root = join(sandbox, 'changed-acl');
+    const options = { root, transport: 'tcp' as const, mode: 'interactive' as const, helperPath };
+    const bridge = await startBridge(echo, options);
+    try {
+      (await connectBridge(options)).close();
+      for (const path of [root, join(root, 'bridge.lock'), join(root, 'bridge.interactive.key')]) {
+        await runHelper('icacls.exe', path, '/grant', '*S-1-1-0:(R)');
+        try { await expect(connectBridge(options)).rejects.toThrow(/UnauthorizedAccessException/); }
+        finally { await runHelper('icacls.exe', path, '/remove:g', '*S-1-1-0'); }
+      }
+      (await connectBridge(options)).close();
+    } finally { await bridge.close(); }
+  }, 15000);
+
   it('authenticates using the renewed lock before rename returns', async () => {
     const root = join(sandbox, 'renew-publication');
     const path = join(root, 'bridge.lock');
@@ -76,7 +162,7 @@ describe('local authenticated bridge', () => {
       expect(bridge.lock.expiry).toBeGreaterThan(Date.now());
       await expect(startBridge(echo, options)).rejects.toMatchObject({ code: 'EEXIST' });
       expect(await readFile(path, 'utf8')).toBe(published);
-      expect((await readdir(root)).sort()).toEqual(['bridge.extension.key', 'bridge.interactive.key', 'bridge.lock']);
+      expect((await readdir(root)).sort()).toEqual(['bridge.extension.key', 'bridge.interactive.key', 'bridge.lock', 'bridge.viewer.key']);
       const peer = await connectBridge(options);
       try {
         await peer.send('hola');
@@ -190,6 +276,25 @@ describe('local authenticated bridge', () => {
     const restarted = await startBridge(echo, { ...options, root: join(root, '..', `restart-${transport}`) });
     await restarted.close();
   }, 20000);
+
+  it('uses BROWSEN_BRIDGE_NAMESPACE when no namespace is passed, so a test daemon can run beside the real one', async () => {
+    const root = join(sandbox, 'env-namespace');
+    const options = { root, transport: 'tcp' as const, helperPath };
+    const previous = process.env.BROWSEN_BRIDGE_NAMESPACE;
+    process.env.BROWSEN_BRIDGE_NAMESPACE = 'probe-ns';
+    try {
+      const bridge = await startBridge(echo, options);
+      try {
+        expect(bridge.lock.namespace).toBe('probe-ns');
+        (await connectBridge(options)).close();
+        delete process.env.BROWSEN_BRIDGE_NAMESPACE;
+        await expect(connectBridge(options)).rejects.toThrow(/identity mismatch/);
+      } finally { await bridge.close(); }
+    } finally {
+      if (previous === undefined) delete process.env.BROWSEN_BRIDGE_NAMESPACE;
+      else process.env.BROWSEN_BRIDGE_NAMESPACE = previous;
+    }
+  }, 15000);
 
   it('lets only one of two concurrent TCP starts replace a stale lock', async () => {
     const root = join(sandbox, 'race');

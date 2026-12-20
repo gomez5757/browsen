@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createAgentToolContext, runAgentTool, type AgentToolContext, type CallExtension } from '../src/agent-tools.js';
 import { TableStore } from '../src/data/table-store.js';
 import { RecipeStore } from '../src/recipes/store.js';
+import { createSessionStore } from '../src/session-store.js';
 
 const sandboxes = new Set<string>();
 
@@ -287,6 +288,24 @@ it('hides sensitive state paths and outline keys in strict read mode', async () 
   });
 });
 
+// Found by the tester on 2026-12-17: "next.props..." found nothing and nothing said why or what lies deeper.
+it('accepts a path that starts with the source name and lists the keys of an object path', async () => {
+  const ctx = await context();
+  const call = vi.fn<CallExtension>().mockResolvedValue({ ok: true, result: [{
+    source: 'next', text: JSON.stringify({ props: { pageProps: { plan: 'pro', user: { name: 'Ana', authToken: 'x' } } } }),
+  }] });
+  const peek = (args: object) => runAgentTool(ctx, 'browsen_state_peek', args, call, undefined, 'strict_read');
+  expect(await peek({ tabId: 7, fields: ['next.props.pageProps.plan'] })).toMatchObject({
+    ok: true, result: { fields: [{ path: ['props', 'pageProps', 'plan'], value: 'pro' }] },
+  });
+  // The outline reaches the useful level of a Next.js page, four keys deep.
+  expect(await peek({ tabId: 7 })).toMatchObject({ ok: true, result: { blocks: [{ keys: [
+    'props', 'props.pageProps', 'props.pageProps.plan', 'props.pageProps.user', 'props.pageProps.user.name'] }] } });
+  const deeper = await peek({ tabId: 7, fields: ['props.pageProps.user'] });
+  expect(deeper).toMatchObject({ ok: true, result: { available: false, reason: 'no_allowlisted_fields',
+    children: [{ path: 'props.pageProps.user', keys: ['name'] }], hint: expect.stringContaining('dot-paths') } });
+});
+
 it('defaults table preview to one row and honours explicit previewRows overrides', async () => {
   const ctx = await context();
   const tenRows = Array.from({ length: 10 }, (_, i) => [`K${i + 1}`, String((i + 1) * 10)]);
@@ -305,4 +324,47 @@ it('defaults table preview to one row and honours explicit previewRows overrides
 
   const five = await runAgentTool(ctx, 'browsen_extract_table', { tabId: 7, index: 0, previewRows: 5 }, call) as { ok: true; result: Record<string, unknown> };
   expect(five.result.preview).toHaveLength(5);
+});
+
+it('waits for every condition given to browsen_wait_settled, one step each, idle last', async () => {
+  const ctx = await context();
+  const call = vi.fn<CallExtension>().mockResolvedValue({ ok: true, result: { ok: true } });
+  await runAgentTool(ctx, 'browsen_wait_settled',
+    { tabId: 1, idle: true, idleMs: 150, text: 'Ready', urlContains: '/done', timeoutMs: 2000 }, call);
+  await runAgentTool(ctx, 'browsen_wait_settled', { tabId: 1, idle: false, text: 'Ready' }, call);
+  await runAgentTool(ctx, 'browsen_wait_settled', { tabId: 1 }, call);
+  expect(call.mock.calls.map(([action, args]) => [action, (args as { steps: unknown }).steps])).toEqual([
+    ['tab.wait', [{ do: 'wait', urlContains: '/done', timeoutMs: 2000 }, { do: 'wait', text: 'Ready', timeoutMs: 2000 },
+      { do: 'wait', idle: true, idleMs: 150, timeoutMs: 2000 }]],
+    ['tab.wait', [{ do: 'wait', text: 'Ready' }]],
+    ['tab.wait', [{ do: 'wait', idle: true }]],
+  ]);
+});
+
+it('keeps saved site sessions in the daemon: the agent gets only metadata and restore sends the session to the tab', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'browsen-sessions-'));
+  try {
+    const ctx: AgentToolContext = { tables: new TableStore(), recipes: new RecipeStore(), uploadDir: dir,
+      sessions: createSessionStore({ dir, codec: { protect: value => Buffer.from(value.map(byte => byte ^ 0x5a)), unprotect: value => Buffer.from(value.map(byte => byte ^ 0x5a)) } }) };
+    const session = { origin: 'https://app.test', cookies: [{ name: 'sid', value: 'cookie-secret', domain: 'app.test', path: '/' }], localStorage: [], sessionStorage: [] };
+    const calls: [string, unknown][] = [];
+    const call: CallExtension = async (action, args) => {
+      calls.push([action, args]);
+      return action === 'tab.session_export' ? { ok: true, result: session } : { ok: true, result: { cookies: 1, localStorage: 0, sessionStorage: 0 } };
+    };
+    const saved = await runAgentTool(ctx, 'browsen_storage', { tabId: 3, action: 'save' }, call);
+    expect(saved).toMatchObject({ ok: true, result: { origin: 'https://app.test' } });
+    expect(JSON.stringify(saved)).not.toContain('cookie-secret');
+    const id = (saved as unknown as { result: { id: string } }).result.id;
+    expect(JSON.stringify(await runAgentTool(ctx, 'browsen_storage', { action: 'list' }, call))).toContain(id);
+    expect(await runAgentTool(ctx, 'browsen_storage', { tabId: 3, action: 'restore', id }, call))
+      .toEqual({ ok: true, result: { cookies: 1, localStorage: 0, sessionStorage: 0, origin: 'https://app.test' } });
+    expect(calls.at(-1)).toEqual(['tab.session_import', { tabId: 3, session }]);
+    expect(await runAgentTool(ctx, 'browsen_storage', { action: 'delete', id }, call)).toEqual({ ok: true, result: { deleted: true } });
+    expect(await runAgentTool(ctx, 'browsen_storage', { tabId: 3, action: 'restore', id }, call)).toEqual({ ok: false, error: 'SESSION_NOT_FOUND' });
+    expect(await runAgentTool(ctx, 'browsen_webmcp', { tabId: 3, action: 'call', name: 'addTodo', input: { text: 'x' } }, call)).toMatchObject({ ok: true });
+    expect(calls.at(-1)).toEqual(['tab.webmcp_call', { tabId: 3, name: 'addTodo', input: { text: 'x' } }]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

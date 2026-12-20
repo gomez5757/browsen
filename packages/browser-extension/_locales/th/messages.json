@@ -1,133 +1,212 @@
 {
-  "permissionLabel": {"message":"สิทธิ์"},
-  "permissionLevel_read_only": {"message":"อ่านอย่างเดียว"},
-  "permissionLevel_ask_all": {"message":"ถามทุกการทำงาน"},
-  "permissionLevel_ask_sensitive": {"message":"ถามเฉพาะขั้นตอนที่อ่อนไหว"},
-  "permissionLevel_no_ask": {"message":"ไม่ต้องถาม"},
-  "permissionTitle": {"message":"อนุญาตการทำงานนี้ไหม"},
-  "permissionAllow": {"message":"อนุญาต"},
-  "permissionCancel": {"message":"ยกเลิก"},
-  "permissionRequest": {"message":"เอเจนต์ต้องการ$one$$two$ บน $three$","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
-  "permissionSchedule": {"message":"อนุญาตให้สูตร “$one$” ทำงานเองได้ รวมถึงขั้นตอนที่อ่อนไหวไหม","placeholders":{"one":{"content":"$1"}}},
-  "permissionAction_click": {"message":"คลิก"},
-  "permissionAction_fill": {"message":"กรอกข้อมูล"},
-  "permissionAction_select": {"message":"เลือกตัวเลือก"},
-  "permissionAction_choose": {"message":"เลือกตัวเลือกหนึ่งรายการ"},
-  "permissionAction_check": {"message":"เปลี่ยนช่องทำเครื่องหมาย"},
-  "permissionAction_press": {"message":"กดปุ่มบนคีย์บอร์ด"},
-  "permissionAction_drag": {"message":"ลาก"},
-  "permissionAction_upload": {"message":"อัปโหลดไฟล์"},
-  "permissionAction_download": {"message":"ดาวน์โหลด"},
-  "permissionAction_goto": {"message":"เปิดหน้าเว็บ"},
-  "permissionAction_back": {"message":"ย้อนกลับ"},
-  "permissionAction_forward": {"message":"ไปข้างหน้า"},
-  "permissionAction_reload": {"message":"รีโหลดหน้าเว็บ"},
-  "permissionAction_read": {"message":"คัดลอกคีย์"},
-  "logOpen": { "message": "ดูบันทึก" },
-  "logHeading": { "message": "บันทึกกิจกรรม" },
-  "logDay": { "message": "วัน" },
-  "logReload": { "message": "รีเฟรช" },
-  "logTime": { "message": "เวลา" },
-  "logSite": { "message": "เว็บไซต์" },
-  "logSummary": { "message": "สิ่งที่ทำ" },
-  "logOutcome": { "message": "ผลลัพธ์" },
-  "logPrevious": { "message": "ก่อนหน้า" },
-  "logNext": { "message": "ถัดไป" },
-  "logLoading": { "message": "กำลังโหลดบันทึก…" },
-  "logEmpty": { "message": "ไม่มีกิจกรรมในวันนั้น" },
-  "logSuccess": { "message": "สำเร็จ" },
-  "logBefore": { "message": "ก่อนทำ" },
-  "logAfter": { "message": "หลังทำ" },
-  "logUnavailable": { "message": "เปิดบันทึกไม่ได้" },
+  "permissionSite24h": {
+    "message": "อนุญาตบนเว็บไซต์นี้เป็นเวลา 24 ชั่วโมง"
+  },
+  "permissionSiteAlways": {
+    "message": "อนุญาตบนเว็บไซต์นี้เสมอ"
+  },
+  "permissionSites": {
+    "message": "เว็บไซต์ที่ได้รับอนุญาต"
+  },
+  "permissionPending": {
+    "message": "สิทธิ์ที่รอดำเนินการ"
+  },
+  "permissionSiteNoExpiry": {
+    "message": "ไม่มีวันหมดอายุ"
+  },
+  "permissionSiteRemove": {
+    "message": "นำออก"
+  },
+  "permissionAction_oauth": {
+    "message": "อนุญาตให้แอปพลิเคชันเข้าถึง"
+  },
+  "permissionAction_sensitive_change": {
+    "message": "เปลี่ยนสิทธิ์หรือการเข้าถึง"
+  },
+  "permissionAction_permanent_delete": {
+    "message": "ลบอย่างถาวร"
+  },
+  "permissionLabel": {
+    "message": "สิทธิ์"
+  },
+  "profileLabel": {
+    "message": "ชื่อโปรไฟล์นี้"
+  },
+  "profilePlaceholder": {
+    "message": "เช่น งาน"
+  },
+  "profileSaved": {
+    "message": "บันทึกโปรไฟล์แล้ว"
+  },
+  "recipeDone": {
+    "message": "สูตรที่ตั้งเวลาไว้เสร็จแล้ว"
+  },
+  "recipeFailed": {
+    "message": "สูตรที่ตั้งเวลาไว้ไม่เสร็จ"
+  },
+  "permissionLevel_read_only": {
+    "message": "อ่านอย่างเดียว"
+  },
+  "permissionLevel_ask_all": {
+    "message": "ถามทุกการทำงาน"
+  },
+  "permissionLevel_ask_sensitive": {
+    "message": "ถามเฉพาะขั้นตอนที่อ่อนไหว"
+  },
+  "permissionLevel_no_ask": {
+    "message": "ไม่ต้องถาม"
+  },
+  "permissionTitle": {
+    "message": "อนุญาตการทำงานนี้ไหม"
+  },
+  "permissionAllow": {
+    "message": "อนุญาต"
+  },
+  "permissionCancel": {
+    "message": "ยกเลิก"
+  },
+  "permissionRequest": {
+    "message": "เอเจนต์ต้องการ$one$$two$ บน $three$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      },
+      "three": {
+        "content": "$3"
+      }
+    }
+  },
+  "permissionBatch": {
+    "message": "เอเจนต์ต้องการดำเนินการชุดนี้บน $one$: $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "permissionMore": {
+    "message": "และอีก $one$ รายการ",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionSchedule": {
+    "message": "อนุญาตให้สูตร “$one$” ทำงานเองได้ รวมถึงขั้นตอนที่อ่อนไหวไหม",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionAction_click": {
+    "message": "คลิก"
+  },
+  "permissionAction_fill": {
+    "message": "กรอกข้อมูล"
+  },
+  "permissionAction_select": {
+    "message": "เลือกตัวเลือก"
+  },
+  "permissionAction_choose": {
+    "message": "เลือกตัวเลือกหนึ่งรายการ"
+  },
+  "permissionAction_check": {
+    "message": "เปลี่ยนช่องทำเครื่องหมาย"
+  },
+  "permissionAction_press": {
+    "message": "กดปุ่มบนคีย์บอร์ด"
+  },
+  "permissionAction_drag": {
+    "message": "ลาก"
+  },
+  "permissionAction_upload": {
+    "message": "อัปโหลดไฟล์"
+  },
+  "permissionAction_download": {
+    "message": "ดาวน์โหลด"
+  },
+  "permissionAction_goto": {
+    "message": "เปิดหน้าเว็บ"
+  },
+  "permissionAction_back": {
+    "message": "ย้อนกลับ"
+  },
+  "permissionAction_forward": {
+    "message": "ไปข้างหน้า"
+  },
+  "permissionAction_reload": {
+    "message": "รีโหลดหน้าเว็บ"
+  },
+  "permissionAction_read": {
+    "message": "คัดลอกคีย์"
+  },
+  "logOpen": {
+    "message": "ดูบันทึก"
+  },
+  "logHeading": {
+    "message": "บันทึกกิจกรรม"
+  },
+  "logDay": {
+    "message": "วัน"
+  },
+  "logReload": {
+    "message": "รีเฟรช"
+  },
+  "logTime": {
+    "message": "เวลา"
+  },
+  "logSite": {
+    "message": "เว็บไซต์"
+  },
+  "logSummary": {
+    "message": "สิ่งที่ทำ"
+  },
+  "logOutcome": {
+    "message": "ผลลัพธ์"
+  },
+  "logPrevious": {
+    "message": "ก่อนหน้า"
+  },
+  "logNext": {
+    "message": "ถัดไป"
+  },
+  "logLoading": {
+    "message": "กำลังโหลดบันทึก…"
+  },
+  "logEmpty": {
+    "message": "ไม่มีกิจกรรมในวันนั้น"
+  },
+  "logSuccess": {
+    "message": "สำเร็จ"
+  },
+  "logBefore": {
+    "message": "ก่อนทำ"
+  },
+  "logAfter": {
+    "message": "หลังทำ"
+  },
+  "logUnavailable": {
+    "message": "เปิดบันทึกไม่ได้"
+  },
   "languageTag": {
     "message": "th"
   },
-  "actionSnapshot": {
-    "message": "อ่านหน้าเว็บ"
-  },
-  "actionClick": {
-    "message": "คลิกรายการ"
-  },
-  "actionFill": {
-    "message": "ป้อนข้อความ"
-  },
-  "actionFillPii": {
-    "message": "กรอกข้อมูลส่วนบุคคล"
-  },
-  "actionScroll": {
-    "message": "เลื่อนหน้าเว็บ"
-  },
-  "actionNavigate": {
-    "message": "เปิดที่อยู่เว็บ"
-  },
-  "actionPayment": {
-    "message": "ชำระเงิน"
-  },
-  "actionSend": {
-    "message": "ส่ง"
-  },
-  "actionOauth": {
-    "message": "เชื่อมโยงบัญชี"
-  },
-  "actionSensitiveChange": {
-    "message": "แก้ไขข้อมูลที่ละเอียดอ่อน"
-  },
-  "actionNetworkSummary": {
-    "message": "ดูสรุปการเชื่อมต่อ"
-  },
   "cmdPanicStop": {
     "message": "หยุดทันที"
-  },
-  "cmdPinToPrompt": {
-    "message": "ใช้ข้อมูลนี้"
-  },
-  "approvalTitle": {
-    "message": "อนุญาตให้ทำรายการนี้ไหม?"
-  },
-  "approve": {
-    "message": "อนุมัติ"
-  },
-  "deny": {
-    "message": "ปฏิเสธ"
-  },
-  "grant": {
-    "message": "อนุญาตในแท็บนี้"
-  },
-  "site": {
-    "message": "เว็บไซต์"
-  },
-  "action": {
-    "message": "การดำเนินการ"
-  },
-  "recipient": {
-    "message": "ผู้รับ"
-  },
-  "change": {
-    "message": "การเปลี่ยนแปลง"
-  },
-  "address": {
-    "message": "ที่อยู่เว็บ"
-  },
-  "amount": {
-    "message": "จำนวนเงิน"
-  },
-  "statusActive": {
-    "message": "กำลังทำงานในแท็บนี้"
-  },
-  "statusRevoked": {
-    "message": "เพิกถอนสิทธิ์แล้ว ต้องได้รับอนุญาตจากคุณจึงจะเริ่มใหม่ได้"
   },
   "statusIdle": {
     "message": "ไม่มีเซสชันในแท็บนี้"
   },
   "statusDisconnected": {
     "message": "Browsen ขาดการเชื่อมต่อ"
-  },
-  "modeReadOnly": {
-    "message": "อ่านอย่างเดียว"
-  },
-  "modeInteractive": {
-    "message": "ช่วยดำเนินการ"
   },
   "shortcutUnassigned": {
     "message": "ไม่ได้ตั้งแป้นพิมพ์ลัด"
@@ -149,12 +228,6 @@
   },
   "firefoxDescription": {
     "message": "แชร์สรุปโครงสร้างแท็บที่เลือกกับ Browsen บนคอมพิวเตอร์ของคุณ"
-  },
-  "handoverInstructions": {
-    "message": "ถึงตาคุณแล้ว ทำขั้นตอนนี้ให้เสร็จ จากนั้นคลิกดำเนินการต่อ"
-  },
-  "handoverContinue": {
-    "message": "ดำเนินการต่อ"
   },
   "firefoxIntro": {
     "message": "ส่งจำนวนส่วนหลัก หัวเรื่อง ตาราง และรายการในแท็บนี้ พร้อมรายละเอียดทางเทคนิคของการเชื่อมต่อไปยัง Browsen บนคอมพิวเตอร์ของคุณ"
@@ -179,6 +252,9 @@
   },
   "handoverTitle": {
     "message": "Browsen ต้องการความช่วยเหลือจากคุณ"
+  },
+  "handoverUseNotification": {
+    "message": "ตอบในการแจ้งเตือนของ Browsen"
   },
   "handoverDone": {
     "message": "เสร็จ"
@@ -237,5 +313,23 @@
   },
   "firefoxTabUnavailable": {
     "message": "เลือกแท็บเว็บปกติและเปิดแท็บนั้นไว้ระหว่างแชร์สรุป"
+  },
+  "permissionAction_webmcp": {
+    "message": "ใช้เครื่องมือของเว็บไซต์"
+  },
+  "permissionAction_session_restore": {
+    "message": "กู้คืนเซสชันที่บันทึกไว้"
+  },
+  "viewerAccessLabel": {
+    "message": "Live viewer"
+  },
+  "viewerAccess_off": {
+    "message": "Off"
+  },
+  "viewerAccess_agent": {
+    "message": "Agent tabs only"
+  },
+  "viewerAccess_all": {
+    "message": "All tabs"
   }
 }

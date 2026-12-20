@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { randomInt, randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { saveBitwardenLogin, type BitwardenRunner } from './auth/bitwarden.js';
@@ -139,9 +139,40 @@ function newPasswordOptions(raw: unknown): { username: string; length: number; s
 export interface SecretRun {
   marked: Set<number>;
   saves: Map<number, EnvTarget>;
+  /** fromEnv steps, so the site a key was typed on is remembered for that key. */
+  fills?: Map<number, EnvTarget>;
+  home?: string | undefined;
   account?: { step: number; username: string; password: string };
 }
 const SECRET_FIELDS = ['saveSecret', 'fromEnv', 'newPassword', 'samePassword'];
+
+// The sites (origins) each .env key was typed on with the user's approval. Typing it anywhere else asks the
+// user again at every permission level, so a page cannot talk an agent into sending the key to another site.
+const sitesFile = (home = homedir()) => join(home, '.browsen', 'secret-sites.json');
+const siteKey = (target: EnvTarget) => `${target.envFile.toLowerCase()}|${target.name}`;
+export function readSecretSites(home?: string): Record<string, string[]> {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(sitesFile(home), 'utf8'));
+    if (!isRecord(parsed)) return {};
+    return Object.fromEntries(Object.entries(parsed).map(([key, list]) =>
+      [key, Array.isArray(list) ? list.filter((site): site is string => typeof site === 'string') : []]));
+  } catch { return {}; }
+}
+function rememberSecretSites(home: string | undefined, added: [EnvTarget, string][]): void {
+  if (!added.length) return;
+  const sites = readSecretSites(home);
+  for (const [target, origin] of added) {
+    const list = sites[siteKey(target)] ??= [];
+    if (!list.includes(origin)) list.push(origin);
+  }
+  const file = sitesFile(home);
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  const temporary = `${file}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temporary, `${JSON.stringify(sites, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
+    renameSync(temporary, file);
+  } finally { rmSync(temporary, { force: true }); }
+}
 
 // The last saved new password per tab, so a run cut short (for example by another extension's
 // frame) can still repeat it in a later run on the same tab.
@@ -162,7 +193,7 @@ const recentPassword = (tabId: Json | undefined, now = Date.now()) => {
 export async function prepareSecretRun(args: Json, home?: string): Promise<{ args: Json; run?: SecretRun } | { error: string }> {
   if (!isRecord(args) || !Array.isArray(args.steps) ||
       !args.steps.some(step => isRecord(step) && SECRET_FIELDS.some(key => key in step))) return { args };
-  const run: SecretRun = { marked: new Set(), saves: new Map() };
+  const run: SecretRun = { marked: new Set(), saves: new Map(), fills: new Map(), home };
   try {
     const steps: Json[] = [];
     for (const [index, raw] of args.steps.entries()) {
@@ -185,7 +216,9 @@ export async function prepareSecretRun(args: Json, home?: string): Promise<{ arg
         const target = await checkEnvTarget(fromEnv, home);
         const value = readEnvValue(target.envFile, target.name) ?? failWith('SECRET_NOT_FOUND');
         registerSessionSecret(value);
-        steps.push({ ...step, value, __daemon: { secret: `${target.name} -> `, host: true, log: `Escribir la clave ${target.name}` } });
+        run.fills!.set(index, target);
+        const sites = readSecretSites(home)[siteKey(target)] ?? [];
+        steps.push({ ...step, value, __daemon: { secret: `${target.name} -> `, host: true, sites, log: `Escribir la clave ${target.name}` } });
       } else if (newPassword !== undefined) {
         if (run.account) failWith('INVALID_NEW_PASSWORD');
         const { username, length, symbols } = newPasswordOptions(newPassword);
@@ -222,8 +255,11 @@ export async function finishSecretRun(result: Record<string, Json>, run: SecretR
   const attach: SecretAttach = { secrets: new Map() };
   const errors = new Map<number, string>();
   let origin: string | undefined;
+  const typedOn: [EnvTarget, string][] = [];
   for (const entry of Array.isArray(result.results) ? result.results : []) {
     if (!isRecord(entry) || typeof entry.step !== 'number' || entry.ok !== true) continue;
+    const fill = run.fills?.get(entry.step);
+    if (fill && typeof entry.origin === 'string' && /^https?:\/\/[^/]+$/.test(entry.origin)) typedOn.push([fill, entry.origin]);
     if (entry.step === run.account?.step && typeof entry.origin === 'string' && /^https?:\/\//.test(entry.origin) &&
         URL.canParse(entry.origin) && new URL(entry.origin).origin === entry.origin) origin = entry.origin;
     const target = run.saves.get(entry.step);
@@ -251,6 +287,7 @@ export async function finishSecretRun(result: Record<string, Json>, run: SecretR
   if (Array.isArray(result.results)) cleaned.results = clean(result.results, 'step')!;
   if (Array.isArray(result.steps)) cleaned.steps = clean(result.steps, 'index')!;
   if (errors.size) cleaned.ok = false;
+  try { rememberSecretSites(run.home, typedOn); } catch { /* The next use asks again. */ }
   if (run.account && origin) attach.account = await saveAccount({ ...run.account, origin }, deps);
   return { result: cleaned, attach };
 }

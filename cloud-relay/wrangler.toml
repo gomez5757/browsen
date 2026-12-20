@@ -5,6 +5,9 @@ compatibility_flags = ["webcrypto_modern_algorithms"]
 workers_dev = false
 preview_urls = false
 
+# Before deploying, set ROUTES to the owner device IDs allowed to start a route (comma-separated),
+# for example with `wrangler secret put ROUTES`. Without it the relay refuses every new route.
+
 [observability]
 enabled = false
 

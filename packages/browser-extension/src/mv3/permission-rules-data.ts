@@ -1,0 +1,111 @@
+// Static multi-language permission word lists and regex sources. Built into mv3/permissions-rules.json by
+// build-chrome.mjs so the service worker loads them from the package instead of bundling ~10 KB of literals.
+
+export interface PermissionRulesJson {
+  delicate: string;
+  sensitiveChange: string;
+  permanentDelete: string;
+  oauthTool: string;
+}
+
+// Whole words or phrases, compared without accents and in lower case. Pages are in any language,
+// so the common European ones are covered, with the forms buttons use (infinitive and imperative).
+const DELICATE_WORDS = [
+  // English
+  'submit', 'send', 'pay', 'buy', 'purchase', 'checkout', 'check out', 'place order', 'order now', 'complete order',
+  'delete', 'remove', 'sign', 'confirm', 'authorize', 'authorise', 'approve', 'grant', 'allow', 'publish', 'post',
+  'tweet', 'transfer', 'withdraw', 'merge', 'deploy', 'donate', 'subscribe', 'unsubscribe', 'upgrade', 'deactivate',
+  'revoke', 'close account', 'reserve', 'book now',
+  // Spanish. Regex fragments keep the list short: envi(?:ar|a|e) is enviar, envia and envie.
+  'envi(?:ar|a|e)', 'presentar?', 'firm(?:ar|a|e)', 'pag(?:ar|a|ue)', 'compr(?:ar|a|e)', 'transf(?:erir|iere|iera)',
+  'borr(?:ar|a|e)', 'elimin(?:ar|a|e)', 'confirm(?:ar|a|e)', 'tramitar?', 'autori(?:zar|za|ce)', 'aprobar',
+  'aprueb[ae]', 'conceder', 'permitir', 'publi(?:car|ca|que)', 'retirar?', 'desactivar', 'revocar', 'donar',
+  'reservar', 'contratar', 'suscribir[sm]e', 'realizar pedido', 'hacer pedido', 'finalizar compra', 'cerrar cuenta',
+  'dar(?:[sm]e)? de baja',
+  // Portuguese (enviar is above)
+  'excluir', 'apagar', 'assinar', 'sacar', 'finalizar pedido',
+  // French: envoye[rz] is envoyer and envoyez
+  'envoye[rz]', 'paye[rz]', 'achete[rz]', 'commande[rz]', 'supprime[rz]', 'confirme[rz]', 'valide[rz]',
+  'autorise[rz]', 'publie[rz]', 'signe[rz]', 'soumettre', 'virement',
+  // German
+  'senden', 'absenden', 'abschicken', 'einreichen', 'bezahlen', 'zahlen', 'kaufen', 'bestellen', 'loschen',
+  'entfernen', 'bestatigen', 'autorisieren', 'zulassen', 'erlauben', 'veroffentlichen', 'uberweisen', 'unterschreiben',
+  // Italian
+  'invia(?:re)?', 'pagare', 'acquista(?:re)?', 'ordina', 'conferma', 'autorizza', 'consenti', 'pubblica',
+  'trasferisci', 'bonifico', 'cancella', 'preleva',
+];
+
+// Up to three words may sit between a verb and what it acts on: "Borrar archivo para siempre", "Grant full access",
+// "Partager ce dossier avec l'équipe". Found by the final tester on 2026-12-18: the patterns allowed them only here and
+// there, so such buttons ran unasked in no_ask. Every phrase below takes them, in all six languages.
+const WORDS = '(?:[^ ]+ ){0,3}';
+// Giving, taking or changing a permission, role, right, access or privilege, in any of the six languages. Verbs and
+// nouns are listed apart, singular and plural, so every pair counts: the tester kept finding pairs the old per-language
+// lists missed ("Revocar privilegio", "Gérer l'accès", "Dar direitos", "Rimuovere permesso"). German follows below.
+const PERMISSION_VERBS = [
+  'grant', 'give', 'revoke', 'remove', 'assign', 'delete', 'withdraw', 'change', 'edit', 'manage', 'update',
+  '(?:d|quit|otorg|revoc|asign|elimin|retir|borr|cambi|edit|gestion|modific|administr)(?:ar|a)', 'conced(?:er|e)',
+  'revog(?:ar|a)', 'remov(?:er|a)', 'atribu(?:ir|a)', 'exclu(?:ir|a)', 'tir(?:ar|a)', 'alter(?:ar|a)', 'mud(?:ar|a)', 'gerenci(?:ar|a)',
+  'donne[rz]?', 'accorde[rz]?', 'revoque[rz]?', 'retire[rz]?', 'attribue[rz]?', 'supprime[rz]?', 'enleve[rz]?', 'modifie[rz]?', 'gere[rz]?', 'change[rz]?',
+  'concedi', 'dai', 'dare', '(?:revoc|assegn|modific|cambi|elimin)a(?:re)?', 'rimuov(?:i|ere)', 'togli(?:ere)?', 'gestisci', 'gestire',
+].join('|');
+const PERMISSION_NOUNS = [
+  // A bare "right" is also a side ("Change text on the right"). "Papel" is also paper and "cargo" also a charge, so they
+  // count only next to who holds the role: "Remover papel de administrador", but not "Cambiar tamaño de papel".
+  'access', 'permissions?', 'roles?', 'privileges?', 'rights', '(?:read|write|edit|admin|access) right',
+  'accesos?', 'permisos?', 'rol(?:es)?', 'privilegios?', 'derechos?',
+  'acessos?', 'permiss(?:oes|ao)', 'func(?:oes|ao)', '(?:pap(?:el|eis)|cargos?) (?:d[eoa]s? |del )?(?:administrador|admin|editor|propietario|proprietario|usuario|membro|miembro|leitor|lector|colaborador|gestor|moderador|convidado|invitado)(?:es|s)?', 'direitos?',
+  'acces', 'autorisations?', 'droits?',
+  'access[oi]', 'permess[oi]', 'autorizzazion[ei]', 'ruol[oi]', 'privilegi[oi]?', 'diritt[oi]',
+].join('|');
+const PERMISSION_CHANGE = `(?:${PERMISSION_VERBS}) ${WORDS}(?:[ld].)?(?:${PERMISSION_NOUNS})`;
+const SENSITIVE_CHANGES = [
+  // Bare Share and Invite match only as complete labels. "Share feedback" is ordinary.
+  `make ${WORDS}public`, `shar(?:e|ing) ${WORDS}(?:with|access)`,
+  'shar(?:e|ing) (?:(?:this|the|your|my|a) )?(?:file|folder|document|link|project|repo(?:sitory)?|workspace|board|drive|calendar)s?',
+  PERMISSION_CHANGE, `(?:change|edit|manage|update) ${WORDS}sharing`,
+  `(?:add|invite) ${WORDS}(?:admin(?:istrator)?|owner|collaborator|member|user)s?`, `transfer ${WORDS}ownership`, `(?:make|promote) ${WORDS}(?:admin(?:istrator)?|owner)s?`,
+  `hacer ${WORDS}public[oa]`, `compartir ${WORDS}(?:con|acceso)`,
+  'compartir (?:(?:el|la|los|las|este|esta|estos|estas|tu|mi) )?(?:archivo|carpeta|documento|enlace|proyecto|repositorio|tablero|calendario)s?',
+  `(?:anadir|agregar|invitar) ${WORDS}(?:administrador|propietario|colaborador|usuario|miembro)(?:es|s)?`, `transferir ${WORDS}propiedad`, `(?:hacer|ascender|nombrar) ${WORDS}(?:administrador|propietario)(?:es|s)?`,
+  `tornar ${WORDS}public[oa]`, `compartilhar ${WORDS}(?:com|acesso)`,
+  'compartilhar (?:(?:o|a|os|as|este|esta|seu|sua) )?(?:arquivo|pasta|documento|link|projeto|repositorio)s?',
+  `(?:adicionar|convidar) ${WORDS}(?:administrador|proprietario|colaborador|usuario|membro)(?:es|s)?`, `transferir ${WORDS}propriedade`, `(?:tornar|promover) ${WORDS}(?:administrador|proprietario)(?:es|s)?`,
+  `rendre ${WORDS}publi(?:c|que)`, `partager ${WORDS}(?:avec|acces)`, 'partager (?:le|la|les|un|une|ce|cet|cette|ces|mon|votre)',
+  `(?:ajouter|inviter) ${WORDS}(?:administrateur|proprietaire|collaborateur|utilisateur|membre)s?`, `transferer ${WORDS}propriete`, `(?:promouvoir|nommer) ${WORDS}(?:administrateur|proprietaire)s?`,
+  // A German compound ends in what it names: "Benutzerberechtigungen", "Adminrechte", "Admin-Rolle".
+  `offentlich ${WORDS}machen`,
+  `\\p{L}*(?:berechtigung(?:en)?|zugriff|rechte?|rollen?) ${WORDS}(?:andern|bearbeiten|verwalten|gewahren|erteilen|entziehen|vergeben|zuweisen|entfernen|widerrufen|loschen)`, `mit ${WORDS}(?:teilen|freigeben)`, '(?:teilen|freigeben) mit',
+  // "Freigeben" also approves ("Rechnung freigeben"), so without "mit" it counts only next to what is shared.
+  // A German compound ends in what it names: "Projektordner", "Kundendatei".
+  `\\p{L}*(?:datei|ordner|dokument|link|projekt|kalender|repository|ablage)(?:en|e|s)? ${WORDS}(?:teilen|freigeben)`,
+  `(?:admin(?:istrator)?|eigentumer|mitarbeiter|nutzer|mitglied)(?:en|er|s)? ${WORDS}(?:hinzufugen|einladen)`, `eigentum(?:srechte)? ${WORDS}ubertragen`, `(?:admin(?:istrator)?|eigentumer) ${WORDS}(?:machen|ernennen|befordern)`,
+  `rendere? ${WORDS}pubblic[oa]`, `condivid(?:i|ere) ${WORDS}(?:con|accesso)`,
+  'condivid(?:i|ere) (?:(?:il|la|i|le|questo|questa|questi) )?(?:file|cartell[ae]|document[oi]|link|progett[oi])',
+  `(?:aggiungi|aggiungere|invita|invitare) ${WORDS}(?:amministrator[ei]|proprietari[oi]|collaborator[ei]|utent[ei]|membr[oi])`,
+  `trasferi(?:sci|re) ${WORDS}proprieta`, `(?:rendi|nomina|promuovi) ${WORDS}(?:amministrator[ei]|proprietari[oi])`,
+  '^(?:share|invite|compartir|invitar|compartilhar|convidar|partager|inviter|teilen|freigeben|einladen|condividi|condividere|invita|invitare)$',
+];
+const PERMANENT_DELETIONS = [
+  `delet(?:e|ing) ${WORDS}(?:permanently|forever)`, '(?:permanently|forever) delete', `empty ${WORDS}(?:trash|recycle bin)`, `(?:delete|close) ${WORDS}account`,
+  `(?:borr|elimin)(?:ar|a|e) ${WORDS}(?:definitivamente|para siempre|permanentemente|de forma permanente)`, `vaci(?:ar|a|e) ${WORDS}papelera`, `(?:eliminar|borrar|cerrar) ${WORDS}cuenta`,
+  `(?:excluir|apagar|eliminar|exclua|apague|elimine) ${WORDS}(?:definitivamente|para sempre|permanentemente)`, `esvaziar ${WORDS}(?:lixeira|lixo)`, `(?:excluir|apagar|eliminar|encerrar) ${WORDS}conta`,
+  `supprime[rz]? ${WORDS}(?:definitivement|pour toujours)`, `vide[rz] ${WORDS}corbeille`, `(?:supprime[rz]|ferme[rz]) ${WORDS}compte`,
+  `(?:endgultig|dauerhaft|fur immer) ${WORDS}loschen`, `loschen ${WORDS}(?:endgultig|dauerhaft)`, `papierkorb ${WORDS}leeren`, `(?:konto|account) ${WORDS}(?:loschen|schliessen|schließen)`,
+  `(?:elimina(?:re)?|cancella(?:re)?) ${WORDS}(?:definitivamente|per sempre)`, `svuota(?:re)? ${WORDS}cestino`, `(?:elimina(?:re)?|cancella(?:re)?|chiudi|chiudere) ${WORDS}(?:l.)?account`,
+];
+// WebMCP tools that grant OAuth access, in the same six languages: an authorization verb next to "oauth" or an app.
+const OAUTH_VERBS = '(?:authori[sz]e|consent|grant|autoriza(?:r)?|consentir|conceder|otorgar|autoris(?:er|e|ez)|accorder|' +
+  'autorisieren|genehmigen|zustimmen|gewahren|autorizza(?:re)?|consentire|concedi|concedere)';
+const OAUTH_TARGETS = '(?:oauth2?|app|apps|application|aplicacion|aplicativo|aplicacao|anwendung|applicazione)';
+
+const wordPattern = (phrases: string[]) => '(?:^|[^\\p{L}\\p{N}])(?:' + phrases.join('|') + ')(?![\\p{L}\\p{N}])';
+
+export function buildPermissionRules(): PermissionRulesJson {
+  return {
+    delicate: wordPattern(DELICATE_WORDS),
+    sensitiveChange: wordPattern(SENSITIVE_CHANGES),
+    permanentDelete: wordPattern(PERMANENT_DELETIONS),
+    oauthTool: `\\b${OAUTH_VERBS}(?: \\w+){0,3} ${OAUTH_TARGETS}\\b|\\b${OAUTH_TARGETS}(?: \\w+)? ${OAUTH_VERBS}\\b|\\b(?:consentimiento|consentement|einwilligung|consenso) oauth2?\\b`,
+  };
+}

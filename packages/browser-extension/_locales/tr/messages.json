@@ -1,133 +1,212 @@
 {
-  "permissionLabel": {"message":"İzinler"},
-  "permissionLevel_read_only": {"message":"Yalnızca oku"},
-  "permissionLevel_ask_all": {"message":"Her şey için sor"},
-  "permissionLevel_ask_sensitive": {"message":"Hassas adımlar için sor"},
-  "permissionLevel_no_ask": {"message":"Sorma"},
-  "permissionTitle": {"message":"Bu işleme izin verilsin mi?"},
-  "permissionAllow": {"message":"İzin ver"},
-  "permissionCancel": {"message":"İptal"},
-  "permissionRequest": {"message":"Ajan $three$ sitesinde$two$ $one$ istiyor.","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
-  "permissionSchedule": {"message":"“$one$” senaryosunun hassas adımları dahil kendi kendine çalışmasına izin verilsin mi?","placeholders":{"one":{"content":"$1"}}},
-  "permissionAction_click": {"message":"tıklamak"},
-  "permissionAction_fill": {"message":"doldurmak"},
-  "permissionAction_select": {"message":"bir seçenek seçmek"},
-  "permissionAction_choose": {"message":"bir seçenek belirlemek"},
-  "permissionAction_check": {"message":"bir onay kutusunu değiştirmek"},
-  "permissionAction_press": {"message":"bir tuşa basmak"},
-  "permissionAction_drag": {"message":"sürüklemek"},
-  "permissionAction_upload": {"message":"bir dosya yüklemek"},
-  "permissionAction_download": {"message":"indirmek"},
-  "permissionAction_goto": {"message":"bir sayfayı açmak"},
-  "permissionAction_back": {"message":"geri gitmek"},
-  "permissionAction_forward": {"message":"ileri gitmek"},
-  "permissionAction_reload": {"message":"sayfayı yenilemek"},
-  "permissionAction_read": {"message":"bir anahtarı kopyalamak"},
-  "logOpen": { "message": "Günlüğü gör" },
-  "logHeading": { "message": "Etkinlik günlüğü" },
-  "logDay": { "message": "Gün" },
-  "logReload": { "message": "Yenile" },
-  "logTime": { "message": "Saat" },
-  "logSite": { "message": "Site" },
-  "logSummary": { "message": "Ne yaptı" },
-  "logOutcome": { "message": "Sonuç" },
-  "logPrevious": { "message": "Önceki" },
-  "logNext": { "message": "Sonraki" },
-  "logLoading": { "message": "Günlük yükleniyor…" },
-  "logEmpty": { "message": "Bu günde etkinlik yok." },
-  "logSuccess": { "message": "Başarılı" },
-  "logBefore": { "message": "Önce" },
-  "logAfter": { "message": "Sonra" },
-  "logUnavailable": { "message": "Günlük açılamadı." },
+  "permissionSite24h": {
+    "message": "Bu sitede 24 saat izin ver"
+  },
+  "permissionSiteAlways": {
+    "message": "Bu sitede her zaman izin ver"
+  },
+  "permissionSites": {
+    "message": "İzin verilen siteler"
+  },
+  "permissionPending": {
+    "message": "Bekleyen izinler"
+  },
+  "permissionSiteNoExpiry": {
+    "message": "Süresiz"
+  },
+  "permissionSiteRemove": {
+    "message": "Kaldır"
+  },
+  "permissionAction_oauth": {
+    "message": "bir uygulamaya erişim izni vermek"
+  },
+  "permissionAction_sensitive_change": {
+    "message": "izinleri veya erişimi değiştirmek"
+  },
+  "permissionAction_permanent_delete": {
+    "message": "kalıcı olarak silmek"
+  },
+  "permissionLabel": {
+    "message": "İzinler"
+  },
+  "profileLabel": {
+    "message": "Bu profilin adı"
+  },
+  "profilePlaceholder": {
+    "message": "ör. İş"
+  },
+  "profileSaved": {
+    "message": "Profil kaydedildi."
+  },
+  "recipeDone": {
+    "message": "Zamanlanmış tarif tamamlandı"
+  },
+  "recipeFailed": {
+    "message": "Zamanlanmış tarif tamamlanmadı"
+  },
+  "permissionLevel_read_only": {
+    "message": "Yalnızca oku"
+  },
+  "permissionLevel_ask_all": {
+    "message": "Her şey için sor"
+  },
+  "permissionLevel_ask_sensitive": {
+    "message": "Hassas adımlar için sor"
+  },
+  "permissionLevel_no_ask": {
+    "message": "Sorma"
+  },
+  "permissionTitle": {
+    "message": "Bu işleme izin verilsin mi?"
+  },
+  "permissionAllow": {
+    "message": "İzin ver"
+  },
+  "permissionCancel": {
+    "message": "İptal"
+  },
+  "permissionRequest": {
+    "message": "Ajan $three$ sitesinde$two$ $one$ istiyor.",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      },
+      "three": {
+        "content": "$3"
+      }
+    }
+  },
+  "permissionBatch": {
+    "message": "Aracı bu işlem grubunu $one$ üzerinde çalıştırmak istiyor: $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "permissionMore": {
+    "message": "ve $one$ tane daha",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionSchedule": {
+    "message": "“$one$” senaryosunun hassas adımları dahil kendi kendine çalışmasına izin verilsin mi?",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionAction_click": {
+    "message": "tıklamak"
+  },
+  "permissionAction_fill": {
+    "message": "doldurmak"
+  },
+  "permissionAction_select": {
+    "message": "bir seçenek seçmek"
+  },
+  "permissionAction_choose": {
+    "message": "bir seçenek belirlemek"
+  },
+  "permissionAction_check": {
+    "message": "bir onay kutusunu değiştirmek"
+  },
+  "permissionAction_press": {
+    "message": "bir tuşa basmak"
+  },
+  "permissionAction_drag": {
+    "message": "sürüklemek"
+  },
+  "permissionAction_upload": {
+    "message": "bir dosya yüklemek"
+  },
+  "permissionAction_download": {
+    "message": "indirmek"
+  },
+  "permissionAction_goto": {
+    "message": "bir sayfayı açmak"
+  },
+  "permissionAction_back": {
+    "message": "geri gitmek"
+  },
+  "permissionAction_forward": {
+    "message": "ileri gitmek"
+  },
+  "permissionAction_reload": {
+    "message": "sayfayı yenilemek"
+  },
+  "permissionAction_read": {
+    "message": "bir anahtarı kopyalamak"
+  },
+  "logOpen": {
+    "message": "Günlüğü gör"
+  },
+  "logHeading": {
+    "message": "Etkinlik günlüğü"
+  },
+  "logDay": {
+    "message": "Gün"
+  },
+  "logReload": {
+    "message": "Yenile"
+  },
+  "logTime": {
+    "message": "Saat"
+  },
+  "logSite": {
+    "message": "Site"
+  },
+  "logSummary": {
+    "message": "Ne yaptı"
+  },
+  "logOutcome": {
+    "message": "Sonuç"
+  },
+  "logPrevious": {
+    "message": "Önceki"
+  },
+  "logNext": {
+    "message": "Sonraki"
+  },
+  "logLoading": {
+    "message": "Günlük yükleniyor…"
+  },
+  "logEmpty": {
+    "message": "Bu günde etkinlik yok."
+  },
+  "logSuccess": {
+    "message": "Başarılı"
+  },
+  "logBefore": {
+    "message": "Önce"
+  },
+  "logAfter": {
+    "message": "Sonra"
+  },
+  "logUnavailable": {
+    "message": "Günlük açılamadı."
+  },
   "languageTag": {
     "message": "tr"
   },
-  "actionSnapshot": {
-    "message": "Sayfayı oku"
-  },
-  "actionClick": {
-    "message": "Bir öğeye tıkla"
-  },
-  "actionFill": {
-    "message": "Metin gir"
-  },
-  "actionFillPii": {
-    "message": "Kişisel bilgileri doldur"
-  },
-  "actionScroll": {
-    "message": "Sayfayı kaydır"
-  },
-  "actionNavigate": {
-    "message": "Bir adres aç"
-  },
-  "actionPayment": {
-    "message": "Ödeme yap"
-  },
-  "actionSend": {
-    "message": "Gönder"
-  },
-  "actionOauth": {
-    "message": "Hesap bağla"
-  },
-  "actionSensitiveChange": {
-    "message": "Hassas bir değişiklik yap"
-  },
-  "actionNetworkSummary": {
-    "message": "Bağlantı özetini görüntüle"
-  },
   "cmdPanicStop": {
     "message": "Hemen durdur"
-  },
-  "cmdPinToPrompt": {
-    "message": "Bu bilgiyi kullan"
-  },
-  "approvalTitle": {
-    "message": "Bu işleme izin verilsin mi?"
-  },
-  "approve": {
-    "message": "Onayla"
-  },
-  "deny": {
-    "message": "Reddet"
-  },
-  "grant": {
-    "message": "Bu sekmede izin ver"
-  },
-  "site": {
-    "message": "Site"
-  },
-  "action": {
-    "message": "İşlem"
-  },
-  "recipient": {
-    "message": "Alıcı"
-  },
-  "change": {
-    "message": "Değişiklik"
-  },
-  "address": {
-    "message": "Adres"
-  },
-  "amount": {
-    "message": "Tutar"
-  },
-  "statusActive": {
-    "message": "Bu sekmede etkin bir oturum var"
-  },
-  "statusRevoked": {
-    "message": "İzin geri alındı. Yeniden başlamak için onayınız gerekiyor."
   },
   "statusIdle": {
     "message": "Bu sekmede oturum yok"
   },
   "statusDisconnected": {
     "message": "Browsen bağlantısı kesildi"
-  },
-  "modeReadOnly": {
-    "message": "Salt okunur"
-  },
-  "modeInteractive": {
-    "message": "Etkileşimli yardım"
   },
   "shortcutUnassigned": {
     "message": "Kısayol atanmamış"
@@ -149,12 +228,6 @@
   },
   "firefoxDescription": {
     "message": "Seçilen sekmenin yapısına ilişkin özeti bilgisayarınızdaki Browsen ile paylaşın."
-  },
-  "handoverInstructions": {
-    "message": "Sıra sizde. Bu adımı tamamlayıp Devam et’e tıklayın."
-  },
-  "handoverContinue": {
-    "message": "Devam et"
   },
   "firefoxIntro": {
     "message": "Bu sekmedeki ana bölümlerin, başlıkların, tabloların ve listelerin sayısını ve teknik bağlantı bilgilerini bilgisayarınızdaki Browsen’a gönderin."
@@ -179,6 +252,9 @@
   },
   "handoverTitle": {
     "message": "Browsen yardımınıza ihtiyaç duyuyor"
+  },
+  "handoverUseNotification": {
+    "message": "Browsen bildiriminden yanıtlayın."
   },
   "handoverDone": {
     "message": "Bitti"
@@ -237,5 +313,23 @@
   },
   "firefoxTabUnavailable": {
     "message": "Normal bir web sekmesi seçin ve özeti paylaşırken açık tutun."
+  },
+  "permissionAction_webmcp": {
+    "message": "sitenin bir aracını kullanmak"
+  },
+  "permissionAction_session_restore": {
+    "message": "kayıtlı bir oturumu geri yüklemek"
+  },
+  "viewerAccessLabel": {
+    "message": "Live viewer"
+  },
+  "viewerAccess_off": {
+    "message": "Off"
+  },
+  "viewerAccess_agent": {
+    "message": "Agent tabs only"
+  },
+  "viewerAccess_all": {
+    "message": "All tabs"
   }
 }

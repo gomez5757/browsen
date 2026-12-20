@@ -101,6 +101,7 @@ function setUp(options: {
   devicePixelRatio?: number;
   refs?: Map<number, ReturnType<typeof node> | undefined>;
   closedHost?: number;
+  documentRoot?: object;
   layout?: { width: number; height: number };
   onMasked?: () => void;
   capture?: (attempt: number) => string | Promise<string>;
@@ -148,7 +149,7 @@ function setUp(options: {
       case 'Page.enable': return {};
       case 'Page.createIsolatedWorld': return { executionContextId: ++contextId };
       case 'Runtime.evaluate': {
-        if (String(params?.expression).startsWith('({ url: location.href')) {
+        if (String(params?.expression).includes('url: location.href')) {
           const { clientWidth: vw, clientHeight: vh } = main.document.documentElement as { clientWidth?: number; clientHeight?: number };
           return { result: { value: { url: location.href, vw, vh, sx: 100, sy: 200, dpr: options.devicePixelRatio ?? 1 } } };
         }
@@ -167,7 +168,7 @@ function setUp(options: {
         const backendNodeId = params?.backendNodeId;
         return options.refs?.get(Number(backendNodeId)) ? { object: { objectId: `${backendNodeId}` } } : {};
       }
-      case 'DOM.getDocument': return options.closedHost === undefined ? {} : {
+      case 'DOM.getDocument': return options.documentRoot ? { root: options.documentRoot } : options.closedHost === undefined ? {} : {
         root: { children: [{ backendNodeId: options.closedHost, shadowRoots: [{ shadowRootType: 'closed' }] }] },
       };
       case 'Runtime.callFunctionOn': {
@@ -236,6 +237,31 @@ describe('captureTabScreenshot', () => {
     await expect(captureTabScreenshot(session)).resolves.toMatchObject({ maskedCount: 3 });
     expect(calls('DOM.getDocument')[0]?.[2]).toEqual({ depth: -1, pierce: true });
     expect([host, canvas, picture].flatMap(markers)).toEqual([]);
+  });
+
+  // Seen in agent chats on Google Sheets and Remote Desktop: SCREENSHOT_MASK_FAILED on parts that paint nothing.
+  it.each([[0, 'resolves'], [1, 'rejects']] as const)('masks around an unpainted secret field (boxes: %i) instead of failing', async (boxes, outcome) => {
+    const stubborn = node('input', { type: 'password' }, '', 'x');
+    Object.assign(stubborn, { getClientRects: () => Array.from({ length: boxes }, () => ({})) });
+    stubborn.style.setProperty = () => {};
+    const { session, calls } = setUp({ main: page([stubborn]), cssBlocked: true });
+    if (outcome === 'resolves') await expect(captureTabScreenshot(session)).resolves.toMatchObject({ maskedCount: 1 });
+    else await expect(captureTabScreenshot(session)).rejects.toThrow('SCREENSHOT_MASK_FAILED');
+    expect(calls('Page.captureScreenshot')).toHaveLength(boxes ? 0 : 1);
+  });
+
+  // Found on Chrome Remote Desktop on 2026-12-16: a frame of another origin on the same site shares the page's process,
+  // so DOM.getDocument listed its closed shadow roots, which the main world cannot resolve. Such frames are masked whole.
+  it('skips closed shadow hosts in frames of another origin and still captures', async () => {
+    const host = node('div');
+    const closed = (backendNodeId: number) => ({ backendNodeId, shadowRoots: [{ shadowRootType: 'closed' }] });
+    const { session, calls } = setUp({ main: page([host]), refs: new Map([[43, host]]), documentRoot: {
+      documentURL: 'https://a.test/page', children: [
+        { backendNodeId: 5, contentDocument: { documentURL: 'https://widgets.a.test/', children: [closed(42)] } },
+        { backendNodeId: 6, contentDocument: { documentURL: 'about:srcdoc', children: [closed(43)] } },
+      ] } });
+    await expect(captureTabScreenshot(session)).resolves.toMatchObject({ maskedCount: 1 });
+    expect(calls('DOM.resolveNode').map(([, , params]) => params?.backendNodeId)).toEqual([43]);
   });
 
   it('fails without capturing if a closed shadow host cannot be resolved', async () => {
@@ -505,6 +531,19 @@ describe('captureTabScreenshot', () => {
     expect(markers(masked)).toEqual(['data-browsen-mask-existing']);
   });
 
+  // Found by the tester on 2026-12-17: a button inside a box labelled like a card had no badge.
+  it('annotates a control inside a container whose name only sounds sensitive', async () => {
+    const box = { left: 10, top: 10, width: 10, height: 10 };
+    const card = node('div', { 'aria-label': 'Tarjeta de crédito' }, 'Tarjeta Azul', '', box);
+    const button = node('button', {}, 'Acción visual', '', box);
+    button.parentElement = card;
+    card.childElementCount = 1;
+    const main = page([card, button]);
+    const refs = new Map<number, ReturnType<typeof node> | undefined>([[1, button]]);
+    const { session } = setUp({ main, refs });
+    expect(await captureTabScreenshot(session, { annotate: true })).toMatchObject({ annotatedCount: 1 });
+  });
+
   it('limits annotations to 60 refs and skips out-of-process frames', async () => {
     const buttons = Array.from({ length: 64 }, () => node('button', {}, 'Open', '', { left: 0, top: 0, width: 15, height: 15 }));
     const main = page(buttons);
@@ -601,6 +640,22 @@ describe('captureTabScreenshot', () => {
       .toEqual([['webp', 75], ['webp', 55], ['webp', 30]]);
     expect(markers(password)).toEqual([]);
     expect(main.styles.size).toBe(0);
+  });
+
+  it('zooms into a viewport region at full size and says how image pixels map back to the viewport', async () => {
+    const main = page([]);
+    Object.assign(main.document.documentElement, { clientWidth: 1920, clientHeight: 869 });
+    const { session, calls } = setUp({ main });
+    const shrunk = await captureTabScreenshot(session, { maskSensitive: false });
+    expect(shrunk).toMatchObject({ scale: Number((800 / 1920).toFixed(4)) });
+    const zoom = await captureTabScreenshot(session, { region: { x: 1800, y: 40, width: 400, height: 100 } });
+    expect(calls('Page.captureScreenshot')[1]?.[2]).toMatchObject({ clip: { x: 1900, y: 240, width: 120, height: 100, scale: 1 } });
+    expect(zoom).toMatchObject({ offset: { x: 1800, y: 40 } });
+    expect(zoom).not.toHaveProperty('scale');
+    expect(zoom).not.toHaveProperty('trimmed');
+    await expect(captureTabScreenshot(session, { region: { x: 1, y: 1, width: 1, height: 1 }, fullPage: true })).rejects.toThrow('INVALID_REGION');
+    // A region wholly outside the viewport is an error, not a silent 1x1 crop at the edge.
+    await expect(captureTabScreenshot(session, { region: { x: 99_999, y: 10, width: 50, height: 50 } })).rejects.toThrow('REGION_OUTSIDE_VIEWPORT');
   });
 
   it('downscales wide viewports to maxWidth 800 by default and allows native width with maxWidth 0', async () => {

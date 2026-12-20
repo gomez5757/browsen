@@ -8,7 +8,8 @@ const locales = [
 const source = new URL('../_locales/', import.meta.url);
 const catalogUrl = (root: URL, locale: string) => new URL(`${locale}/messages.json`, root);
 const readCatalog = (root: URL, locale: string) => readFileSync(catalogUrl(root, locale), 'utf8');
-const parseCatalog = (locale: string): Record<string, { message: string }> => JSON.parse(readCatalog(source, locale));
+type CatalogMessage = { message: string; placeholders?: Record<string, { content: string }> };
+const parseCatalog = (locale: string): Record<string, CatalogMessage> => JSON.parse(readCatalog(source, locale));
 
 it('ships exactly the requested locale directories', () => {
   expect(readdirSync(source).sort()).toEqual(locales);
@@ -20,11 +21,13 @@ const manifestKeys = ['chrome', 'firefox'].flatMap(browser => {
 });
 const englishKeys = Object.keys(parseCatalog('en')).sort();
 const popupKeys = ['spacesHeading', 'closeSpace', 'runningActions', 'spaceClosed'];
+const siteKeys = ['permissionSites', 'permissionSite24h', 'permissionSiteAlways', 'permissionSiteNoExpiry', 'permissionSiteRemove',
+  'permissionAction_oauth', 'permissionAction_sensitive_change', 'permissionAction_permanent_delete'];
 
 it.each(locales)('provides all messages in %s', locale => {
   const catalog = parseCatalog(locale);
   expect(Object.keys(catalog).sort()).toEqual(englishKeys);
-  expect(Object.keys(catalog)).toEqual(expect.arrayContaining([...manifestKeys, ...popupKeys]));
+  expect(Object.keys(catalog)).toEqual(expect.arrayContaining([...manifestKeys, ...popupKeys, ...siteKeys]));
   for (const [key, { message }] of Object.entries(catalog)) {
     expect(typeof message, key).toBe('string');
     expect(message.trim(), key).not.toBe('');
@@ -38,6 +41,29 @@ it.each([
 ])('uses the requested popup copy in %s', (locale, ...messages) => {
   const catalog = parseCatalog(locale);
   expect(popupKeys.map(key => catalog[key]?.message)).toEqual(messages);
+});
+
+it.each(locales)('declares the batch approval substitutions in %s', locale => {
+  const catalog = parseCatalog(locale);
+  const substitutions = {
+    permissionBatch: { one: { content: '$1' }, two: { content: '$2' } },
+    permissionMore: { one: { content: '$1' } },
+  };
+  for (const [key, placeholders] of Object.entries(substitutions)) {
+    expect(catalog[key]?.placeholders, key).toEqual(placeholders);
+    const message = catalog[key]?.message ?? '';
+    const references = Array.from(message.matchAll(/\$([a-zA-Z][a-zA-Z0-9_]*)\$/g), match => match[1]);
+    expect(references.sort(), key).toEqual(Object.keys(placeholders).sort());
+    expect(message, key).not.toMatch(/\$\d/);
+  }
+});
+
+it.each([
+  ['en', 'The agent wants to run this batch on $one$: $two$', 'and $one$ more'],
+  ['es', 'El agente quiere ejecutar este lote en $one$: $two$', 'y $one$ más'],
+])('uses the batch approval copy in %s', (locale, ...messages) => {
+  const catalog = parseCatalog(locale);
+  expect(['permissionBatch', 'permissionMore'].map(key => catalog[key]?.message)).toEqual(messages);
 });
 
 const latestCatalogEdit = Math.max(...locales.map(locale => statSync(catalogUrl(source, locale)).mtimeMs));

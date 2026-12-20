@@ -15,7 +15,8 @@ const BROWSERS = {
   edge: 'Microsoft\\Edge', firefox: 'Mozilla',
 } as const;
 export type Browser = keyof typeof BROWSERS;
-export type ExtensionIds = Record<Browser, string>;
+/** Only the browsers given here are registered. */
+export type ExtensionIds = Partial<Record<Browser, string>>;
 const browsers = Object.keys(BROWSERS) as Browser[];
 const exec = promisify(execFile);
 
@@ -50,9 +51,11 @@ function installRoot(options: InstallerOptions) {
 export function planInstallation(ids: ExtensionIds, options: InstallerOptions = {}) {
   const root = installRoot(options);
   const binaryPath = join(root, 'browsen-host.exe');
-  return browsers.map(browser => ({
+  const chosen = browsers.filter(browser => ids[browser] !== undefined);
+  if (!chosen.length) throw new Error('Give at least one extension ID');
+  return chosen.map(browser => ({
     browser, registryKey: registryKey(browser), binaryPath,
-    manifestPath: join(root, `${browser}.json`), manifest: manifest(browser, ids[browser], binaryPath),
+    manifestPath: join(root, `${browser}.json`), manifest: manifest(browser, ids[browser]!, binaryPath),
   }));
 }
 
@@ -136,26 +139,27 @@ async function activateInstallation(
     await copyRuntime(release, helper);
     const binaryPath = join(release, 'browsen-host.exe');
     await Promise.all(plan.map(item => writeFile(join(release, `${item.browser}.json`),
-      `${JSON.stringify(manifest(item.browser, ids[item.browser], binaryPath), null, 2)}\n`)));
-    const old = await Promise.all(browsers.map(async browser =>
+      `${JSON.stringify(manifest(item.browser, ids[item.browser]!, binaryPath), null, 2)}\n`)));
+    const chosen = plan.map(item => item.browser);
+    const old = await Promise.all(chosen.map(async browser =>
       options.root ? undefined : readRegistration(browser)));
     const changed: number[] = [];
     try {
-      for (const [index, browser] of browsers.entries()) {
+      for (const [index, browser] of chosen.entries()) {
         if (options.root) continue;
         await writeRegistration(browser, join(release, `${browser}.json`));
         changed.push(index);
       }
       await writeAtomic(join(root, 'active.json'), JSON.stringify({ release: basename(release) }));
     } catch (error) {
-      const results = await Promise.allSettled(changed.map(index => writeRegistration(browsers[index]!, old[index])));
+      const results = await Promise.allSettled(changed.map(index => writeRegistration(chosen[index]!, old[index])));
       if (results.some(result => result.status === 'rejected')) {
         throw new AggregateError([error, ...results], 'Native host registration rollback failed');
       }
       throw error;
     }
     return plan.map(item => ({ ...item, binaryPath, manifestPath: join(release, `${item.browser}.json`),
-      manifest: manifest(item.browser, ids[item.browser], binaryPath) }));
+      manifest: manifest(item.browser, ids[item.browser]!, binaryPath) }));
   } catch (error) {
     if (!(error instanceof AggregateError)) await rm(release, { recursive: true, force: true });
     throw error;
@@ -211,7 +215,7 @@ export async function diagnoseInstallation(ids: ExtensionIds, options: Installer
     const registered = process.platform === 'win32' && !options.root && !options.dryRun
       ? await readRegistration(item.browser) : undefined;
     const manifestStat = await stat(expectedPath).catch(() => undefined);
-    const expected = manifest(item.browser, ids[item.browser], binaryPath);
+    const expected = manifest(item.browser, ids[item.browser]!, binaryPath);
     let valid = false;
     try {
       const actual = JSON.parse(await readFile(expectedPath, 'utf8'));

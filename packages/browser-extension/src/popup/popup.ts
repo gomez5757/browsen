@@ -1,16 +1,8 @@
 /// <reference lib="es2023.intl" />
 
-import type { Action, Grant } from '@browsen/core-protocol';
-import { renderHandover } from '../overlay/banner.js';
-
 interface Status {
   connected: boolean;
   panicked?: boolean;
-  revoked: boolean;
-  active?: { color: string };
-  offer?: { token: string; origin: string; mode: Grant['mode'] };
-  handover?: string;
-  approval?: { token: string; origin: string; action: Action };
   shortcuts: Record<string, string>;
   runningCount?: number;
   spaces?: { space: string; count: number }[];
@@ -24,7 +16,6 @@ document.documentElement.lang = language;
 document.documentElement.dir = /^(ar|he)$/.test(language) ? 'rtl' : 'ltr';
 const numbers = new Intl.NumberFormat(language);
 const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id)! as T;
-const modal = get<HTMLDialogElement>('approval');
 const closeModal = get<HTMLDialogElement>('close-space');
 const confirmClose = get<HTMLButtonElement>('confirm-close-space');
 const closeFeedback = get('close-space-feedback');
@@ -64,27 +55,146 @@ if (chrome.tabGroups && chrome.storage?.local) {
     }
   });
 }
+const viewerAccessSelect = get<HTMLSelectElement>('viewer-access-level');
+const viewerAccessOptions = [
+  ['off', 'Apagado'],
+  ['agent', 'Solo pestañas del agente'],
+  ['all', 'Todas las pestañas'],
+];
+get('viewer-access-label').textContent = tr('viewerAccessLabel', 'Visor en Orca');
+for (const [value, label] of viewerAccessOptions) {
+  const option = document.createElement('option');
+  option.value = value ?? '';
+  option.textContent = tr('viewerAccess_' + value, label ?? '');
+  viewerAccessSelect.append(option);
+}
+async function showViewerAccess(): Promise<void> {
+  const { viewerAccess } = await chrome.storage.local.get('viewerAccess');
+  viewerAccessSelect.value = typeof viewerAccess === 'string' &&
+    viewerAccessOptions.some(([value]) => value === viewerAccess) ? viewerAccess : 'agent';
+}
+if (chrome.tabGroups && chrome.storage?.local) {
+  void showViewerAccess().then(() => { get('viewer-access').hidden = false; }).catch(() => undefined);
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes.viewerAccess) void showViewerAccess().catch(() => undefined);
+  });
+  viewerAccessSelect.addEventListener('change', async event => {
+    if (!event.isTrusted) return;
+    viewerAccessSelect.disabled = true;
+    try {
+      if (!await chrome.runtime.sendMessage({ type: 'browsen:viewer-access', access: viewerAccessSelect.value })) throw new Error();
+    } catch {
+      feedback.textContent = tr('changeUnconfirmed', 'No se pudo confirmar el cambio.');
+    } finally {
+      await showViewerAccess().catch(() => undefined);
+      viewerAccessSelect.disabled = false;
+    }
+  });
+}
+type SitePermission = { host: string; expiresAt: number | null };
+const sitePermissions = get('site-permissions');
+const siteList = get('site-permissions-list');
+get('site-permissions-heading').textContent = tr('permissionSites', 'Sitios con permiso');
+const siteExpiryFormat = new Intl.DateTimeFormat(language, { dateStyle: 'short', timeStyle: 'short' });
+let siteListVersion = 0;
+async function showSitePermissions(): Promise<void> {
+  const version = ++siteListVersion;
+  const grants = await chrome.runtime.sendMessage({ type: 'browsen:site-permissions' }) as SitePermission[] | false;
+  if (version !== siteListVersion || !Array.isArray(grants)) return;
+  const rows = grants.map(({ host, expiresAt }) => {
+    const row = document.createElement('li');
+    const info = document.createElement('span');
+    info.textContent = host + ' · ' + (expiresAt === null ? tr('permissionSiteNoExpiry', 'Sin caducidad') : siteExpiryFormat.format(expiresAt));
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = tr('permissionSiteRemove', 'Quitar');
+    remove.setAttribute('aria-label', remove.textContent + ' · ' + host);
+    remove.addEventListener('click', async event => {
+      if (!event.isTrusted) return;
+      remove.disabled = true;
+      try {
+        if (!await chrome.runtime.sendMessage({ type: 'browsen:site-permission-remove', host })) throw new Error();
+        await showSitePermissions();
+      } catch {
+        feedback.textContent = tr('changeUnconfirmed', 'No se pudo confirmar el cambio.');
+      } finally {
+        remove.disabled = false;
+      }
+    });
+    row.append(info, remove);
+    return row;
+  });
+  siteList.replaceChildren(...rows);
+  sitePermissions.hidden = !rows.length;
+}
+void showSitePermissions().catch(() => undefined);
+
+// Permission prompts also wait here: Windows can hide the notification (Do not disturb).
+const approvals = get('approvals');
+const approvalList = get('approvals-list');
+get('approvals-heading').textContent = tr('permissionPending', 'Permisos pendientes');
+let approvalVersion = 0;
+async function showApprovals(): Promise<void> {
+  const version = ++approvalVersion;
+  const pending = await chrome.runtime.sendMessage({ type: 'browsen:approvals' }) as { id: string; text: string; origin: string }[] | false;
+  if (version !== approvalVersion || !Array.isArray(pending)) return;
+  const rows = pending.map(({ id, text, origin }) => {
+    const row = document.createElement('li');
+    const info = document.createElement('span');
+    info.textContent = origin ? `${text} · ${origin}` : text;
+    const buttons = (['done', 'cancelled'] as const).map(answer => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = answer === 'done' ? tr('permissionAllow', 'Permitir') : tr('permissionCancel', 'Cancelar');
+      button.addEventListener('click', async event => {
+        if (!event.isTrusted) return;
+        for (const other of buttons) other.disabled = true;
+        try {
+          if (!await chrome.runtime.sendMessage({ type: 'browsen:approval-answer', id, answer })) throw new Error();
+        } catch {
+          feedback.textContent = tr('changeUnconfirmed', 'No se pudo confirmar el cambio.');
+        }
+        await showApprovals();
+      });
+      return button;
+    });
+    row.append(info, ...buttons);
+    return row;
+  });
+  approvalList.replaceChildren(...rows);
+  approvals.hidden = !rows.length;
+}
+void showApprovals().catch(() => undefined);
+chrome.storage?.onChanged?.addListener((changes, area) => {
+  if (area === 'local' && Object.keys(changes).some(key => key.startsWith('permissionSite:'))) {
+    void showSitePermissions().catch(() => undefined);
+  }
+});
+// Agents pick this browser profile with BROWSEN_PROFILE set to the same name.
+const profileInput = get<HTMLInputElement>('profile-name');
+get('profile-label').textContent = tr('profileLabel', 'Nombre de este perfil');
+profileInput.placeholder = tr('profilePlaceholder', 'p. ej. Trabajo');
+if (chrome.storage?.local) {
+  void chrome.storage.local.get('profileName').then(({ profileName }) => {
+    profileInput.value = typeof profileName === 'string' ? profileName : '';
+    get('profile').hidden = false;
+  }).catch(() => undefined);
+  profileInput.addEventListener('change', async event => {
+    if (!event.isTrusted) return;
+    try {
+      if (!await chrome.runtime.sendMessage({ type: 'browsen:profile', name: profileInput.value })) throw new Error();
+      feedback.textContent = tr('profileSaved', 'Perfil guardado.');
+    } catch {
+      feedback.textContent = tr('changeUnconfirmed', 'No se pudo confirmar el cambio.');
+    }
+  });
+}
 const spaceRows = new Map<string, { row: HTMLLIElement; countLabel: HTMLSpanElement; count: number }>();
 let closingSpace: string | undefined;
 let closePending = false;
-let approvalToken: string | undefined;
 let version = 0;
 
-const labels: Record<Action['kind'], string> = {
-  snapshot: tr('actionSnapshot', 'Read the page'), click: tr('actionClick', 'Click an item'),
-  fill: tr('actionFill', 'Enter text'), fill_pii: tr('actionFillPii', 'Fill in personal data'),
-  scroll: tr('actionScroll', 'Scroll the page'), navigate: tr('actionNavigate', 'Open an address'),
-  payment: tr('actionPayment', 'Make a payment'), send: tr('actionSend', 'Send'),
-  oauth: tr('actionOauth', 'Connect an account'), sensitive_change: tr('actionSensitiveChange', 'Make a sensitive change'),
-  network_summary: tr('actionNetworkSummary', 'View a connection summary'),
-};
-
-for (const id of ['panic', 'modal-panic', 'panic-label']) get(id).textContent = tr('cmdPanicStop', 'Stop now');
-get('pin-label').textContent = tr('cmdPinToPrompt', 'Use this detail');
-get('approval-title').textContent = tr('approvalTitle', 'Allow this action?');
-get('approve').textContent = tr('approve', 'Approve');
-get('deny').textContent = tr('deny', 'Deny');
-get('grant').textContent = tr('grant', 'Allow in this tab');
+for (const id of ['panic', 'panic-label']) get(id).textContent = tr('cmdPanicStop', 'Stop now');
 get('resume').textContent = tr('resume', 'Resume Browsen');
 get('spaces-heading').textContent = tr('spacesHeading', 'Agent spaces');
 const openLog = get<HTMLButtonElement>('open-log');
@@ -99,37 +209,6 @@ const closeTabsLabel = tr('closeSpaceTabs', 'Close the tabs in this space');
 get('close-space-title').textContent = closeTabsLabel;
 confirmClose.textContent = closeTabsLabel;
 get('cancel-close-space').textContent = tr('handoverCancel', 'Cancel');
-
-function showApproval(item: Status['approval']): void {
-  if (item?.token === approvalToken) return;
-  approvalToken = item?.token;
-  get('approval-feedback').textContent = '';
-  const details = get('details');
-  details.replaceChildren();
-  if (!item) { modal.close(); return; }
-  function row(label: string, value: string, direction: 'auto' | 'ltr' = 'auto'): void {
-    const term = document.createElement('dt');
-    const description = document.createElement('dd');
-    term.textContent = label;
-    description.dir = direction;
-    description.textContent = value;
-    details.append(term, description);
-  }
-  const { action } = item;
-  row(tr('site', 'Site'), item.origin, 'ltr');
-  row(tr('action', 'Action'), labels[action.kind]);
-  if ('recipient' in action) row(tr('recipient', 'Recipient'), action.recipient);
-  if ('change' in action) row(tr('change', 'Change'), action.change);
-  if ('url' in action) row(tr('address', 'Address'), action.url, 'ltr');
-  if (action.kind === 'payment') {
-    const { value, scale, currency } = action.amount;
-    const format = new Intl.NumberFormat(language, { minimumFractionDigits: scale, maximumFractionDigits: scale });
-    // The protocol value is an integer string. Intl accepts decimal strings without rounding through Number.
-    const decimal = `${value}e-${scale}` as `${number}`;
-    row(tr('amount', 'Amount'), `${format.format(decimal)} ${currency}`, 'ltr');
-  }
-  if (!modal.open) modal.showModal();
-}
 
 function showActivity(state: Status): void {
   const activity = get('activity');
@@ -224,8 +303,6 @@ confirmClose.onclick = async () => {
 
 const statuses = {
   panicked: ['statusPanicked', 'Stopped. Agents cannot act until you resume.'],
-  active: ['statusActive', 'Session active in this tab'],
-  revoked: ['statusRevoked', 'Permission withdrawn. Your approval is needed to start again.'],
   idle: ['statusIdle', 'No session in this tab'],
   disconnected: ['statusDisconnected', 'Browsen is disconnected'],
 } as const;
@@ -238,48 +315,27 @@ async function refresh(): Promise<void> {
     if (request !== version) return;
     if (!state) throw new Error('Missing status');
     get('resume').hidden = !state.panicked;
-    const statusName = state.panicked ? 'panicked' : state.active ? 'active' : state.revoked ? 'revoked'
-      : state.connected ? 'idle' : 'disconnected';
+    const statusName = state.panicked ? 'panicked' : state.connected ? 'idle' : 'disconnected';
     const [label, fallback] = statuses[statusName];
     status.dataset.state = statusName;
     status.textContent = tr(label, fallback);
-    get('panel').style.setProperty('--agent', state.active?.color ?? 'transparent');
     showActivity(state);
-    const offer = get('offer');
-    offer.hidden = !state.offer;
-    const mode = state.offer?.mode === 'strict_read' ? tr('modeReadOnly', 'Read only') : tr('modeInteractive', 'Interactive assistance');
-    const offerText = offer.querySelector('p')!;
-    offerText.replaceChildren();
-    if (state.offer) {
-      const origin = document.createElement('bdi');
-      origin.dir = 'ltr';
-      origin.textContent = state.offer.origin;
-      offerText.append(`${mode} · `, origin);
+    const shortcut = get('panic-key');
+    const binding = state.shortcuts['panic-stop'];
+    if (binding) {
+      const kbd = document.createElement('kbd');
+      kbd.dir = 'ltr';
+      kbd.textContent = binding;
+      shortcut.replaceChildren(kbd);
+    } else {
+      shortcut.textContent = tr('shortcutUnassigned', 'No shortcut assigned');
     }
-    get('grant').dataset.token = state.offer?.token ?? '';
-    for (const [id, key] of [['panic-key', 'panic-stop'], ['pin-key', 'pin-to-prompt']] as const) {
-      const shortcut = get(id);
-      const binding = state.shortcuts[key];
-      if (binding) {
-        const kbd = document.createElement('kbd');
-        kbd.dir = 'ltr';
-        kbd.textContent = binding;
-        shortcut.replaceChildren(kbd);
-      } else {
-        shortcut.textContent = tr('shortcutUnassigned', 'No shortcut assigned');
-      }
-    }
-    renderHandover(get('handover'), state.handover,
-      tr('handoverInstructions', 'Your turn: finish this step and click Continue.'),
-      tr('handoverContinue', 'Continue'));
-    showApproval(state.approval);
   } catch {
     if (request !== version) return;
     status.dataset.state = 'error';
     status.textContent = tr('statusUnavailable', 'Could not check the status');
-    for (const id of ['offer', 'handover', 'spaces', 'activity']) get(id).hidden = true;
-    showActivity({ connected: false, revoked: false, shortcuts: {} });
-    showApproval(undefined);
+    for (const id of ['spaces', 'activity']) get(id).hidden = true;
+    showActivity({ connected: false, shortcuts: {} });
   }
 }
 
@@ -301,28 +357,16 @@ async function send(type: string, fields: object = {}): Promise<void> {
   if (result === 'ok') {
     feedback.textContent = type === 'browsen:panic' ? tr('sessionsStopped', 'Sessions stopped') : '';
   } else {
-    const target = modal.open ? get('approval-feedback') : closeModal.open ? closeFeedback : feedback;
-    target.textContent = changeError(result);
+    (closeModal.open ? closeFeedback : feedback).textContent = changeError(result);
   }
 }
 
-for (const id of ['panic', 'modal-panic']) get(id).onclick = () => void send('browsen:panic');
+get('panic').onclick = () => void send('browsen:panic');
 get('resume').onclick = () => void send('browsen:resume');
-get('grant').onclick = () => void send('browsen:grant', { token: get('grant').dataset.token });
-get('continue').onclick = () => void send('browsen:continue', { token: get('continue').dataset.token });
-function decide(approved: boolean): void {
-  // One decision per approval: a double click must not send a second, failing one.
-  const token = approvalToken;
-  if (!token || get<HTMLButtonElement>('approve').disabled) return;
-  get<HTMLButtonElement>('approve').disabled = get<HTMLButtonElement>('deny').disabled = true;
-  void send('browsen:decision', { token, approved }).finally(() => {
-    get<HTMLButtonElement>('approve').disabled = get<HTMLButtonElement>('deny').disabled = false;
-  });
-}
-get('approve').onclick = () => decide(true);
-get('deny').onclick = () => decide(false);
-modal.addEventListener('cancel', event => { event.preventDefault(); decide(false); });
 chrome.runtime.onMessage.addListener((message, sender) => {
-  if (sender.id === chrome.runtime.id && !sender.tab && message?.type === 'browsen:refresh') void refresh();
+  if (sender.id === chrome.runtime.id && !sender.tab && message?.type === 'browsen:refresh') {
+    void refresh();
+    void showApprovals().catch(() => undefined);
+  }
 });
 void refresh();

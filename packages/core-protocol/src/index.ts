@@ -8,3 +8,6 @@ export { ExtractFieldsSchema } from './field-extraction.js';
 export * from './site-policy.js';
 export { SitePolicySchema } from './extension.js';
 export * from './download-path.js';
+export * from './collect.js';
+export { SECRET_NAME_SOURCE, TOKEN_SOURCE } from './secret-names.js';
+export * from './viewer.js';

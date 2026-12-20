@@ -2,7 +2,8 @@ import { runInNewContext } from 'node:vm';
 import { afterEach, expect, it, vi } from 'vitest';
 import { checkContext, type TabSession } from '../src/mv3/cdp-session.js';
 import { handover } from '../src/mv3/user-io.js';
-import { CAPTURE_COPY, runSteps } from '../src/mv3/run-steps.js';
+import { runSteps } from '../src/mv3/run-steps.js';
+import { captureCopy as CAPTURE_COPY } from '../src/page/steps.js';
 
 vi.mock('../src/mv3/page-tree.js', async importOriginal => ({
   ...await importOriginal<typeof import('../src/mv3/page-tree.js')>(),
@@ -37,10 +38,10 @@ function page(level: string, copied = KEY) {
         const args = (params.arguments as { value: unknown }[] | undefined) ?? [];
         if (fn.includes('clipboard')) return { result: { value: copied } };
         if (fn.includes('setter')) return { result: { value: args[0]?.value } };
+        if (fn.includes('this.readOnly')) return { result: { value: { kind: 'input', focused: true } } };
         if (fn.includes('TEXTAREA')) return { result: { value: 'own-value-from-input' } };
         if (fn.includes('this.innerText || this.textContent')) return { result: { value: 'page text' } };
         if (fn.includes('input?.form')) return { result: { value: false } };
-        if (fn.includes('this.readOnly')) return { result: { value: { kind: 'input', focused: true } } };
         return { result: { value: { x: 10, y: 20, top: true } } };
       }
       default: return {};

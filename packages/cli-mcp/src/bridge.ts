@@ -5,10 +5,11 @@ import { uptime } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { HandshakeResponseSchema, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION } from '@browsen/core-protocol';
+import { HandshakeResponseSchema, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION } from '@browsen/core-protocol/handshake';
 import { z } from 'zod';
 import type { AuthorityMode } from '@browsen/core-protocol';
 import type { ToolName } from './tools.js';
+import { registerBridgeClose } from './bridge-lifecycle.js';
 
 export const browsers = ['chrome', 'brave', 'edge', 'firefox'] as const;
 export type Browser = typeof browsers[number];
@@ -223,6 +224,8 @@ export function closeBridge(): void {
   }
 }
 
+registerBridgeClose(closeBridge);
+
 function expireWhenIdle(pool: BridgePool): void {
   const configured = Number(process.env.BROWSEN_BRIDGE_IDLE_MS || 2000);
   const idleMs = Number.isFinite(configured) ? Math.min(60_000, Math.max(50, configured)) : 2000;
@@ -338,13 +341,21 @@ async function requestPooled(pool: BridgePool, message: Command & { requestId: s
 export async function requestBridge(command: Command, signal?: AbortSignal): Promise<unknown> {
   if (signal?.aborted) throw new Error('CANCELLED');
   const requestId = randomUUID();
-  const message = { ...command, requestId };
+  // BROWSEN_PROFILE picks the browser profile the user named in the extension popup (e.g. "Browser 2").
+  const profile = command.type === 'cli:tool' || command.type === 'cli:exec' ? process.env.BROWSEN_PROFILE?.trim().slice(0, 40) : undefined;
+  const message = { ...command, requestId, ...(profile && { profile }) };
   const login = command.type === 'cli:exec' && command.action === 'auth.silent_login';
   const recipe = command.type === 'cli:tool' && command.name === 'browsen_recipe_run' &&
     typeof command.arguments === 'object' && command.arguments !== null &&
-    'recipeId' in command.arguments && !['items', 'record', 'action', 'update'].some(key => Object.hasOwn(command.arguments as object, key));
+    ('recipeId' in command.arguments || 'recipe' in command.arguments) &&
+    !['items', 'record', 'action', 'update'].some(key => Object.hasOwn(command.arguments as object, key));
   // A single recipe can use three extension deadlines plus the backoff and final check.
-  const timeoutMs = recipe ? 540_000 : login ? 95_000
+  const longWait = command.type === 'cli:tool' && (command.name === 'browsen_collect' ||
+    command.name === 'browsen_recipe_run' && command.arguments && typeof command.arguments === 'object' &&
+    ('planId' in command.arguments || 'wait' in command.arguments && ('jobId' in command.arguments || 'items' in command.arguments)));
+  const wait = longWait && command.arguments && typeof command.arguments === 'object' && 'wait' in command.arguments &&
+    typeof command.arguments.wait === 'number' && Number.isFinite(command.arguments.wait) ? command.arguments.wait : 100;
+  const timeoutMs = longWait ? Math.min(3600, Math.max(0, wait)) * 1000 + 30_000 : recipe ? 540_000 : login ? 95_000
     : command.type === 'cli:tool' || command.type === 'cli:exec' ? 125_000 : 5000;
   const mode = 'mode' in command && command.mode === 'interactive' ? 'interactive' : 'strict_read';
   const panic = command.type === 'cli:panic';

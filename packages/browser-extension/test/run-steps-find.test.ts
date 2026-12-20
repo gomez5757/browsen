@@ -1,6 +1,6 @@
 import { runInNewContext } from 'node:vm';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { TabSession } from '../src/mv3/cdp-session.js';
+import { watchRequests, type TabSession } from '../src/mv3/cdp-session.js';
 import { runSteps } from '../src/mv3/run-steps.js';
 
 function node(nodeId: string, backendDOMNodeId: number, role: string, name: string) {
@@ -45,7 +45,7 @@ function setUp(sample: () => string | null | Promise<never> = () => '1:0') {
         throw new Error(`Unexpected CDP command: ${method}`);
     }
   });
-  vi.stubGlobal('chrome', { debugger: { sendCommand }, tabs: { onRemoved: { addListener: vi.fn() } } });
+  vi.stubGlobal('chrome', { debugger: { sendCommand, onEvent: { addListener: vi.fn(), removeListener: vi.fn() } }, tabs: { onRemoved: { addListener: vi.fn() } } });
   return { session, sendCommand };
 }
 
@@ -58,6 +58,51 @@ function axReads(sendCommand: ReturnType<typeof setUp>['sendCommand']) {
   return sendCommand.mock.calls.flatMap(([, method, params]) =>
     method === 'Accessibility.getFullAXTree' ? [params?.frameId] : []);
 }
+
+it.each([true, false])('scopes find to the nearest container of the first matching pathname link (match: %s)', async matched => {
+  const { session, sendCommand } = setUp();
+  const original = sendCommand.getMockImplementation()!;
+  const container = {};
+  const first = { href: 'https://example.test/status/42?ignored=1', closest: vi.fn(() => container) };
+  const second = { href: 'https://example.test/status/42', closest: vi.fn(() => ({})) };
+  const doc = { baseURI: 'https://example.test/', querySelectorAll: vi.fn(() => [
+    { href: 'https://example.test/other?next=/status/42', closest: vi.fn() }, first, second,
+  ]) };
+  sendCommand.mockImplementation(async (target, method, params) => {
+    if (method === 'Page.createIsolatedWorld') return { executionContextId: 9 };
+    if (method === 'Runtime.evaluate') {
+      expect(params?.contextId).toBe(9);
+      expect(runInNewContext(String(params?.expression), { document: doc, URL })).toBe(container);
+      return { result: { objectId: 'scope' } };
+    }
+    if (method === 'Accessibility.queryAXTree') return { nodes: matched ? [node('scoped', 99, 'button', 'More')] : [] };
+    if (method === 'Runtime.releaseObject') return {};
+    return original(target, method, params);
+  });
+  const result = await runSteps(session, { snapshot: false, steps: [
+    { do: 'read', find: { role: 'button', name: 'More', within: { link: '/status/42' } } },
+  ] });
+  expect(result).toMatchObject({ ok: matched, results: [matched ? { text: 'obj-99' } : { error: 'FIND_NO_MATCH' }] });
+  expect(first.closest).toHaveBeenCalledWith('article,[role=article],li,[role=listitem],[role=row],tr,[role=dialog]');
+  expect(second.closest).not.toHaveBeenCalled();
+  expect(axReads(sendCommand)).toEqual([]);
+  expect(sendCommand).toHaveBeenCalledWith(session.root, 'Runtime.releaseObject', { objectId: 'scope' });
+});
+
+it('does not fall back to a global control when no link matches within', async () => {
+  const { session, sendCommand } = setUp();
+  const original = sendCommand.getMockImplementation()!;
+  sendCommand.mockImplementation(async (target, method, params) => {
+    if (method === 'Page.createIsolatedWorld') return { executionContextId: 9 };
+    if (method === 'Runtime.evaluate') return { result: { subtype: 'null', value: null } };
+    return original(target, method, params);
+  });
+  const result = await runSteps(session, { snapshot: false, steps: [
+    { do: 'read', find: { name: 'Confirmación', within: { link: '/missing' } } },
+  ] });
+  expect(result).toMatchObject({ ok: false, results: [{ error: 'FIND_NO_MATCH' }] });
+  expect(axReads(sendCommand)).toEqual([]);
+});
 
 it('matches role and accessible name across same-process and out-of-process frames', async () => {
   const { session, sendCommand } = setUp();
@@ -143,7 +188,8 @@ it('refreshes frame and accessibility trees after filling and selecting', async 
   ] });
   expect(value).toBe('Eva');
   expect(axReads(sendCommand)).toEqual(['F0', 'F0', 'F1', 'F2', 'F0', 'F0']);
-  expect(sendCommand.mock.calls.filter(([, method]) => method === 'Runtime.callFunctionOn')).toHaveLength(6);
+  // Three of them ask which option each fill or select would pick before approving it.
+  expect(sendCommand.mock.calls.filter(([, method]) => method === 'Runtime.callFunctionOn')).toHaveLength(9);
   expect(sendCommand.mock.calls.some(([, method]) => method === 'Runtime.evaluate')).toBe(false);
   expect(sendCommand.mock.calls.filter(([, method]) => method === 'Page.getFrameTree').map(([target]) => target))
     .toEqual([session.root, session.root, session.target('F2'), session.root, session.root]);
@@ -232,7 +278,8 @@ it('waits for a fresh accessibility match and returns a usable ref', async () =>
 it('validates find queries and stops polling after the wait timeout', async () => {
   vi.useFakeTimers();
   const { session, sendCommand } = setUp();
-  const invalid = [null, [], { name: '' }, { name: 'a', exact: 'yes' }, { name: 'a', nth: -1 }, { name: 'a', role: 5 }];
+  const invalid = [null, [], { name: '' }, { name: 'a', exact: 'yes' }, { name: 'a', nth: -1 }, { name: 'a', role: 5 },
+    ...[null, {}, { link: '' }, { link: 'x'.repeat(201) }].map(within => ({ name: 'a', within }))];
   const pending = runSteps(session, { snapshot: false, continueOnError: true, steps: [
     ...invalid.map(find => ({ do: 'wait', find })),
     { do: 'wait', find: { name: 'missing' }, timeoutMs: 260 },
@@ -301,7 +348,8 @@ it.each(['stable', 'main changed', 'frame changed'])('rechecks the origins after
     if (method === 'Page.enable') return {};
     if (method === 'Page.getFrameTree') {
       const { frameTree } = await original(target, method, params) as { frameTree: { frame: { securityOrigin: string } } };
-      if (moves === 7 && (target.sessionId ? state === 'frame changed' : state === 'main changed')) {
+      // One move rests on the source first, then the gesture: the change lands on the last move to the destination.
+      if (moves === 8 && (target.sessionId ? state === 'frame changed' : state === 'main changed')) {
         frameTree.frame.securityOrigin = 'https://other.test';
       }
       return { frameTree };
@@ -341,10 +389,10 @@ it.each(['stable', 'main changed', 'frame changed'])('rechecks the origins after
     expect(axReads(sendCommand)).toEqual(['F0', 'F1', 'F2', 'F0']);
     expect(sendCommand).toHaveBeenCalledWith(session.root, 'Input.dispatchMouseEvent',
       { type: 'mouseReleased', x: 120, y: 230, button: 'left', buttons: 0, clickCount: 1 });
-    expect(moves).toBe(7);
+    expect(moves).toBe(8);
   } else {
     expect(result).toMatchObject({ ok: false, results: [{ do: 'drag', error: 'ORIGIN_CHANGED' }] });
-    expect(moves).toBe(7);
+    expect(moves).toBe(8);
     expect(sendCommand).toHaveBeenCalledWith(session.root, 'Input.cancelDragging', undefined);
     expect(dragged).toBe(false);
   }
@@ -455,6 +503,8 @@ it('hit-tests through nested open shadow roots and clicks the first non-degenera
   const view = { innerWidth: 100, innerHeight: 100, get top() { return this; } };
   const document = { defaultView: view, elementFromPoint: vi.fn() };
   const host = {
+    isConnected: true,
+    matches: () => false,
     ownerDocument: document,
     getRootNode: () => document,
     getBoundingClientRect: () => ({ top: 10, left: 10, bottom: 30, right: 30, width: 20, height: 20 }),
@@ -471,7 +521,7 @@ it('hit-tests through nested open shadow roots and clicks the first non-degenera
   sendCommand.mockImplementation(async (target, method, params) => {
     if (method === 'Runtime.callFunctionOn') {
       const prepare = runInNewContext(`(${String(params?.functionDeclaration)})`);
-      return { result: { value: String(params?.functionDeclaration).includes('input?.form') ? false : prepare.call(host) } };
+      return { result: { value: /input\?\.form|a\[href\],area\[href\]/.test(String(params?.functionDeclaration)) ? false : prepare.call(host) } };
     }
     if (method === 'DOM.getContentQuads') return { quads: [
       [0, 0, 1, 1, 2, 2, 3, 3], [40, 50, 60, 50, 60, 70, 40, 70], [0, 0, 10, 0, 10, 10, 0, 10],
@@ -484,6 +534,22 @@ it('hit-tests through nested open shadow roots and clicks the first non-degenera
   expect(host.shadowRoot.elementFromPoint).toHaveBeenCalledWith(20, 20);
   expect(nestedHost.shadowRoot.elementFromPoint).toHaveBeenCalledWith(20, 20);
   expect(sendCommand).toHaveBeenCalledWith(session.root, 'Input.dispatchMouseEvent', expect.objectContaining({ type: 'mousePressed', x: 50, y: 60 }));
+});
+
+// Found by the tester on 2026-12-17: clicking the ref of a replaced button said NOT_VISIBLE.
+it('reports REF_STALE, not NOT_VISIBLE, for a ref whose node the page removed', async () => {
+  const { session, sendCommand } = setUp();
+  const original = sendCommand.getMockImplementation()!;
+  const removed = { isConnected: false, getBoundingClientRect: () => ({ top: 0, left: 0, bottom: 0, right: 0, width: 0, height: 0 }) };
+  sendCommand.mockImplementation(async (target, method, params) => {
+    if (method === 'Runtime.callFunctionOn' && String(params?.functionDeclaration).includes('elementFromPoint')) {
+      return { result: { value: runInNewContext(`(${String(params?.functionDeclaration)})`).call(removed) } };
+    }
+    return original(target, method, params);
+  });
+  const result = await runSteps(session, { snapshot: false, steps: [{ do: 'click', ref: 'e1' }] });
+  expect(result).toMatchObject({ ok: false, results: [{ error: 'REF_STALE' }] });
+  expect(sendCommand.mock.calls.some(([, method]) => method === 'Input.dispatchMouseEvent')).toBe(false);
 });
 
 it('checks only when the state changes, selects, waits for text to disappear, and scrolls', async () => {
@@ -533,6 +599,11 @@ it('checks only when the state changes, selects, waits for text to disappear, an
   expect(sendCommand).toHaveBeenCalledWith(session.root, 'Input.dispatchMouseEvent', {
     type: 'mouseWheel', x: 100, y: 150, deltaX: 10, deltaY: 60,
   });
+  // Found by the tester on 2026-12-17: a background tab that was not painting queued the wheel, the step said ok
+  // without moving, and the wheel later moved the page under the next click.
+  const order = sendCommand.mock.calls.map(([, method, params]) => params?.type === 'mouseWheel' ? 'wheel' : method)
+    .filter(name => /^(?:wheel|Page\.(?:start|stop)Screencast)$/.test(name));
+  expect(order).toEqual(['Page.startScreencast', 'wheel', 'Page.stopScreencast']);
 });
 
 it('coerces select labels to strings and strips unexpected fields from select errors', async () => {
@@ -567,6 +638,30 @@ it('waits for complete readiness and resets the idle window when resources chang
   expect(finished).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
   expect(await pending).toMatchObject({ ok: true, results: [{ idle: true }], steps: [{ index: 0, do: 'wait', ok: true }] });
+});
+
+// Found by the tester on 2026-12-17: a fetch started by an earlier call (or by the page on load) was invisible to the
+// debugger, which only reports requests from Network.enable on, so the wait said idle while it was still in flight.
+it('counts requests that started before the wait as activity', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(0);
+  const { session } = setUp();
+  const listeners: Record<string, (details: Record<string, unknown>) => void> = {};
+  const event = (name: string) => ({ addListener: (listener: (details: Record<string, unknown>) => void) => { listeners[name] = listener; } });
+  vi.stubGlobal('chrome', { ...globalThis.chrome, webRequest: {
+    onBeforeRequest: event('start'), onCompleted: event('done'), onErrorOccurred: event('error'),
+  } });
+  watchRequests();
+  listeners.start!({ tabId: 7, requestId: 'r1', type: 'xmlhttprequest' });
+  listeners.start!({ tabId: 8, requestId: 'r2', type: 'xmlhttprequest' });
+  const pending = runSteps(session, { snapshot: false, steps: [{ do: 'wait', idle: true, idleMs: 150 }] });
+  const finished = vi.fn();
+  void pending.then(finished);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(finished).not.toHaveBeenCalled();
+  listeners.done!({ tabId: 7, requestId: 'r1' });
+  await vi.advanceTimersByTimeAsync(300);
+  expect(await pending).toMatchObject({ ok: true, results: [{ idle: true }] });
 });
 
 it('times out when completed documents keep adding resources', async () => {

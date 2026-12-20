@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 
+import { closeBridge } from './bridge-lifecycle.js';
+
 const [command = 'mcp', ...args] = process.argv.slice(2);
 
 try {
@@ -30,6 +32,6 @@ try {
   process.exitCode = 1;
 } finally {
   if (command !== 'daemon' && command !== 'sites' && command !== 'registro' && command !== '--help' && command !== '-h') {
-    (await import('./bridge.js')).closeBridge();
+    closeBridge();
   }
 }

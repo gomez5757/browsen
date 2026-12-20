@@ -1,133 +1,212 @@
 {
-  "permissionLabel": {"message":"Разрешения"},
-  "permissionLevel_read_only": {"message":"Только чтение"},
-  "permissionLevel_ask_all": {"message":"Спрашивать обо всём"},
-  "permissionLevel_ask_sensitive": {"message":"Спрашивать о важных шагах"},
-  "permissionLevel_no_ask": {"message":"Не спрашивать"},
-  "permissionTitle": {"message":"Разрешить это действие?"},
-  "permissionAllow": {"message":"Разрешить"},
-  "permissionCancel": {"message":"Отмена"},
-  "permissionRequest": {"message":"Агент хочет $one$$two$ на $three$.","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
-  "permissionSchedule": {"message":"Разрешить сценарию «$one$» выполняться самостоятельно, включая его важные шаги?","placeholders":{"one":{"content":"$1"}}},
-  "permissionAction_click": {"message":"нажать"},
-  "permissionAction_fill": {"message":"заполнить"},
-  "permissionAction_select": {"message":"выбрать вариант"},
-  "permissionAction_choose": {"message":"выбрать один из вариантов"},
-  "permissionAction_check": {"message":"изменить флажок"},
-  "permissionAction_press": {"message":"нажать клавишу"},
-  "permissionAction_drag": {"message":"перетащить"},
-  "permissionAction_upload": {"message":"загрузить файл"},
-  "permissionAction_download": {"message":"скачать"},
-  "permissionAction_goto": {"message":"открыть страницу"},
-  "permissionAction_back": {"message":"вернуться назад"},
-  "permissionAction_forward": {"message":"перейти вперёд"},
-  "permissionAction_reload": {"message":"обновить страницу"},
-  "permissionAction_read": {"message":"скопировать ключ"},
-  "logOpen": { "message": "Открыть журнал" },
-  "logHeading": { "message": "Журнал действий" },
-  "logDay": { "message": "День" },
-  "logReload": { "message": "Обновить" },
-  "logTime": { "message": "Время" },
-  "logSite": { "message": "Сайт" },
-  "logSummary": { "message": "Что сделал" },
-  "logOutcome": { "message": "Результат" },
-  "logPrevious": { "message": "Предыдущая" },
-  "logNext": { "message": "Следующая" },
-  "logLoading": { "message": "Загрузка журнала…" },
-  "logEmpty": { "message": "За этот день действий нет." },
-  "logSuccess": { "message": "Успешно" },
-  "logBefore": { "message": "До" },
-  "logAfter": { "message": "После" },
-  "logUnavailable": { "message": "Не удалось открыть журнал." },
+  "permissionSite24h": {
+    "message": "Разрешить на этом сайте на 24 часа"
+  },
+  "permissionSiteAlways": {
+    "message": "Всегда разрешать на этом сайте"
+  },
+  "permissionSites": {
+    "message": "Сайты с разрешением"
+  },
+  "permissionPending": {
+    "message": "Ожидающие разрешения"
+  },
+  "permissionSiteNoExpiry": {
+    "message": "Бессрочно"
+  },
+  "permissionSiteRemove": {
+    "message": "Удалить"
+  },
+  "permissionAction_oauth": {
+    "message": "разрешить доступ приложению"
+  },
+  "permissionAction_sensitive_change": {
+    "message": "изменить разрешения или права доступа"
+  },
+  "permissionAction_permanent_delete": {
+    "message": "удалить навсегда"
+  },
+  "permissionLabel": {
+    "message": "Разрешения"
+  },
+  "profileLabel": {
+    "message": "Название этого профиля"
+  },
+  "profilePlaceholder": {
+    "message": "например: Работа"
+  },
+  "profileSaved": {
+    "message": "Профиль сохранён."
+  },
+  "recipeDone": {
+    "message": "Запланированный рецепт выполнен"
+  },
+  "recipeFailed": {
+    "message": "Запланированный рецепт не выполнен"
+  },
+  "permissionLevel_read_only": {
+    "message": "Только чтение"
+  },
+  "permissionLevel_ask_all": {
+    "message": "Спрашивать обо всём"
+  },
+  "permissionLevel_ask_sensitive": {
+    "message": "Спрашивать о важных шагах"
+  },
+  "permissionLevel_no_ask": {
+    "message": "Не спрашивать"
+  },
+  "permissionTitle": {
+    "message": "Разрешить это действие?"
+  },
+  "permissionAllow": {
+    "message": "Разрешить"
+  },
+  "permissionCancel": {
+    "message": "Отмена"
+  },
+  "permissionRequest": {
+    "message": "Агент хочет $one$$two$ на $three$.",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      },
+      "three": {
+        "content": "$3"
+      }
+    }
+  },
+  "permissionBatch": {
+    "message": "Агент хочет выполнить эту группу действий на $one$: $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "permissionMore": {
+    "message": "и ещё $one$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionSchedule": {
+    "message": "Разрешить сценарию «$one$» выполняться самостоятельно, включая его важные шаги?",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionAction_click": {
+    "message": "нажать"
+  },
+  "permissionAction_fill": {
+    "message": "заполнить"
+  },
+  "permissionAction_select": {
+    "message": "выбрать вариант"
+  },
+  "permissionAction_choose": {
+    "message": "выбрать один из вариантов"
+  },
+  "permissionAction_check": {
+    "message": "изменить флажок"
+  },
+  "permissionAction_press": {
+    "message": "нажать клавишу"
+  },
+  "permissionAction_drag": {
+    "message": "перетащить"
+  },
+  "permissionAction_upload": {
+    "message": "загрузить файл"
+  },
+  "permissionAction_download": {
+    "message": "скачать"
+  },
+  "permissionAction_goto": {
+    "message": "открыть страницу"
+  },
+  "permissionAction_back": {
+    "message": "вернуться назад"
+  },
+  "permissionAction_forward": {
+    "message": "перейти вперёд"
+  },
+  "permissionAction_reload": {
+    "message": "обновить страницу"
+  },
+  "permissionAction_read": {
+    "message": "скопировать ключ"
+  },
+  "logOpen": {
+    "message": "Открыть журнал"
+  },
+  "logHeading": {
+    "message": "Журнал действий"
+  },
+  "logDay": {
+    "message": "День"
+  },
+  "logReload": {
+    "message": "Обновить"
+  },
+  "logTime": {
+    "message": "Время"
+  },
+  "logSite": {
+    "message": "Сайт"
+  },
+  "logSummary": {
+    "message": "Что сделал"
+  },
+  "logOutcome": {
+    "message": "Результат"
+  },
+  "logPrevious": {
+    "message": "Предыдущая"
+  },
+  "logNext": {
+    "message": "Следующая"
+  },
+  "logLoading": {
+    "message": "Загрузка журнала…"
+  },
+  "logEmpty": {
+    "message": "За этот день действий нет."
+  },
+  "logSuccess": {
+    "message": "Успешно"
+  },
+  "logBefore": {
+    "message": "До"
+  },
+  "logAfter": {
+    "message": "После"
+  },
+  "logUnavailable": {
+    "message": "Не удалось открыть журнал."
+  },
   "languageTag": {
     "message": "ru"
   },
-  "actionSnapshot": {
-    "message": "Прочитать страницу"
-  },
-  "actionClick": {
-    "message": "Нажать на элемент"
-  },
-  "actionFill": {
-    "message": "Ввести текст"
-  },
-  "actionFillPii": {
-    "message": "Ввести личные данные"
-  },
-  "actionScroll": {
-    "message": "Прокрутить страницу"
-  },
-  "actionNavigate": {
-    "message": "Открыть адрес"
-  },
-  "actionPayment": {
-    "message": "Совершить платёж"
-  },
-  "actionSend": {
-    "message": "Отправить"
-  },
-  "actionOauth": {
-    "message": "Подключить аккаунт"
-  },
-  "actionSensitiveChange": {
-    "message": "Внести важное изменение"
-  },
-  "actionNetworkSummary": {
-    "message": "Посмотреть сводку подключений"
-  },
   "cmdPanicStop": {
     "message": "Остановить сейчас"
-  },
-  "cmdPinToPrompt": {
-    "message": "Использовать эти сведения"
-  },
-  "approvalTitle": {
-    "message": "Разрешить это действие?"
-  },
-  "approve": {
-    "message": "Одобрить"
-  },
-  "deny": {
-    "message": "Отклонить"
-  },
-  "grant": {
-    "message": "Разрешить в этой вкладке"
-  },
-  "site": {
-    "message": "Сайт"
-  },
-  "action": {
-    "message": "Действие"
-  },
-  "recipient": {
-    "message": "Получатель"
-  },
-  "change": {
-    "message": "Изменение"
-  },
-  "address": {
-    "message": "Адрес"
-  },
-  "amount": {
-    "message": "Сумма"
-  },
-  "statusActive": {
-    "message": "В этой вкладке идёт сеанс"
-  },
-  "statusRevoked": {
-    "message": "Разрешение отозвано. Чтобы начать заново, нужно ваше согласие."
   },
   "statusIdle": {
     "message": "В этой вкладке нет сеанса"
   },
   "statusDisconnected": {
     "message": "Browsen не подключён"
-  },
-  "modeReadOnly": {
-    "message": "Только чтение"
-  },
-  "modeInteractive": {
-    "message": "Интерактивная помощь"
   },
   "shortcutUnassigned": {
     "message": "Сочетание клавиш не назначено"
@@ -149,12 +228,6 @@
   },
   "firefoxDescription": {
     "message": "Передайте сводку о структуре выбранной вкладки в Browsen на вашем компьютере."
-  },
-  "handoverInstructions": {
-    "message": "Теперь ваша очередь. Выполните этот шаг и нажмите «Продолжить»."
-  },
-  "handoverContinue": {
-    "message": "Продолжить"
   },
   "firefoxIntro": {
     "message": "Передайте в Browsen на вашем компьютере количество основных разделов, заголовков, таблиц и списков в этой вкладке, а также технические сведения о подключении."
@@ -179,6 +252,9 @@
   },
   "handoverTitle": {
     "message": "Browsen нужна ваша помощь"
+  },
+  "handoverUseNotification": {
+    "message": "Ответьте в уведомлении Browsen."
   },
   "handoverDone": {
     "message": "Готово"
@@ -237,5 +313,23 @@
   },
   "firefoxTabUnavailable": {
     "message": "Выберите обычную веб-вкладку и оставьте её открытой, пока отправляете сводку."
+  },
+  "permissionAction_webmcp": {
+    "message": "использовать инструмент сайта"
+  },
+  "permissionAction_session_restore": {
+    "message": "восстановить сохранённый сеанс"
+  },
+  "viewerAccessLabel": {
+    "message": "Live viewer"
+  },
+  "viewerAccess_off": {
+    "message": "Off"
+  },
+  "viewerAccess_agent": {
+    "message": "Agent tabs only"
+  },
+  "viewerAccess_all": {
+    "message": "All tabs"
   }
 }

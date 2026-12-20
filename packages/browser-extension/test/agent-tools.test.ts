@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi, beforeEach } from 'vitest';
 
 type Params = Record<string, unknown>;
 type Target = { tabId?: number; sessionId?: string };
@@ -60,10 +60,10 @@ function setUp() {
       case 'Page.createIsolatedWorld':
         return { executionContextId: target.sessionId ? 900 : String(params?.frameId) === 'F0' ? 100 : 101 };
       case 'Runtime.evaluate': {
-        if (params?.contextId) return { result: { value: { context: params.contextId, limit: /,\s*(\d+)\)$/.exec(String(params.expression))?.[1] } } };
+        if (params?.contextId) return { result: { value: { context: params.contextId, limit: /[,\(]\s*(\d+)\)$/.exec(String(params.expression))?.[1] } } };
         const expression = String(params?.expression);
         const value = expression === 'document.title' ? 'Portal' : expression === 'location.origin' ? 'https://portal.test'
-          : expression === 'document.readyState' ? 'complete' : undefined;
+          : expression === 'document.readyState' ? 'complete' : expression === '[scrollX,scrollY]' && !target.sessionId ? [0, 300] : undefined;
         return { result: { value } };
       }
       case 'DOM.resolveNode':
@@ -125,6 +125,9 @@ function setUp() {
   });
   return { calls, attach, detach, values, domClicks };
 }
+
+// These tests check the cleanup after each action, so the debugger is let go right away.
+beforeEach(async () => { (await import('../src/mv3/cdp-session.js')).setDebuggerLinger(0); });
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -189,7 +192,8 @@ it('runs several steps in one call across frames and reuses refs from the previo
     ['S1', 'mouseMoved', 20, 20], ['S1', 'mousePressed', 20, 20], ['S1', 'mouseReleased', 20, 20],
     ['root', 'mouseMoved', 5, 5], ['root', 'mousePressed', 5, 5], ['root', 'mouseReleased', 5, 5],
   ]);
-  expect(calls.find(c => c.method === 'DOM.getNodeForLocation')?.params).toMatchObject({ x: 120, y: 220 });
+  // Found by the tester on 2026-12-17: the cover check takes document coordinates, so the page scroll (300) is added.
+  expect(calls.find(c => c.method === 'DOM.getNodeForLocation')?.params).toMatchObject({ x: 120, y: 520 });
   expect(calls.some(c => c.method === 'Emulation.setFocusEmulationEnabled' && c.params?.enabled === true)).toBe(true);
   expect(attach).toHaveBeenCalledTimes(2);
 });
@@ -287,7 +291,7 @@ it('stops at the first failing step and refuses to act after the page changed or
   const moved = await executeLiveAction('tab.run', {
     tabId: 7, snapshot: false, expectedOrigin: 'https://evil.test', steps: [{ do: 'click', ref: 'e3' }],
   }, ctx) as Params;
-  expect(moved.results).toEqual([{ step: 0, do: 'click', ok: false, error: 'ORIGIN_CHANGED' }]);
+  expect(moved.results).toEqual([{ step: 0, do: 'click', ok: false, error: 'ORIGIN_CHANGED', expected: 'https://evil.test', found: 'https://portal.test' }]);
 
   const allowedSameOrigin = await executeLiveAction('tab.run', {
     tabId: 7, snapshot: false, expectedOrigin: 'https://portal.test', steps: [{ do: 'click', ref: 'e3' }],
@@ -297,7 +301,7 @@ it('stops at the first failing step and refuses to act after the page changed or
   const blockedCrossFrame = await executeLiveAction('tab.run', {
     tabId: 7, snapshot: false, expectedOrigin: 'https://portal.test', steps: [{ do: 'click', ref: 'e5' }],
   }, ctx) as Params;
-  expect(blockedCrossFrame.results).toEqual([{ step: 0, do: 'click', ok: false, error: 'ORIGIN_CHANGED' }]);
+  expect(blockedCrossFrame.results).toEqual([{ step: 0, do: 'click', ok: false, error: 'ORIGIN_CHANGED', expected: 'https://portal.test', found: 'https://pay.test' }]);
 });
 
 it('opens agent tabs in a collapsed space and never reuses the user tabs', async () => {

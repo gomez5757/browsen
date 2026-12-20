@@ -1,133 +1,212 @@
 {
-  "permissionLabel": {"message":"権限"},
-  "permissionLevel_read_only": {"message":"読み取りのみ"},
-  "permissionLevel_ask_all": {"message":"すべて確認"},
-  "permissionLevel_ask_sensitive": {"message":"慎重な手順のみ確認"},
-  "permissionLevel_no_ask": {"message":"確認しない"},
-  "permissionTitle": {"message":"この操作を許可しますか？"},
-  "permissionAllow": {"message":"許可"},
-  "permissionCancel": {"message":"キャンセル"},
-  "permissionRequest": {"message":"エージェントは$three$で$two$$one$ことを求めています。","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
-  "permissionSchedule": {"message":"慎重な手順を含めて、レシピ「$one$」を自動で実行することを許可しますか？","placeholders":{"one":{"content":"$1"}}},
-  "permissionAction_click": {"message":"クリックする"},
-  "permissionAction_fill": {"message":"入力する"},
-  "permissionAction_select": {"message":"オプションを選択する"},
-  "permissionAction_choose": {"message":"オプションを選ぶ"},
-  "permissionAction_check": {"message":"チェックボックスを変更する"},
-  "permissionAction_press": {"message":"キーを押す"},
-  "permissionAction_drag": {"message":"ドラッグする"},
-  "permissionAction_upload": {"message":"ファイルをアップロードする"},
-  "permissionAction_download": {"message":"ダウンロードする"},
-  "permissionAction_goto": {"message":"ページを開く"},
-  "permissionAction_back": {"message":"前のページに戻る"},
-  "permissionAction_forward": {"message":"次のページに進む"},
-  "permissionAction_reload": {"message":"ページを再読み込みする"},
-  "permissionAction_read": {"message":"キーをコピーする"},
-  "logOpen": { "message": "ログを見る" },
-  "logHeading": { "message": "アクティビティログ" },
-  "logDay": { "message": "日付" },
-  "logReload": { "message": "更新" },
-  "logTime": { "message": "時刻" },
-  "logSite": { "message": "サイト" },
-  "logSummary": { "message": "実行内容" },
-  "logOutcome": { "message": "結果" },
-  "logPrevious": { "message": "前へ" },
-  "logNext": { "message": "次へ" },
-  "logLoading": { "message": "ログを読み込んでいます…" },
-  "logEmpty": { "message": "この日の操作はありません。" },
-  "logSuccess": { "message": "成功" },
-  "logBefore": { "message": "操作前" },
-  "logAfter": { "message": "操作後" },
-  "logUnavailable": { "message": "ログを開けませんでした。" },
+  "permissionSite24h": {
+    "message": "このサイトで24時間許可"
+  },
+  "permissionSiteAlways": {
+    "message": "このサイトで常に許可"
+  },
+  "permissionSites": {
+    "message": "許可済みのサイト"
+  },
+  "permissionPending": {
+    "message": "保留中の許可"
+  },
+  "permissionSiteNoExpiry": {
+    "message": "有効期限なし"
+  },
+  "permissionSiteRemove": {
+    "message": "取り消す"
+  },
+  "permissionAction_oauth": {
+    "message": "アプリのアクセスを承認する"
+  },
+  "permissionAction_sensitive_change": {
+    "message": "権限やアクセスを変更する"
+  },
+  "permissionAction_permanent_delete": {
+    "message": "完全に削除する"
+  },
+  "permissionLabel": {
+    "message": "権限"
+  },
+  "profileLabel": {
+    "message": "このプロファイルの名前"
+  },
+  "profilePlaceholder": {
+    "message": "例: 仕事"
+  },
+  "profileSaved": {
+    "message": "プロファイルを保存しました。"
+  },
+  "recipeDone": {
+    "message": "スケジュールしたレシピが完了しました"
+  },
+  "recipeFailed": {
+    "message": "スケジュールしたレシピが完了しませんでした"
+  },
+  "permissionLevel_read_only": {
+    "message": "読み取りのみ"
+  },
+  "permissionLevel_ask_all": {
+    "message": "すべて確認"
+  },
+  "permissionLevel_ask_sensitive": {
+    "message": "慎重な手順のみ確認"
+  },
+  "permissionLevel_no_ask": {
+    "message": "確認しない"
+  },
+  "permissionTitle": {
+    "message": "この操作を許可しますか？"
+  },
+  "permissionAllow": {
+    "message": "許可"
+  },
+  "permissionCancel": {
+    "message": "キャンセル"
+  },
+  "permissionRequest": {
+    "message": "エージェントは$three$で$two$$one$ことを求めています。",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      },
+      "three": {
+        "content": "$3"
+      }
+    }
+  },
+  "permissionBatch": {
+    "message": "エージェントは$one$で次の一括操作を実行しようとしています：$two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "permissionMore": {
+    "message": "ほか$one$件",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionSchedule": {
+    "message": "慎重な手順を含めて、レシピ「$one$」を自動で実行することを許可しますか？",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionAction_click": {
+    "message": "クリックする"
+  },
+  "permissionAction_fill": {
+    "message": "入力する"
+  },
+  "permissionAction_select": {
+    "message": "オプションを選択する"
+  },
+  "permissionAction_choose": {
+    "message": "オプションを選ぶ"
+  },
+  "permissionAction_check": {
+    "message": "チェックボックスを変更する"
+  },
+  "permissionAction_press": {
+    "message": "キーを押す"
+  },
+  "permissionAction_drag": {
+    "message": "ドラッグする"
+  },
+  "permissionAction_upload": {
+    "message": "ファイルをアップロードする"
+  },
+  "permissionAction_download": {
+    "message": "ダウンロードする"
+  },
+  "permissionAction_goto": {
+    "message": "ページを開く"
+  },
+  "permissionAction_back": {
+    "message": "前のページに戻る"
+  },
+  "permissionAction_forward": {
+    "message": "次のページに進む"
+  },
+  "permissionAction_reload": {
+    "message": "ページを再読み込みする"
+  },
+  "permissionAction_read": {
+    "message": "キーをコピーする"
+  },
+  "logOpen": {
+    "message": "ログを見る"
+  },
+  "logHeading": {
+    "message": "アクティビティログ"
+  },
+  "logDay": {
+    "message": "日付"
+  },
+  "logReload": {
+    "message": "更新"
+  },
+  "logTime": {
+    "message": "時刻"
+  },
+  "logSite": {
+    "message": "サイト"
+  },
+  "logSummary": {
+    "message": "実行内容"
+  },
+  "logOutcome": {
+    "message": "結果"
+  },
+  "logPrevious": {
+    "message": "前へ"
+  },
+  "logNext": {
+    "message": "次へ"
+  },
+  "logLoading": {
+    "message": "ログを読み込んでいます…"
+  },
+  "logEmpty": {
+    "message": "この日の操作はありません。"
+  },
+  "logSuccess": {
+    "message": "成功"
+  },
+  "logBefore": {
+    "message": "操作前"
+  },
+  "logAfter": {
+    "message": "操作後"
+  },
+  "logUnavailable": {
+    "message": "ログを開けませんでした。"
+  },
   "languageTag": {
     "message": "ja"
   },
-  "actionSnapshot": {
-    "message": "ページを読む"
-  },
-  "actionClick": {
-    "message": "項目をクリックする"
-  },
-  "actionFill": {
-    "message": "テキストを入力する"
-  },
-  "actionFillPii": {
-    "message": "個人情報を入力する"
-  },
-  "actionScroll": {
-    "message": "ページをスクロールする"
-  },
-  "actionNavigate": {
-    "message": "アドレスを開く"
-  },
-  "actionPayment": {
-    "message": "支払いを行う"
-  },
-  "actionSend": {
-    "message": "送信する"
-  },
-  "actionOauth": {
-    "message": "アカウントを連携する"
-  },
-  "actionSensitiveChange": {
-    "message": "重要な変更を行う"
-  },
-  "actionNetworkSummary": {
-    "message": "接続の概要を見る"
-  },
   "cmdPanicStop": {
     "message": "今すぐ停止"
-  },
-  "cmdPinToPrompt": {
-    "message": "この情報を使う"
-  },
-  "approvalTitle": {
-    "message": "この操作を許可しますか？"
-  },
-  "approve": {
-    "message": "承認"
-  },
-  "deny": {
-    "message": "拒否"
-  },
-  "grant": {
-    "message": "このタブで許可"
-  },
-  "site": {
-    "message": "サイト"
-  },
-  "action": {
-    "message": "操作"
-  },
-  "recipient": {
-    "message": "宛先"
-  },
-  "change": {
-    "message": "変更内容"
-  },
-  "address": {
-    "message": "アドレス"
-  },
-  "amount": {
-    "message": "金額"
-  },
-  "statusActive": {
-    "message": "このタブでセッションが進行中です"
-  },
-  "statusRevoked": {
-    "message": "許可が取り消されました。再開するには許可が必要です。"
   },
   "statusIdle": {
     "message": "このタブにセッションはありません"
   },
   "statusDisconnected": {
     "message": "Browsen は接続されていません"
-  },
-  "modeReadOnly": {
-    "message": "読み取り専用"
-  },
-  "modeInteractive": {
-    "message": "操作を伴うサポート"
   },
   "shortcutUnassigned": {
     "message": "ショートカット未設定"
@@ -149,12 +228,6 @@
   },
   "firefoxDescription": {
     "message": "選択中のタブの構成の概要をパソコン上の Browsen と共有します。"
-  },
-  "handoverInstructions": {
-    "message": "ここからはご自身で操作してください。この手順が終わったら「続行」をクリックしてください。"
-  },
-  "handoverContinue": {
-    "message": "続行"
   },
   "firefoxIntro": {
     "message": "このタブの主要なセクション、見出し、表、リストの数と、接続に関する技術情報をパソコン上の Browsen に送信します。"
@@ -179,6 +252,9 @@
   },
   "handoverTitle": {
     "message": "Browsen があなたの助けを必要としています"
+  },
+  "handoverUseNotification": {
+    "message": "Browsen の通知で応答してください。"
   },
   "handoverDone": {
     "message": "完了"
@@ -237,5 +313,23 @@
   },
   "firefoxTabUnavailable": {
     "message": "通常のウェブタブを選び、概要の共有中は開いたままにしてください。"
+  },
+  "permissionAction_webmcp": {
+    "message": "サイトのツールを使う"
+  },
+  "permissionAction_session_restore": {
+    "message": "保存したセッションを復元する"
+  },
+  "viewerAccessLabel": {
+    "message": "Live viewer"
+  },
+  "viewerAccess_off": {
+    "message": "Off"
+  },
+  "viewerAccess_agent": {
+    "message": "Agent tabs only"
+  },
+  "viewerAccess_all": {
+    "message": "All tabs"
   }
 }

@@ -4,11 +4,20 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import { createDpapiCodec, type SecretCodec } from '../security/dpapi.js';
 
-/** Finds bw.exe on PATH without a shell, like the other password manager tools. */
-export function bitwardenExecutable(): string | undefined {
-  if (process.platform !== 'win32') return 'bw';
-  const dirs = (process.env.PATH ?? '').split(delimiter).map(path => path.replace(/^"(.*)"$/, '$1'));
-  return dirs.filter(isAbsolute).map(dir => join(dir, 'bw.exe')).find(existsSync);
+/**
+ * Finds Bitwarden on PATH without a shell, like the other password manager tools: bw.exe (winget, scoop,
+ * the standalone download) or an npm install, whose bw.cmd cannot run without a shell, so its script runs
+ * with this Node instead.
+ */
+export function bitwardenCommand(): { file: string; prefix: string[] } | undefined {
+  if (process.platform !== 'win32') return { file: 'bw', prefix: [] };
+  const dirs = (process.env.PATH ?? '').split(delimiter).map(path => path.replace(/^"(.*)"$/, '$1')).filter(isAbsolute);
+  for (const dir of dirs) {
+    const exe = join(dir, 'bw.exe');
+    if (existsSync(exe)) return { file: exe, prefix: [] };
+    const script = join(dir, 'node_modules', '@bitwarden', 'cli', 'build', 'bw.js');
+    if (existsSync(join(dir, 'bw.cmd')) && existsSync(script)) return { file: process.execPath, prefix: [script] };
+  }
 }
 
 /** The Bitwarden session key from `browsen bitwarden`, kept DPAPI-protected so it survives restarts. */
@@ -72,12 +81,12 @@ export type BitwardenRunner = (args: readonly string[], input?: string) => Promi
 
 export function bitwardenRunner(session = defaultBitwardenSession()): BitwardenRunner {
   return (args, input) => new Promise((resolve, reject) => {
-    const file = bitwardenExecutable();
-    if (!file) {
+    const command = bitwardenCommand();
+    if (!command) {
       reject(Object.assign(new Error('Bitwarden unavailable'), { code: 'ENOENT' }));
       return;
     }
-    const child = execFile(file, [...args], {
+    const child = execFile(command.file, [...command.prefix, ...args], {
       env: bitwardenEnv(session), timeout: 30_000, killSignal: 'SIGKILL', windowsHide: true,
       encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, shell: false,
     }, (error, stdout) => error ? reject(new Error('Bitwarden command failed')) : resolve(stdout));

@@ -1,222 +1,136 @@
-import { evaluateIsolated, send, type TabSession } from './cdp-session.js';
+import { all, ch, clamp, E_CANCEL, E_DEADLINE, errStr, evaluateIsolated, fail, jStr, keys, max, min, mp, NET_FAIL, NET_FIN, NET_REQ, NET_RESP, nop, offDebugger, onAbort, onDebugger, pageCall, pr, race, round, sendQ, stopTimer, timer, type TabSession } from './cdp-session.js';
+import { pageScript } from './page-scripts.js';
 import { redactSensitiveText } from './redact-sensitive.js';
 import { redactUrl } from './urls.js';
 
 export interface DiagnosticsOptions {
-  listenMs?: number;
-  slowMs?: number;
-  limit?: number;
-  includeWarnings?: boolean;
-  /** Also list the page's data calls (fetch and XHR) already made. */
-  requests?: boolean;
+  listenMs?: number; slowMs?: number; limit?: number; includeWarnings?: boolean;
+  requests?: boolean; search?: string; sinceLastCall?: boolean; allLevels?: boolean;
 }
-export interface ConsoleDiagnostic {
-  level: 'error' | 'warning';
-  text: string;
-  source?: string;
-  url?: string;
-  line?: number;
-}
-export interface FailedRequestDiagnostic {
-  url: string;
-  method?: string;
-  status?: number;
-  errorText?: string;
-  resourceType?: string;
-}
-export interface SlowRequestDiagnostic {
-  url: string;
-  durationMs: number;
-  resourceType?: string;
-  transferSize?: number | null;
-}
-export interface DataRequestDiagnostic {
-  url: string;
-  status?: number;
-  durationMs: number;
-  transferSize?: number;
-}
+export interface ConsoleDiagnostic { level: string; text: string; source?: string; url?: string; line?: number }
+export interface FailedRequestDiagnostic { url: string; method?: string; status?: number; errorText?: string; resourceType?: string }
+export interface SlowRequestDiagnostic { url: string; durationMs: number; resourceType?: string; transferSize?: number | null }
+export interface DataRequestDiagnostic { url: string; status?: number; durationMs: number; transferSize?: number }
 export interface PageDiagnostics {
-  url: string;
-  requests?: DataRequestDiagnostic[];
-  console: ConsoleDiagnostic[];
-  failedRequests: FailedRequestDiagnostic[];
-  slowRequests: SlowRequestDiagnostic[];
-  truncated: boolean;
+  url: string; requests?: DataRequestDiagnostic[]; console: ConsoleDiagnostic[];
+  failedRequests: FailedRequestDiagnostic[]; slowRequests: SlowRequestDiagnostic[]; truncated: boolean;
 }
 
-function sanitizeDiagnosticText(text: string): string {
-  return redactSensitiveText(text).slice(0, 300);
-}
-
-const clamp = (value: number, min: number, max: number, fallback: number) =>
-  Number.isNaN(value) ? fallback : Math.min(max, Math.max(min, Math.trunc(value)));
-const unique = <T extends object>(items: T[]): T[] =>
-  [...new Map(items.map(item => [JSON.stringify(item, Object.keys(item).sort()), item])).values()];
+const cleanText = (t: string) => redactSensitiveText(t).slice(0, 300);
+const unique = <T extends object>(items: T[]): T[] => { const m = mp<string, T>(); for (const i of items) m.set(jStr(i, keys(i).sort()), i); return [...m.values()]; };
 
 function dedupeFailed(items: FailedRequestDiagnostic[]): FailedRequestDiagnostic[] {
-  const byKey = new Map<string, FailedRequestDiagnostic>();
-  for (const item of items) {
-    const key = item.status !== undefined
-      ? `s:${item.url}:${item.status}`
-      : `e:${item.url}:${item.errorText ?? ''}`;
-    const prev = byKey.get(key);
-    byKey.set(key, prev ? {
-      ...prev,
-      ...item,
-      ...(prev.method && !item.method ? { method: prev.method } : {}),
-      ...(prev.resourceType && !item.resourceType ? { resourceType: prev.resourceType } : {}),
-    } : item);
+  const m = mp<string, FailedRequestDiagnostic>();
+  for (const i of items) {
+    const k = i.status !== undefined ? `s:${i.url}:${i.status}` : `e:${i.url}:${i.errorText ?? ''}`, p = m.get(k);
+    m.set(k, p ? { ...p, ...i, ...(p.method && !i.method && { method: p.method }), ...(p.resourceType && !i.resourceType && { resourceType: p.resourceType }) } : i);
   }
-  return [...byKey.values()];
+  return [...m.values()];
 }
 
-type RequestInfo = Omit<FailedRequestDiagnostic, 'status' | 'errorText'>;
-type Snapshot = { url: string; resources: {
-  name: string; duration: number; initiatorType: string; responseStatus?: number; transferSize?: number;
-}[] };
+const lastSeen = mp<number, number>(), removedWatched = new WeakSet<object>();
 
-export function resourceSnapshot(): Snapshot {
-  const entries = performance.getEntriesByType('resource') as PerformanceResourceTiming[];
-  const resources = entries.map(({ name, duration, initiatorType, responseStatus, transferSize }) =>
-    ({ name, duration, initiatorType, responseStatus, transferSize }));
-  return { url: location.href, resources };
-}
-
-type DiagnosticEvent = {
-  entry?: { level: string; text: string; source?: string; url?: string; lineNumber?: number };
+type Snapshot = { url: string; resources: { name: string; duration: number; initiatorType: string; responseStatus?: number; transferSize?: number }[] };
+type DiagEvent = {
+  entry?: { level: string; text: string; source?: string; url?: string; lineNumber?: number; timestamp?: number };
   exceptionDetails?: { text: string; url?: string; lineNumber: number; exception?: { description?: string } };
-  type?: string; args?: { value?: unknown; description?: string; unserializableValue?: string }[];
+  timestamp?: number; type?: string; args?: { value?: unknown; description?: string; unserializableValue?: string }[];
   requestId?: string; request?: { url: string; method: string }; response?: { url: string; status: number };
   errorText?: string; canceled?: boolean;
 };
 
 export async function readPageDiagnostics(session: TabSession, options: DiagnosticsOptions = {}): Promise<PageDiagnostics> {
   session.check();
-  const listenMs = clamp(options.listenMs ?? 350, 0, 5000, 350);
-  const slowMs = clamp(options.slowMs ?? 1000, 100, 60000, 1000);
-  const limit = clamp(options.limit ?? 25, 1, 100, 25);
-  const console: ConsoleDiagnostic[] = [], failedRequests: FailedRequestDiagnostic[] = [], slowRequests: SlowRequestDiagnostic[] = [];
-  const requests = new Map<string, RequestInfo>();
-  const events = chrome.debugger.onEvent;
-  let collecting = true;
-  let closed = false;
-  const setDomains = (action: 'enable' | 'disable') => Promise.all([
-    'Log',
-    ...(action === 'enable' || !session.attachedExternally ? ['Runtime'] : []),
-    ...(action === 'enable' || !session.networkTracked ? ['Network'] : []),
-  ].map(domain => send(session.root, `${domain}.${action}`).catch(() => undefined)));
-  const addConsole = (level: string, text: string, source?: string, url?: string, line?: number) => {
-    if (level !== 'error' && !(level === 'warning' && (options.includeWarnings ?? true))) return;
-    console.push({ level, text: sanitizeDiagnosticText(text), ...(source ? { source } : {}),
-      ...(url ? { url: redactUrl(url) } : {}), ...(line !== undefined ? { line } : {}) });
+  const rem = ch()?.tabs?.onRemoved;
+  if (rem?.addListener && !removedWatched.has(rem)) { removedWatched.add(rem); rem.addListener(id => { lastSeen.delete(id); }); }
+  const listenMs = clamp(options.listenMs, 0, 5000, 350), slowMs = clamp(options.slowMs, 100, 60000, 1000), limit = clamp(options.limit, 1, 100, 25);
+  const logsRaw: ConsoleDiagnostic[] = [], failedRequests: FailedRequestDiagnostic[] = [], slowRequests: SlowRequestDiagnostic[] = [];
+  const requests = mp<string, Omit<FailedRequestDiagnostic, 'status' | 'errorText'>>(), times = mp<object, number>();
+  let collecting = true, closed = false;
+  const setDomains = (act: 'enable' | 'disable') => all([
+    'Log', ...(act === 'enable' || !session.attachedExternally ? ['Runtime'] : []),
+    ...(act === 'enable' || !session.networkTracked ? ['Network'] : []),
+  ].map(d => sendQ(session.root, `${d}.${act}`)));
+  const since = options.sinceLastCall ? lastSeen.get(session.tabId) ?? 0 : 0, search = options.search?.toLowerCase();
+  let newest = since;
+  const addConsole = (time = 0, level: string, text: string, source?: string, url?: string, line?: number) => {
+    if (level !== 'error' && !(level === 'warning' && (options.includeWarnings ?? true)) && !(options.allLevels && level !== 'warning')) return;
+    newest = max(newest, time);
+    const clean = cleanText(text);
+    if ((since && time <= since) || (search && !clean.toLowerCase().includes(search))) return;
+    const item = { level, text: clean, ...(source && { source }), ...(url && { url: redactUrl(url) }), ...(line !== undefined && { line }) };
+    logsRaw.push(item); times.set(item, time);
   };
-  const onEvent = (source: TabSession['root'], method: string, params?: object) => {
-    if (source.tabId !== session.tabId || !collecting || closed || !params || session.signal?.aborted || session.remaining() <= 0) return;
-    const p = params as DiagnosticEvent;
+  const onEvent = (src: TabSession['root'], method: string, params?: object) => {
+    if (src.tabId !== session.tabId || !collecting || closed || !params || session.signal?.aborted || session.remaining() <= 0) return;
+    const p = params as DiagEvent;
     if (method === 'Log.entryAdded' && p.entry) {
-      const entry = p.entry;
-      addConsole(entry.level, entry.text, entry.source, entry.url, entry.lineNumber);
-      if (entry.source === 'network' && entry.level === 'error' && entry.url) {
-        const match = /\bstatus of (\d{3})\b/i.exec(entry.text);
-        const status = match ? Number(match[1]) : undefined;
-        const url = redactUrl(entry.url);
-        if (status !== undefined && status >= 400) failedRequests.push({ url, status });
-        else if (status === undefined) failedRequests.push({ url, errorText: sanitizeDiagnosticText(entry.text) });
+      const e = p.entry;
+      addConsole(e.timestamp, e.level, e.text, e.source, e.url, e.lineNumber);
+      if (e.source === 'network' && e.level === 'error' && e.url) {
+        const m = /\bstatus of (\d{3})\b/i.exec(e.text), status = m ? +m[1]! : undefined, url = redactUrl(e.url);
+        if (status === undefined) failedRequests.push({ url, errorText: cleanText(e.text) });
+        else if (status >= 400) failedRequests.push({ url, status });
       }
     } else if (method === 'Runtime.exceptionThrown' && p.exceptionDetails) {
-      const details = p.exceptionDetails;
-      addConsole('error', details.exception?.description || details.text, undefined, details.url, details.lineNumber + 1);
-    } else if (method === 'Runtime.consoleAPICalled' && (p.type === 'error' || p.type === 'warning')) {
-      addConsole(p.type, (p.args ?? []).map(arg => arg.value === undefined
-        ? arg.unserializableValue ?? arg.description ?? ''
-        : typeof arg.value === 'object' ? JSON.stringify(arg.value) : String(arg.value)).join(' '));
+      const d = p.exceptionDetails;
+      addConsole(p.timestamp, 'error', d.exception?.description || d.text, undefined, d.url, d.lineNumber + 1);
+    } else if (method === 'Runtime.consoleAPICalled' && p.type) {
+      addConsole(p.timestamp, p.type, (p.args ?? []).map(a => a.value === undefined
+        ? a.unserializableValue ?? a.description ?? '' : typeof a.value === 'object' ? jStr(a.value) : String(a.value)).join(' '));
     } else if (p.requestId) {
-      const key = `${source.sessionId ?? ''}:${p.requestId}`;
-      const request = requests.get(key);
-      const resourceType = p.type ?? request?.resourceType;
-      if (method === 'Network.requestWillBeSent' && p.request) {
-        requests.set(key, { url: redactUrl(p.request.url), method: p.request.method, ...(p.type ? { resourceType: p.type } : {}) });
-      } else if (method === 'Network.responseReceived' && p.response && p.response.status >= 400) {
-        failedRequests.push({ ...request, url: redactUrl(p.response.url), status: p.response.status,
-          ...(resourceType ? { resourceType } : {}) });
-      } else if (method === 'Network.loadingFailed') {
-        requests.delete(key);
-        if (!p.canceled || p.errorText) failedRequests.push({ ...request, url: request?.url ?? '',
-          ...(resourceType ? { resourceType } : {}), ...(p.errorText ? { errorText: sanitizeDiagnosticText(p.errorText) } : {}) });
-      } else if (method === 'Network.loadingFinished') {
-        requests.delete(key);
-      }
+      const k = `${src.sessionId ?? ''}:${p.requestId}`, req = requests.get(k), rt = p.type ?? req?.resourceType, rto = rt ? { resourceType: rt } : {};
+      if (method === NET_REQ && p.request) requests.set(k, { url: redactUrl(p.request.url), method: p.request.method, ...(p.type && { resourceType: p.type }) });
+      else if (method === NET_RESP && p.response && p.response.status >= 400) failedRequests.push({ ...req, url: redactUrl(p.response.url), status: p.response.status, ...rto });
+      else if (method === NET_FAIL) {
+        requests.delete(k);
+        if (!p.canceled || p.errorText) failedRequests.push({ ...req, url: req?.url ?? '', ...rto, ...(p.errorText && { errorText: cleanText(p.errorText) }) });
+      } else if (method === NET_FIN) requests.delete(k);
     }
   };
 
-  let stop!: (error: Error) => void;
-  let finishListen: (() => void) | undefined;
-  const stopped = new Promise<never>((_, reject) => {
-    stop = error => {
-      closed = true;
-      reject(error);
-      finishListen?.();
-    };
-  });
-  const onAbort = () => stop(new Error('CANCELLED'));
-  let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
-  events.addListener(onEvent);
+  let stop!: (e: Error) => void, finishListen: (() => void) | undefined, dTimer: ReturnType<typeof setTimeout> | undefined, off: () => void = nop;
+  const stopped = pr<never>((_, rej) => { stop = e => { closed = true; rej(e); finishListen?.(); }; });
+  onDebugger(onEvent);
   try {
-    session.signal?.addEventListener('abort', onAbort, { once: true });
-    const armDeadline = () => {
-      clearTimeout(deadlineTimer);
-      const remaining = session.remaining();
-      if (remaining > 0 && remaining <= 2_147_483_647) {
-        deadlineTimer = setTimeout(() => stop(new Error('RUN_DEADLINE')), remaining);
-      }
+    off = onAbort(session.signal, () => stop(new Error(E_CANCEL)));
+    const arm = () => {
+      stopTimer(dTimer);
+      const r = session.remaining();
+      if (r > 0 && r <= 0x7fffffff) dTimer = timer(() => stop(new Error(E_DEADLINE)), r);
     };
-    armDeadline();
+    arm();
     const collect = (async () => {
       await setDomains('enable');
       if (closed || session.signal?.aborted) return;
-      clearTimeout(deadlineTimer);
-      const duration = Math.min(listenMs, session.remaining());
-      if (duration > 0) await new Promise<void>(resolve => {
-        finishListen = () => {
-          clearTimeout(listenTimer);
-          finishListen = undefined;
-          resolve();
-        };
-        const listenTimer = setTimeout(finishListen, duration);
+      stopTimer(dTimer);
+      const dur = min(listenMs, session.remaining());
+      if (dur > 0) await pr<void>(r => {
+        const t = timer(() => { finishListen = undefined; r(); }, dur);
+        finishListen = () => { stopTimer(t); finishListen = undefined; r(); };
       });
       if (closed || session.signal?.aborted) return;
-      collecting = false;
-      armDeadline();
-      const snapshot = await evaluateIsolated(session, `(${resourceSnapshot.toString()})()`) as Snapshot;
-      if (closed || session.signal?.aborted) return;
-      return snapshot;
+      collecting = false; arm();
+      const snap = await evaluateIsolated(session, pageCall(await pageScript('resourceSnapshot'))) as Snapshot;
+      if (!closed && !session.signal?.aborted) return snap;
     })();
-    const snapshot = await Promise.race([collect, stopped]).catch((error: unknown) => {
-      throw new Error(sanitizeDiagnosticText(error instanceof Error ? error.message : String(error)));
-    });
-    if (session.signal?.aborted) throw new Error('CANCELLED');
-
-    for (const { name, duration, initiatorType, responseStatus, transferSize } of snapshot?.resources ?? []) {
-      const url = redactUrl(name);
-      const type = initiatorType ? { resourceType: initiatorType } : {};
+    const snap = await race([collect, stopped]).catch((e: unknown) => fail(cleanText(errStr(e))));
+    if (session.signal?.aborted) fail(E_CANCEL);
+    const resources = snap?.resources ?? [];
+    for (const { name, duration, initiatorType, responseStatus, transferSize } of resources) {
+      const url = redactUrl(name), type = initiatorType ? { resourceType: initiatorType } : {};
       if (duration >= slowMs) slowRequests.push({ url, durationMs: duration, ...type, transferSize: transferSize ?? null });
       if (responseStatus !== undefined && responseStatus >= 400) failedRequests.push({ url, status: responseStatus, ...type });
     }
-    const requests = options.requests ? (snapshot?.resources ?? [])
-      .filter(({ initiatorType }) => initiatorType === 'fetch' || initiatorType === 'xmlhttprequest')
-      .map(({ name, duration, responseStatus, transferSize }) => ({ url: redactUrl(name), durationMs: Math.round(duration),
-        ...(responseStatus ? { status: responseStatus } : {}), ...(transferSize ? { transferSize } : {}) }))
+    const reqList = options.requests ? resources.filter(({ initiatorType: t }) => t === 'fetch' || t === 'xmlhttprequest')
+      .map(({ name, duration, responseStatus: s, transferSize: z }) => ({ url: redactUrl(name), durationMs: round(duration), ...(s && { status: s }), ...(z && { transferSize: z }) }))
       .slice(-limit) : undefined;
-    const logs = unique(console), failed = dedupeFailed(failedRequests), slow = unique(slowRequests).sort((a, b) => b.durationMs - a.durationMs);
-    return { url: redactUrl(snapshot?.url ?? ''), ...(requests ? { requests } : {}), console: logs.slice(0, limit), failedRequests: failed.slice(0, limit),
-      slowRequests: slow.slice(0, limit), truncated: [logs, failed, slow].some(list => list.length > limit) };
+    const logs = unique(logsRaw), failed = dedupeFailed(failedRequests), slow = unique(slowRequests).sort((a, b) => b.durationMs - a.durationMs);
+    if (!search) lastSeen.set(session.tabId, logs.length > limit ? max(since, ...logs.slice(0, limit).map(i => times.get(i) ?? 0)) : newest);
+    return { url: redactUrl(snap?.url ?? ''), ...(reqList && { requests: reqList }), console: logs.slice(0, limit), failedRequests: failed.slice(0, limit),
+      slowRequests: slow.slice(0, limit), truncated: [logs, failed, slow].some(l => l.length > limit) };
   } finally {
-    closed = true;
-    clearTimeout(deadlineTimer);
-    finishListen?.();
-    session.signal?.removeEventListener('abort', onAbort);
-    events.removeListener(onEvent);
+    closed = true; stopTimer(dTimer); finishListen?.(); off(); offDebugger(onEvent);
     await setDomains('disable');
   }
 }

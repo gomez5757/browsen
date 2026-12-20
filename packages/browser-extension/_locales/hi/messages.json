@@ -1,133 +1,212 @@
 {
-  "permissionLabel": {"message":"अनुमतियाँ"},
-  "permissionLevel_read_only": {"message":"केवल पढ़ें"},
-  "permissionLevel_ask_all": {"message":"हर चीज़ के लिए पूछें"},
-  "permissionLevel_ask_sensitive": {"message":"संवेदनशील चरणों के लिए पूछें"},
-  "permissionLevel_no_ask": {"message":"न पूछें"},
-  "permissionTitle": {"message":"क्या यह कार्रवाई करने दें?"},
-  "permissionAllow": {"message":"अनुमति दें"},
-  "permissionCancel": {"message":"रद्द करें"},
-  "permissionRequest": {"message":"एजेंट वेबसाइट $three$ पर$two$ $one$ चाहता है।","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
-  "permissionSchedule": {"message":"क्या रेसिपी “$one$” को अपने आप चलने दें, उसके संवेदनशील चरणों समेत?","placeholders":{"one":{"content":"$1"}}},
-  "permissionAction_click": {"message":"क्लिक करना"},
-  "permissionAction_fill": {"message":"भरना"},
-  "permissionAction_select": {"message":"सूची से विकल्प चुनना"},
-  "permissionAction_choose": {"message":"विकल्प चुनना"},
-  "permissionAction_check": {"message":"चेकबॉक्स बदलना"},
-  "permissionAction_press": {"message":"कुंजी दबाना"},
-  "permissionAction_drag": {"message":"खींचना"},
-  "permissionAction_upload": {"message":"फ़ाइल अपलोड करना"},
-  "permissionAction_download": {"message":"डाउनलोड करना"},
-  "permissionAction_goto": {"message":"पेज खोलना"},
-  "permissionAction_back": {"message":"वापस जाना"},
-  "permissionAction_forward": {"message":"आगे जाना"},
-  "permissionAction_reload": {"message":"पेज फिर से लोड करना"},
-  "permissionAction_read": {"message":"कुंजी कॉपी करना"},
-  "logOpen": { "message": "लॉग देखें" },
-  "logHeading": { "message": "गतिविधि लॉग" },
-  "logDay": { "message": "दिन" },
-  "logReload": { "message": "ताज़ा करें" },
-  "logTime": { "message": "समय" },
-  "logSite": { "message": "वेबसाइट" },
-  "logSummary": { "message": "उसने क्या किया" },
-  "logOutcome": { "message": "परिणाम" },
-  "logPrevious": { "message": "पिछला" },
-  "logNext": { "message": "अगला" },
-  "logLoading": { "message": "लॉग लोड हो रहा है…" },
-  "logEmpty": { "message": "इस दिन कोई गतिविधि नहीं है।" },
-  "logSuccess": { "message": "सफल" },
-  "logBefore": { "message": "पहले" },
-  "logAfter": { "message": "बाद में" },
-  "logUnavailable": { "message": "लॉग नहीं खुल सका।" },
+  "permissionSite24h": {
+    "message": "इस साइट पर 24 घंटे के लिए अनुमति दें"
+  },
+  "permissionSiteAlways": {
+    "message": "इस साइट पर हमेशा अनुमति दें"
+  },
+  "permissionSites": {
+    "message": "अनुमति वाली साइटें"
+  },
+  "permissionPending": {
+    "message": "लंबित अनुमतियाँ"
+  },
+  "permissionSiteNoExpiry": {
+    "message": "कोई समाप्ति तिथि नहीं"
+  },
+  "permissionSiteRemove": {
+    "message": "हटाएँ"
+  },
+  "permissionAction_oauth": {
+    "message": "किसी ऐप को ऐक्सेस की अनुमति देना"
+  },
+  "permissionAction_sensitive_change": {
+    "message": "अनुमतियाँ या ऐक्सेस बदलना"
+  },
+  "permissionAction_permanent_delete": {
+    "message": "स्थायी रूप से मिटाना"
+  },
+  "permissionLabel": {
+    "message": "अनुमतियाँ"
+  },
+  "profileLabel": {
+    "message": "इस प्रोफ़ाइल का नाम"
+  },
+  "profilePlaceholder": {
+    "message": "जैसे: काम"
+  },
+  "profileSaved": {
+    "message": "प्रोफ़ाइल सहेजी गई।"
+  },
+  "recipeDone": {
+    "message": "निर्धारित रेसिपी पूरी हुई"
+  },
+  "recipeFailed": {
+    "message": "निर्धारित रेसिपी पूरी नहीं हुई"
+  },
+  "permissionLevel_read_only": {
+    "message": "केवल पढ़ें"
+  },
+  "permissionLevel_ask_all": {
+    "message": "हर चीज़ के लिए पूछें"
+  },
+  "permissionLevel_ask_sensitive": {
+    "message": "संवेदनशील चरणों के लिए पूछें"
+  },
+  "permissionLevel_no_ask": {
+    "message": "न पूछें"
+  },
+  "permissionTitle": {
+    "message": "क्या यह कार्रवाई करने दें?"
+  },
+  "permissionAllow": {
+    "message": "अनुमति दें"
+  },
+  "permissionCancel": {
+    "message": "रद्द करें"
+  },
+  "permissionRequest": {
+    "message": "एजेंट वेबसाइट $three$ पर$two$ $one$ चाहता है।",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      },
+      "three": {
+        "content": "$3"
+      }
+    }
+  },
+  "permissionBatch": {
+    "message": "एजेंट $one$ पर कार्रवाइयों का यह समूह चलाना चाहता है: $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "permissionMore": {
+    "message": "और $one$ अन्य",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionSchedule": {
+    "message": "क्या रेसिपी “$one$” को अपने आप चलने दें, उसके संवेदनशील चरणों समेत?",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionAction_click": {
+    "message": "क्लिक करना"
+  },
+  "permissionAction_fill": {
+    "message": "भरना"
+  },
+  "permissionAction_select": {
+    "message": "सूची से विकल्प चुनना"
+  },
+  "permissionAction_choose": {
+    "message": "विकल्प चुनना"
+  },
+  "permissionAction_check": {
+    "message": "चेकबॉक्स बदलना"
+  },
+  "permissionAction_press": {
+    "message": "कुंजी दबाना"
+  },
+  "permissionAction_drag": {
+    "message": "खींचना"
+  },
+  "permissionAction_upload": {
+    "message": "फ़ाइल अपलोड करना"
+  },
+  "permissionAction_download": {
+    "message": "डाउनलोड करना"
+  },
+  "permissionAction_goto": {
+    "message": "पेज खोलना"
+  },
+  "permissionAction_back": {
+    "message": "वापस जाना"
+  },
+  "permissionAction_forward": {
+    "message": "आगे जाना"
+  },
+  "permissionAction_reload": {
+    "message": "पेज फिर से लोड करना"
+  },
+  "permissionAction_read": {
+    "message": "कुंजी कॉपी करना"
+  },
+  "logOpen": {
+    "message": "लॉग देखें"
+  },
+  "logHeading": {
+    "message": "गतिविधि लॉग"
+  },
+  "logDay": {
+    "message": "दिन"
+  },
+  "logReload": {
+    "message": "ताज़ा करें"
+  },
+  "logTime": {
+    "message": "समय"
+  },
+  "logSite": {
+    "message": "वेबसाइट"
+  },
+  "logSummary": {
+    "message": "उसने क्या किया"
+  },
+  "logOutcome": {
+    "message": "परिणाम"
+  },
+  "logPrevious": {
+    "message": "पिछला"
+  },
+  "logNext": {
+    "message": "अगला"
+  },
+  "logLoading": {
+    "message": "लॉग लोड हो रहा है…"
+  },
+  "logEmpty": {
+    "message": "इस दिन कोई गतिविधि नहीं है।"
+  },
+  "logSuccess": {
+    "message": "सफल"
+  },
+  "logBefore": {
+    "message": "पहले"
+  },
+  "logAfter": {
+    "message": "बाद में"
+  },
+  "logUnavailable": {
+    "message": "लॉग नहीं खुल सका।"
+  },
   "languageTag": {
     "message": "hi"
   },
-  "actionSnapshot": {
-    "message": "पेज पढ़ें"
-  },
-  "actionClick": {
-    "message": "किसी आइटम पर क्लिक करें"
-  },
-  "actionFill": {
-    "message": "टेक्स्ट डालें"
-  },
-  "actionFillPii": {
-    "message": "निजी जानकारी भरें"
-  },
-  "actionScroll": {
-    "message": "पेज स्क्रॉल करें"
-  },
-  "actionNavigate": {
-    "message": "पता खोलें"
-  },
-  "actionPayment": {
-    "message": "भुगतान करें"
-  },
-  "actionSend": {
-    "message": "भेजें"
-  },
-  "actionOauth": {
-    "message": "खाता जोड़ें"
-  },
-  "actionSensitiveChange": {
-    "message": "संवेदनशील बदलाव करें"
-  },
-  "actionNetworkSummary": {
-    "message": "कनेक्शन का सारांश देखें"
-  },
   "cmdPanicStop": {
     "message": "अभी रोकें"
-  },
-  "cmdPinToPrompt": {
-    "message": "यह जानकारी इस्तेमाल करें"
-  },
-  "approvalTitle": {
-    "message": "इस काम की अनुमति दें?"
-  },
-  "approve": {
-    "message": "मंज़ूर करें"
-  },
-  "deny": {
-    "message": "मना करें"
-  },
-  "grant": {
-    "message": "इस टैब में अनुमति दें"
-  },
-  "site": {
-    "message": "साइट"
-  },
-  "action": {
-    "message": "काम"
-  },
-  "recipient": {
-    "message": "पाने वाला"
-  },
-  "change": {
-    "message": "बदलाव"
-  },
-  "address": {
-    "message": "पता"
-  },
-  "amount": {
-    "message": "रकम"
-  },
-  "statusActive": {
-    "message": "इस टैब में सत्र चल रहा है"
-  },
-  "statusRevoked": {
-    "message": "अनुमति वापस ले ली गई है। दोबारा शुरू करने के लिए आपकी मंज़ूरी चाहिए।"
   },
   "statusIdle": {
     "message": "इस टैब में कोई सत्र नहीं है"
   },
   "statusDisconnected": {
     "message": "Browsen का कनेक्शन टूट गया है"
-  },
-  "modeReadOnly": {
-    "message": "सिर्फ़ पढ़ें"
-  },
-  "modeInteractive": {
-    "message": "कार्रवाई के साथ सहायता"
   },
   "shortcutUnassigned": {
     "message": "कोई शॉर्टकट तय नहीं है"
@@ -149,12 +228,6 @@
   },
   "firefoxDescription": {
     "message": "चुने गए टैब की बनावट का सारांश अपने कंप्यूटर पर Browsen के साथ शेयर करें।"
-  },
-  "handoverInstructions": {
-    "message": "अब आपकी बारी है। यह चरण पूरा करें और «जारी रखें» पर क्लिक करें।"
-  },
-  "handoverContinue": {
-    "message": "जारी रखें"
   },
   "firefoxIntro": {
     "message": "इस टैब के मुख्य हिस्सों, शीर्षकों, तालिकाओं और सूचियों की संख्या, साथ ही कनेक्शन की तकनीकी जानकारी, अपने कंप्यूटर पर Browsen को भेजें।"
@@ -179,6 +252,9 @@
   },
   "handoverTitle": {
     "message": "Browsen को आपकी मदद चाहिए"
+  },
+  "handoverUseNotification": {
+    "message": "Browsen सूचना में जवाब दें।"
   },
   "handoverDone": {
     "message": "हो गया"
@@ -237,5 +313,23 @@
   },
   "firefoxTabUnavailable": {
     "message": "कोई सामान्य वेब टैब चुनें और सारांश साझा करते समय उसे खुला रखें।"
+  },
+  "permissionAction_webmcp": {
+    "message": "साइट का एक टूल इस्तेमाल करना"
+  },
+  "permissionAction_session_restore": {
+    "message": "सहेजा गया सत्र बहाल करना"
+  },
+  "viewerAccessLabel": {
+    "message": "Live viewer"
+  },
+  "viewerAccess_off": {
+    "message": "Off"
+  },
+  "viewerAccess_agent": {
+    "message": "Agent tabs only"
+  },
+  "viewerAccess_all": {
+    "message": "All tabs"
   }
 }

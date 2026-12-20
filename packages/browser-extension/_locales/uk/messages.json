@@ -1,133 +1,212 @@
 {
-  "permissionLabel": {"message":"Дозволи"},
-  "permissionLevel_read_only": {"message":"Лише читання"},
-  "permissionLevel_ask_all": {"message":"Питати про все"},
-  "permissionLevel_ask_sensitive": {"message":"Питати про важливі кроки"},
-  "permissionLevel_no_ask": {"message":"Не питати"},
-  "permissionTitle": {"message":"Дозволити цю дію?"},
-  "permissionAllow": {"message":"Дозволити"},
-  "permissionCancel": {"message":"Скасувати"},
-  "permissionRequest": {"message":"Агент хоче $one$$two$ на $three$.","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
-  "permissionSchedule": {"message":"Дозволити сценарію «$one$» виконуватися самостійно, включно з його важливими кроками?","placeholders":{"one":{"content":"$1"}}},
-  "permissionAction_click": {"message":"натиснути"},
-  "permissionAction_fill": {"message":"заповнити"},
-  "permissionAction_select": {"message":"вибрати варіант"},
-  "permissionAction_choose": {"message":"вибрати один із варіантів"},
-  "permissionAction_check": {"message":"змінити прапорець"},
-  "permissionAction_press": {"message":"натиснути клавішу"},
-  "permissionAction_drag": {"message":"перетягнути"},
-  "permissionAction_upload": {"message":"надіслати файл"},
-  "permissionAction_download": {"message":"завантажити"},
-  "permissionAction_goto": {"message":"відкрити сторінку"},
-  "permissionAction_back": {"message":"повернутися назад"},
-  "permissionAction_forward": {"message":"перейти вперед"},
-  "permissionAction_reload": {"message":"оновити сторінку"},
-  "permissionAction_read": {"message":"скопіювати ключ"},
-  "logOpen": { "message": "Переглянути журнал" },
-  "logHeading": { "message": "Журнал активності" },
-  "logDay": { "message": "День" },
-  "logReload": { "message": "Оновити" },
-  "logTime": { "message": "Час" },
-  "logSite": { "message": "Сайт" },
-  "logSummary": { "message": "Що зробив" },
-  "logOutcome": { "message": "Результат" },
-  "logPrevious": { "message": "Попередня" },
-  "logNext": { "message": "Наступна" },
-  "logLoading": { "message": "Завантаження журналу…" },
-  "logEmpty": { "message": "За цей день активності немає." },
-  "logSuccess": { "message": "Успішно" },
-  "logBefore": { "message": "До" },
-  "logAfter": { "message": "Після" },
-  "logUnavailable": { "message": "Не вдалося відкрити журнал." },
+  "permissionSite24h": {
+    "message": "Дозволити на цьому сайті на 24 години"
+  },
+  "permissionSiteAlways": {
+    "message": "Завжди дозволяти на цьому сайті"
+  },
+  "permissionSites": {
+    "message": "Сайти з дозволом"
+  },
+  "permissionPending": {
+    "message": "Дозволи, що очікують"
+  },
+  "permissionSiteNoExpiry": {
+    "message": "Безстроково"
+  },
+  "permissionSiteRemove": {
+    "message": "Вилучити"
+  },
+  "permissionAction_oauth": {
+    "message": "дозволити доступ застосунку"
+  },
+  "permissionAction_sensitive_change": {
+    "message": "змінити дозволи або права доступу"
+  },
+  "permissionAction_permanent_delete": {
+    "message": "видалити назавжди"
+  },
+  "permissionLabel": {
+    "message": "Дозволи"
+  },
+  "profileLabel": {
+    "message": "Назва цього профілю"
+  },
+  "profilePlaceholder": {
+    "message": "наприклад: Робота"
+  },
+  "profileSaved": {
+    "message": "Профіль збережено."
+  },
+  "recipeDone": {
+    "message": "Запланований рецепт виконано"
+  },
+  "recipeFailed": {
+    "message": "Запланований рецепт не виконано"
+  },
+  "permissionLevel_read_only": {
+    "message": "Лише читання"
+  },
+  "permissionLevel_ask_all": {
+    "message": "Питати про все"
+  },
+  "permissionLevel_ask_sensitive": {
+    "message": "Питати про важливі кроки"
+  },
+  "permissionLevel_no_ask": {
+    "message": "Не питати"
+  },
+  "permissionTitle": {
+    "message": "Дозволити цю дію?"
+  },
+  "permissionAllow": {
+    "message": "Дозволити"
+  },
+  "permissionCancel": {
+    "message": "Скасувати"
+  },
+  "permissionRequest": {
+    "message": "Агент хоче $one$$two$ на $three$.",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      },
+      "three": {
+        "content": "$3"
+      }
+    }
+  },
+  "permissionBatch": {
+    "message": "Агент хоче виконати цю групу дій на $one$: $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "permissionMore": {
+    "message": "і ще $one$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionSchedule": {
+    "message": "Дозволити сценарію «$one$» виконуватися самостійно, включно з його важливими кроками?",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionAction_click": {
+    "message": "натиснути"
+  },
+  "permissionAction_fill": {
+    "message": "заповнити"
+  },
+  "permissionAction_select": {
+    "message": "вибрати варіант"
+  },
+  "permissionAction_choose": {
+    "message": "вибрати один із варіантів"
+  },
+  "permissionAction_check": {
+    "message": "змінити прапорець"
+  },
+  "permissionAction_press": {
+    "message": "натиснути клавішу"
+  },
+  "permissionAction_drag": {
+    "message": "перетягнути"
+  },
+  "permissionAction_upload": {
+    "message": "надіслати файл"
+  },
+  "permissionAction_download": {
+    "message": "завантажити"
+  },
+  "permissionAction_goto": {
+    "message": "відкрити сторінку"
+  },
+  "permissionAction_back": {
+    "message": "повернутися назад"
+  },
+  "permissionAction_forward": {
+    "message": "перейти вперед"
+  },
+  "permissionAction_reload": {
+    "message": "оновити сторінку"
+  },
+  "permissionAction_read": {
+    "message": "скопіювати ключ"
+  },
+  "logOpen": {
+    "message": "Переглянути журнал"
+  },
+  "logHeading": {
+    "message": "Журнал активності"
+  },
+  "logDay": {
+    "message": "День"
+  },
+  "logReload": {
+    "message": "Оновити"
+  },
+  "logTime": {
+    "message": "Час"
+  },
+  "logSite": {
+    "message": "Сайт"
+  },
+  "logSummary": {
+    "message": "Що зробив"
+  },
+  "logOutcome": {
+    "message": "Результат"
+  },
+  "logPrevious": {
+    "message": "Попередня"
+  },
+  "logNext": {
+    "message": "Наступна"
+  },
+  "logLoading": {
+    "message": "Завантаження журналу…"
+  },
+  "logEmpty": {
+    "message": "За цей день активності немає."
+  },
+  "logSuccess": {
+    "message": "Успішно"
+  },
+  "logBefore": {
+    "message": "До"
+  },
+  "logAfter": {
+    "message": "Після"
+  },
+  "logUnavailable": {
+    "message": "Не вдалося відкрити журнал."
+  },
   "languageTag": {
     "message": "uk"
   },
-  "actionSnapshot": {
-    "message": "Прочитати сторінку"
-  },
-  "actionClick": {
-    "message": "Натиснути елемент"
-  },
-  "actionFill": {
-    "message": "Ввести текст"
-  },
-  "actionFillPii": {
-    "message": "Ввести особисті дані"
-  },
-  "actionScroll": {
-    "message": "Прокрутити сторінку"
-  },
-  "actionNavigate": {
-    "message": "Відкрити адресу"
-  },
-  "actionPayment": {
-    "message": "Здійснити платіж"
-  },
-  "actionSend": {
-    "message": "Надіслати"
-  },
-  "actionOauth": {
-    "message": "Під’єднати обліковий запис"
-  },
-  "actionSensitiveChange": {
-    "message": "Внести важливу зміну"
-  },
-  "actionNetworkSummary": {
-    "message": "Переглянути зведення підключень"
-  },
   "cmdPanicStop": {
     "message": "Зупинити зараз"
-  },
-  "cmdPinToPrompt": {
-    "message": "Використати ці відомості"
-  },
-  "approvalTitle": {
-    "message": "Дозволити цю дію?"
-  },
-  "approve": {
-    "message": "Схвалити"
-  },
-  "deny": {
-    "message": "Відхилити"
-  },
-  "grant": {
-    "message": "Дозволити в цій вкладці"
-  },
-  "site": {
-    "message": "Сайт"
-  },
-  "action": {
-    "message": "Дія"
-  },
-  "recipient": {
-    "message": "Одержувач"
-  },
-  "change": {
-    "message": "Зміна"
-  },
-  "address": {
-    "message": "Адреса"
-  },
-  "amount": {
-    "message": "Сума"
-  },
-  "statusActive": {
-    "message": "У цій вкладці триває сеанс"
-  },
-  "statusRevoked": {
-    "message": "Дозвіл відкликано. Щоб почати знову, потрібна ваша згода."
   },
   "statusIdle": {
     "message": "У цій вкладці немає сеансу"
   },
   "statusDisconnected": {
     "message": "Browsen від’єднано"
-  },
-  "modeReadOnly": {
-    "message": "Лише читання"
-  },
-  "modeInteractive": {
-    "message": "Інтерактивна допомога"
   },
   "shortcutUnassigned": {
     "message": "Комбінацію клавіш не призначено"
@@ -149,12 +228,6 @@
   },
   "firefoxDescription": {
     "message": "Надішліть зведення про структуру вибраної вкладки до Browsen на вашому комп’ютері."
-  },
-  "handoverInstructions": {
-    "message": "Тепер ваша черга. Завершіть цей крок і натисніть «Продовжити»."
-  },
-  "handoverContinue": {
-    "message": "Продовжити"
   },
   "firefoxIntro": {
     "message": "Надішліть до Browsen на вашому комп’ютері кількість основних розділів, заголовків, таблиць і списків у цій вкладці та технічні відомості про підключення."
@@ -179,6 +252,9 @@
   },
   "handoverTitle": {
     "message": "Browsen потрібна ваша допомога"
+  },
+  "handoverUseNotification": {
+    "message": "Відповідайте у сповіщенні Browsen."
   },
   "handoverDone": {
     "message": "Готово"
@@ -237,5 +313,23 @@
   },
   "firefoxTabUnavailable": {
     "message": "Виберіть звичайну вебвкладку й залиште її відкритою під час надсилання зведення."
+  },
+  "permissionAction_webmcp": {
+    "message": "використати інструмент сайту"
+  },
+  "permissionAction_session_restore": {
+    "message": "відновити збережений сеанс"
+  },
+  "viewerAccessLabel": {
+    "message": "Live viewer"
+  },
+  "viewerAccess_off": {
+    "message": "Off"
+  },
+  "viewerAccess_agent": {
+    "message": "Agent tabs only"
+  },
+  "viewerAccess_all": {
+    "message": "All tabs"
   }
 }

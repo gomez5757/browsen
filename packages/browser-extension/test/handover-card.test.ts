@@ -53,9 +53,34 @@ it('installs the card in an isolated world, reports only its own buttons and cle
     }, attachShadow: () => ({ append() {} }), isConnected: false,
   });
   const report = vi.fn();
-  runInNewContext(script.source, { [binding.name]: report, document: {
+  // A fake IntersectionObserver v2: the test decides what the browser guarantees about each button.
+  let observerCallback: ((entries: object[]) => void) | undefined;
+  const observed: object[] = [];
+  class FakeObserver {
+    constructor(callback: (entries: object[]) => void, options: { trackVisibility?: boolean }) {
+      expect(options.trackVisibility).toBe(true);
+      observerCallback = callback;
+    }
+    observe(target: object) { observed.push(target); }
+  }
+  let now = 1_000;
+  const FakeDate = { now: () => now };
+  runInNewContext(script.source, { [binding.name]: report, IntersectionObserver: FakeObserver, Date: FakeDate, document: {
     querySelector: () => null, createElement: element, body: element(), readyState: 'complete',
   } });
+  const doneButton = observed[0]!;
+  clicks[0]!({ isTrusted: true });
+  expect(report).not.toHaveBeenCalled();
+  // Transparent, transformed or covered: the browser does not vouch for it.
+  observerCallback!([{ target: doneButton, isIntersecting: true, isVisible: false }]);
+  now += 2_000;
+  clicks[0]!({ isTrusted: true });
+  expect(report).not.toHaveBeenCalled();
+  observerCallback!([{ target: doneButton, isIntersecting: true, isVisible: true }]);
+  now += 100;
+  clicks[0]!({ isTrusted: true });
+  expect(report).not.toHaveBeenCalled();
+  now += 500;
   clicks[0]!({ isTrusted: false });
   expect(report).not.toHaveBeenCalled();
   clicks[0]!({ isTrusted: true });
@@ -77,6 +102,20 @@ it('installs the card in an isolated world, reports only its own buttons and cle
   const cleanup = sendCommand.mock.calls.slice(5).map(call => call[1]);
   expect(cleanup.sort()).toEqual(['Page.removeScriptToEvaluateOnNewDocument', 'Runtime.evaluate', 'Runtime.removeBinding']);
   expect(detach).toHaveBeenCalledExactlyOnceWith({ tabId: 3 });
+});
+
+it('draws the card only in the top document, never inside a frame of the page', async () => {
+  const { sendCommand } = setUp();
+  const { showHandoverCard } = await import('../src/mv3/handover-card.js');
+  await showHandoverCard(3, text, vi.fn());
+  const script = sendCommand.mock.calls.find(call => call[1] === 'Page.addScriptToEvaluateOnNewDocument')![2] as { source: string };
+  const binding = (sendCommand.mock.calls.find(call => call[1] === 'Runtime.addBinding')![2] as { name: string }).name;
+  const createElement = vi.fn(() => { throw new Error('drew inside a frame'); });
+  // Closing the card cleans the top document only, so a copy in a frame would be left behind.
+  runInNewContext(script.source, { [binding]: vi.fn(), top: {}, document: {
+    querySelector: () => null, createElement, body: {}, readyState: 'complete',
+  } });
+  expect(createElement).not.toHaveBeenCalled();
 });
 
 it('reuses an attachment the extension already has and leaves it attached', async () => {

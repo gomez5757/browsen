@@ -27,7 +27,7 @@ const lockSchema = z.strictObject({
 export type BridgeLock = z.infer<typeof lockSchema>;
 
 const identitySchema = z.object({
-  role: z.enum(['extension', 'cli']),
+  role: z.enum(['extension', 'cli', 'viewer']),
   maxMode: z.enum(['strict_read', 'interactive']),
 });
 type Identity = z.infer<typeof identitySchema>;
@@ -62,9 +62,10 @@ async function settings(options: TransportOptions) {
   const root = options.root ?? defaultRoot();
   return {
     root,
-    namespace: namespaceSchema.parse(options.namespace ?? 'default'),
+    namespace: namespaceSchema.parse(options.namespace ?? (process.env.BROWSEN_BRIDGE_NAMESPACE || 'default')),
     helper: options.helperPath ?? (process.platform === 'win32' ? await windowsHelperPath(root) : ''),
     path: join(root, 'bridge.lock'),
+    sid: undefined as string | undefined,
   };
 }
 type Settings = Awaited<ReturnType<typeof settings>>;
@@ -82,13 +83,25 @@ async function verifyProtected(path: string, helper: string, operation: 'create'
   }
 }
 
-async function readLock(config: Settings) {
-  await Promise.all([
-    verifyProtected(config.root, config.helper, 'directory'),
-    verifyProtected(config.path, config.helper, 'file'),
-  ]);
+async function readLock(config: Settings, keyPath?: string) {
+  // Missing locks do not need a helper process; no contents are read until every ACL is checked.
   const metadata = await lstat(config.path);
   if (metadata.size > 4096) throw new Error('Invalid bridge lock size');
+  const paths: Array<['directory' | 'file', string]> = [['directory', config.root], ['file', config.path]];
+  if (keyPath) paths.push(['file', keyPath]);
+  if (process.platform === 'win32') {
+    try {
+      config.sid = await runHelper(config.helper, 'acl-batch', ...paths.flat());
+      if (!/^S-1-(?:\d+-)+\d+$/.test(config.sid)) throw new Error('Invalid Windows user SID');
+    } catch (error) {
+      // Older installed helpers reject unknown commands with exit 1 and no diagnostic.
+      const failure = error as { code?: unknown; stderr?: string };
+      if (failure.code !== 1 || failure.stderr?.trim() !== '') throw error;
+      await Promise.all(paths.map(([operation, path]) => verifyProtected(path, config.helper, operation)));
+    }
+  } else {
+    await Promise.all(paths.map(([operation, path]) => verifyProtected(path, config.helper, operation)));
+  }
   return lockSchema.parse(JSON.parse(await readFile(config.path, 'utf8')));
 }
 
@@ -164,7 +177,7 @@ async function writeProtected(path: string, contents: string | (() => string), c
   } finally { await rm(temporary, { force: true }); }
 }
 
-const keyFiles = ['bridge.interactive.key', 'bridge.extension.key'] as const;
+const keyFiles = ['bridge.interactive.key', 'bridge.extension.key', 'bridge.viewer.key'] as const;
 type Keys = Record<(typeof keyFiles)[number], string>;
 
 async function publishLock(config: Settings, lock: BridgeLock, keys: Keys, lifetime: number) {
@@ -210,8 +223,9 @@ function address(lock: BridgeLock) {
 }
 
 function keyFile({ role, maxMode }: Identity) {
-  if (role === 'extension' && maxMode !== 'interactive') throw new Error('Unsupported bridge identity');
+  if ((role === 'extension' || role === 'viewer') && maxMode !== 'interactive') throw new Error('Unsupported bridge identity');
   if (role === 'extension') return 'bridge.extension.key';
+  if (role === 'viewer') return 'bridge.viewer.key';
   return maxMode === 'interactive' ? 'bridge.interactive.key' : undefined;
 }
 
@@ -292,14 +306,15 @@ async function authenticate(connection: Connection, lock: BridgeLock, auth: Auth
   }
 }
 
-async function pipeName(helper: string, namespace: string) {
-  const sid = await runHelper(helper, 'sid');
+async function pipeName(helper: string, namespace: string, verifiedSid?: string) {
+  const sid = verifiedSid ?? await runHelper(helper, 'sid');
   if (!/^S-1-(?:\d+-)+\d+$/.test(sid)) throw new Error('Invalid Windows user SID');
   const userHash = createHash('sha256').update(sid).digest('hex').slice(0, 24);
   return `browsen-${userHash}-${namespace}`;
 }
 
 function socketConnection(socket: Socket): Connection {
+  socket.setNoDelay(true);
   socket.on('error', () => socket.destroy());
   return { input: socket, output: socket, close: () => socket.destroy() };
 }
@@ -380,7 +395,7 @@ export async function startBridge(
   await verifyProtected(config.root, config.helper, 'create');
   const sockets = new Set<Socket>();
   const secret = mode === 'pipe' ? randomBytes(32) : undefined;
-  const keys = { 'bridge.interactive.key': randomToken(), 'bridge.extension.key': randomToken() };
+  const keys = { 'bridge.interactive.key': randomToken(), 'bridge.extension.key': randomToken(), 'bridge.viewer.key': randomToken() };
   const recentExpiries = new Map<number, number>();
   const publication: { pendingExpiry?: number } = {};
   let lock: BridgeLock | undefined;
@@ -473,26 +488,25 @@ export async function startBridge(
 export async function connectBridge(options: TransportOptions = {}, signal?: AbortSignal): Promise<BridgePeer> {
   signal?.throwIfAborted();
   const config = await settings(options);
-  const lock = await readLock(config);
+  const identity = identitySchema.parse({ role: options.role ?? 'cli', maxMode: options.mode ?? 'strict_read' });
+  const name = keyFile(identity);
+  const keyPath = name ? join(config.root, name) : undefined;
+  const lock = await readLock(config, keyPath);
   if (lock.namespace !== config.namespace || Date.now() >= lock.expiry ||
       (options.transport && options.transport !== lock.endpoint.kind)) {
     throw new Error('Bridge lock identity mismatch or expired');
   }
-  const identity = identitySchema.parse({ role: options.role ?? 'cli', maxMode: options.mode ?? 'strict_read' });
-  const name = keyFile(identity);
   let key = lock.nonce;
-  if (name) {
-    const path = join(config.root, name);
-    await verifyProtected(path, config.helper, 'file');
-    if ((await lstat(path)).size !== 64) throw new Error('Invalid bridge key size');
-    key = token.parse(await readFile(path, 'utf8'));
+  if (keyPath) {
+    if ((await lstat(keyPath)).size !== 64) throw new Error('Invalid bridge key size');
+    key = token.parse(await readFile(keyPath, 'utf8'));
   }
   const auth = { kind: 'client', identity, key } as const;
   signal?.throwIfAborted();
   if (lock.endpoint.kind === 'tcp') {
     return authenticate(socketConnection(connect({ host: LOCAL, port: lock.endpoint.port })), lock, auth, signal);
   }
-  if (process.platform !== 'win32' || lock.endpoint.name !== await pipeName(config.helper, config.namespace)) {
+  if (process.platform !== 'win32' || lock.endpoint.name !== await pipeName(config.helper, config.namespace, config.sid)) {
     throw new Error('Unexpected Windows named pipe identity');
   }
   signal?.throwIfAborted();

@@ -30,29 +30,14 @@ export interface ScheduledTrigger {
   dueAt: number;
   missedWhileSleeping: boolean;
   missedPolicy: 'skip' | 'reschedule';
-  twoFactorExpiresAt?: number;
 }
 
-export interface HandoverAlert {
-  type: 'handover';
-  code: 'HANDOVER_REQUIRED';
-  reason: '2fa_expired';
-  triggerId: string;
-}
-
-export function validateScheduledTrigger(trigger: ScheduledTrigger, now: number, claims: TriggerClaims,
-  emitHandover: (alert: HandoverAlert) => void):
-  'run' | 'not_due' | 'skip' | 'reschedule' | 'handover' | 'duplicate' | 'invalid' {
-  const { id, dueAt, missedWhileSleeping, missedPolicy, twoFactorExpiresAt } = trigger;
+export function validateScheduledTrigger(trigger: ScheduledTrigger, now: number, claims: TriggerClaims):
+  'run' | 'not_due' | 'skip' | 'reschedule' | 'duplicate' | 'invalid' {
+  const { id, dueAt, missedWhileSleeping, missedPolicy } = trigger;
   if (!id || !Number.isSafeInteger(dueAt) || !Number.isSafeInteger(now) ||
-      typeof missedWhileSleeping !== 'boolean' || (missedPolicy !== 'skip' && missedPolicy !== 'reschedule') ||
-      (twoFactorExpiresAt !== undefined && !Number.isSafeInteger(twoFactorExpiresAt))) return 'invalid';
+      typeof missedWhileSleeping !== 'boolean' || (missedPolicy !== 'skip' && missedPolicy !== 'reschedule')) return 'invalid';
   if (now < dueAt) return 'not_due';
   if (!claims.claim(JSON.stringify(['schedule', id, dueAt]))) return 'duplicate';
-  if (missedWhileSleeping) return missedPolicy;
-  if (twoFactorExpiresAt !== undefined && now >= twoFactorExpiresAt) {
-    emitHandover({ type: 'handover', code: 'HANDOVER_REQUIRED', reason: '2fa_expired', triggerId: id });
-    return 'handover';
-  }
-  return 'run';
+  return missedWhileSleeping ? missedPolicy : 'run';
 }

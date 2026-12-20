@@ -1,6 +1,6 @@
 import { performance } from 'node:perf_hooks';
 import { redactSensitive } from '../pii/patterns.js';
-import { sessionSecrets } from '../pii/scrubber.js';
+import { scopedSecrets, sessionSecrets } from '../pii/scrubber.js';
 
 export function replaceLiteral(text: string, search: string, replacement: string): string {
   return text.replaceAll(search, () => replacement);
@@ -9,9 +9,7 @@ export function replaceLiteral(text: string, search: string, replacement: string
 // Pass complete log records and register any unlabeled secrets before recording them.
 export function sanitizeOutput(value: string | Error, knownSecrets: readonly string[] = []): string {
   const secrets = [...knownSecrets, ...sessionSecrets()];
-  return typeof value === 'string'
-    ? redactSensitive(value, () => '[REDACTED]', secrets)
-    : redactSensitive(value.message, () => '[REDACTED]', secrets);
+  return redactSensitive(typeof value === 'string' ? value : value.message, () => '[REDACTED]', secrets, scopedSecrets());
 }
 
 export class ConsoleBuffer {

@@ -20,6 +20,7 @@ function parseArgs(argv) {
     const cur = argv[i];
     if (cur === '--round' && argv[i + 1]) args.round = argv[++i];
     else if (cur === '--out' && argv[i + 1]) args.out = argv[++i];
+    else if (cur === '--json' && argv[i + 1]) args.json = argv[++i];
     else if (cur === '--full-tests') args.fullTests = true;
     else if (cur === '--skip-live') args.skipLive = true;
     else if (cur === '--reuse-build') args.reuseBuild = true;
@@ -283,7 +284,9 @@ afterAll(async () => {
   await s.post('Debugger.disable');
 });
 `);
-      writeFileSync(cfgPath, `export default { test: { include: [${JSON.stringify(targetPath + '/**/*.test.ts')}], setupFiles: [${JSON.stringify(setupPath)}] } };`);
+      // Coverage adds an inspector session to the normal extension test setup.
+      const setupFiles = ['packages/browser-extension/test/setup-page-scripts.ts', setupPath];
+      writeFileSync(cfgPath, `export default { test: { include: [${JSON.stringify(targetPath + '/**/*.test.ts')}], setupFiles: ${JSON.stringify(setupFiles)} } };`);
       cliArgs.push('-c', cfgPath);
     } else if (targetPath) {
       cliArgs.push(targetPath);
@@ -483,12 +486,17 @@ async function runLiveFixtures(browser, originA, originB, stressOrigin, foregrou
   const space = 'kpi-bench';
   const results = {};
   const latencies = { treeSimple: [], treeHeavy5k: null, runFind5: null, tablesExtract: null, timingsExtract: null };
+  const unexpectedActiveOpens = [];
+  let stressFocus;
   let focusTheftCount = 0;
   let dialogHangs = 0;
 
   const openBg = async (url, reuseExisting = true) => {
     const opened = await callExec('tabs.open', { url, space, reuseExisting }, { browser, mode: 'interactive', timeoutMs: 20_000 });
-    if (opened.active !== false) focusTheftCount++;
+    if (opened.active !== false) {
+      focusTheftCount++;
+      unexpectedActiveOpens.push(new URL(url).pathname);
+    }
     return opened.id;
   };
 
@@ -521,7 +529,7 @@ async function runLiveFixtures(browser, originA, originB, stressOrigin, foregrou
       }
       const list = await callTool('browsen_extract_table', { tabId }, { browser, mode: 'strict_read' });
       if (!list.tables?.length) throw new Error('NO_TABLES');
-      const ext = await callTool('browsen_extract_table', { tabId, index: 0 }, { browser, mode: 'strict_read' });
+      const ext = await callTool('browsen_extract_table', { tabId, index: 0, previewRows: 2 }, { browser, mode: 'strict_read' });
       if (ext.columns.length !== 6) throw new Error(`BAD_COLS:${ext.columns.length}`);
       const r0 = ext.preview[0];
       const r1 = ext.preview[1];
@@ -620,7 +628,7 @@ async function runLiveFixtures(browser, originA, originB, stressOrigin, foregrou
         }
       }
       const submitRun = await callExec('tab.run', {
-        tabId,
+        tabId, snapshot: 'full',
         steps: [{ do: 'click', find: { role: 'button', name: 'Save locally' } }],
       }, { browser });
       const text = String(submitRun.tree?.text ?? '');
@@ -839,7 +847,7 @@ async function runLiveFixtures(browser, originA, originB, stressOrigin, foregrou
       }, { browser });
       if (!run.ok) throw new Error(`STRESS_RUN_FAILED:${JSON.stringify(run.results)}`);
       latencies.runFind5 = Math.round(performance.now() - tRun);
-    });
+    }, changes => { stressFocus = changes; });
   } finally {
     await callExec('space.close', { space }, { browser, mode: 'interactive', timeoutMs: 10_000 }).catch(() => undefined);
   }
@@ -848,6 +856,8 @@ async function runLiveFixtures(browser, originA, originB, stressOrigin, foregrou
   return {
     passedCases,
     totalCases: 15,
+    stressFocus,
+    unexpectedActiveOpens,
     focusTheftCount,
     dialogHangs,
     latencies: {
@@ -987,6 +997,17 @@ async function main() {
   if (args.out) {
     mkdirSync(resolve(args.out, '..'), { recursive: true });
     writeFileSync(args.out, JSON.stringify(report, null, 2) + '\n');
+  }
+  // bucle-eval consumes these fields at the top level. Never publish a skipped run as zero incidents.
+  if (args.json && chromeLive) {
+    mkdirSync(resolve(args.json, '..'), { recursive: true });
+    writeFileSync(args.json, JSON.stringify({
+      ...report,
+      fixturesPassed: chromeLive.passedCases,
+      focusTheftCount: chromeLive.focusTheftCount + (braveParity?.focusTheftCount ?? 0),
+      dialogHangs: chromeLive.dialogHangs,
+      latencies: chromeLive.latencies,
+    }, null, 2) + '\n');
   }
   console.log(JSON.stringify({
     round: report.round,

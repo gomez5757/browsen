@@ -1,133 +1,212 @@
 {
-  "permissionLabel": {"message":"Quyền"},
-  "permissionLevel_read_only": {"message":"Chỉ đọc"},
-  "permissionLevel_ask_all": {"message":"Hỏi mọi thao tác"},
-  "permissionLevel_ask_sensitive": {"message":"Hỏi thao tác nhạy cảm"},
-  "permissionLevel_no_ask": {"message":"Không hỏi"},
-  "permissionTitle": {"message":"Cho phép thao tác này?"},
-  "permissionAllow": {"message":"Cho phép"},
-  "permissionCancel": {"message":"Hủy"},
-  "permissionRequest": {"message":"Tác tử muốn $one$$two$ trên trang $three$.","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
-  "permissionSchedule": {"message":"Cho phép công thức “$one$” tự chạy, kể cả các bước nhạy cảm của nó?","placeholders":{"one":{"content":"$1"}}},
-  "permissionAction_click": {"message":"nhấp"},
-  "permissionAction_fill": {"message":"điền"},
-  "permissionAction_select": {"message":"chọn tùy chọn trong danh sách"},
-  "permissionAction_choose": {"message":"chọn một tùy chọn"},
-  "permissionAction_check": {"message":"đổi hộp kiểm"},
-  "permissionAction_press": {"message":"nhấn một phím"},
-  "permissionAction_drag": {"message":"kéo"},
-  "permissionAction_upload": {"message":"tải lên một tệp"},
-  "permissionAction_download": {"message":"tải xuống"},
-  "permissionAction_goto": {"message":"mở một trang"},
-  "permissionAction_back": {"message":"quay lại"},
-  "permissionAction_forward": {"message":"tiến tới"},
-  "permissionAction_reload": {"message":"tải lại trang"},
-  "permissionAction_read": {"message":"sao chép một khóa"},
-  "logOpen": { "message": "Xem nhật ký" },
-  "logHeading": { "message": "Nhật ký hoạt động" },
-  "logDay": { "message": "Ngày" },
-  "logReload": { "message": "Làm mới" },
-  "logTime": { "message": "Giờ" },
-  "logSite": { "message": "Trang web" },
-  "logSummary": { "message": "Đã làm gì" },
-  "logOutcome": { "message": "Kết quả" },
-  "logPrevious": { "message": "Trước" },
-  "logNext": { "message": "Sau" },
-  "logLoading": { "message": "Đang tải nhật ký…" },
-  "logEmpty": { "message": "Không có hoạt động nào vào ngày này." },
-  "logSuccess": { "message": "Thành công" },
-  "logBefore": { "message": "Trước khi" },
-  "logAfter": { "message": "Sau khi" },
-  "logUnavailable": { "message": "Không thể mở nhật ký." },
+  "permissionSite24h": {
+    "message": "Cho phép trên trang này trong 24 giờ"
+  },
+  "permissionSiteAlways": {
+    "message": "Luôn cho phép trên trang này"
+  },
+  "permissionSites": {
+    "message": "Trang web được cấp quyền"
+  },
+  "permissionPending": {
+    "message": "Quyền đang chờ"
+  },
+  "permissionSiteNoExpiry": {
+    "message": "Không hết hạn"
+  },
+  "permissionSiteRemove": {
+    "message": "Gỡ bỏ"
+  },
+  "permissionAction_oauth": {
+    "message": "cấp quyền truy cập cho ứng dụng"
+  },
+  "permissionAction_sensitive_change": {
+    "message": "thay đổi quyền hoặc quyền truy cập"
+  },
+  "permissionAction_permanent_delete": {
+    "message": "xoá vĩnh viễn"
+  },
+  "permissionLabel": {
+    "message": "Quyền"
+  },
+  "profileLabel": {
+    "message": "Tên hồ sơ này"
+  },
+  "profilePlaceholder": {
+    "message": "vd: Công việc"
+  },
+  "profileSaved": {
+    "message": "Đã lưu hồ sơ."
+  },
+  "recipeDone": {
+    "message": "Công thức đã lên lịch đã xong"
+  },
+  "recipeFailed": {
+    "message": "Công thức đã lên lịch chưa xong"
+  },
+  "permissionLevel_read_only": {
+    "message": "Chỉ đọc"
+  },
+  "permissionLevel_ask_all": {
+    "message": "Hỏi mọi thao tác"
+  },
+  "permissionLevel_ask_sensitive": {
+    "message": "Hỏi thao tác nhạy cảm"
+  },
+  "permissionLevel_no_ask": {
+    "message": "Không hỏi"
+  },
+  "permissionTitle": {
+    "message": "Cho phép thao tác này?"
+  },
+  "permissionAllow": {
+    "message": "Cho phép"
+  },
+  "permissionCancel": {
+    "message": "Hủy"
+  },
+  "permissionRequest": {
+    "message": "Tác tử muốn $one$$two$ trên trang $three$.",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      },
+      "three": {
+        "content": "$3"
+      }
+    }
+  },
+  "permissionBatch": {
+    "message": "Tác nhân muốn thực hiện nhóm thao tác này trên $one$: $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "permissionMore": {
+    "message": "và $one$ mục nữa",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionSchedule": {
+    "message": "Cho phép công thức “$one$” tự chạy, kể cả các bước nhạy cảm của nó?",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionAction_click": {
+    "message": "nhấp"
+  },
+  "permissionAction_fill": {
+    "message": "điền"
+  },
+  "permissionAction_select": {
+    "message": "chọn tùy chọn trong danh sách"
+  },
+  "permissionAction_choose": {
+    "message": "chọn một tùy chọn"
+  },
+  "permissionAction_check": {
+    "message": "đổi hộp kiểm"
+  },
+  "permissionAction_press": {
+    "message": "nhấn một phím"
+  },
+  "permissionAction_drag": {
+    "message": "kéo"
+  },
+  "permissionAction_upload": {
+    "message": "tải lên một tệp"
+  },
+  "permissionAction_download": {
+    "message": "tải xuống"
+  },
+  "permissionAction_goto": {
+    "message": "mở một trang"
+  },
+  "permissionAction_back": {
+    "message": "quay lại"
+  },
+  "permissionAction_forward": {
+    "message": "tiến tới"
+  },
+  "permissionAction_reload": {
+    "message": "tải lại trang"
+  },
+  "permissionAction_read": {
+    "message": "sao chép một khóa"
+  },
+  "logOpen": {
+    "message": "Xem nhật ký"
+  },
+  "logHeading": {
+    "message": "Nhật ký hoạt động"
+  },
+  "logDay": {
+    "message": "Ngày"
+  },
+  "logReload": {
+    "message": "Làm mới"
+  },
+  "logTime": {
+    "message": "Giờ"
+  },
+  "logSite": {
+    "message": "Trang web"
+  },
+  "logSummary": {
+    "message": "Đã làm gì"
+  },
+  "logOutcome": {
+    "message": "Kết quả"
+  },
+  "logPrevious": {
+    "message": "Trước"
+  },
+  "logNext": {
+    "message": "Sau"
+  },
+  "logLoading": {
+    "message": "Đang tải nhật ký…"
+  },
+  "logEmpty": {
+    "message": "Không có hoạt động nào vào ngày này."
+  },
+  "logSuccess": {
+    "message": "Thành công"
+  },
+  "logBefore": {
+    "message": "Trước khi"
+  },
+  "logAfter": {
+    "message": "Sau khi"
+  },
+  "logUnavailable": {
+    "message": "Không thể mở nhật ký."
+  },
   "languageTag": {
     "message": "vi"
   },
-  "actionSnapshot": {
-    "message": "Đọc trang"
-  },
-  "actionClick": {
-    "message": "Nhấp vào một mục"
-  },
-  "actionFill": {
-    "message": "Nhập văn bản"
-  },
-  "actionFillPii": {
-    "message": "Điền thông tin cá nhân"
-  },
-  "actionScroll": {
-    "message": "Cuộn trang"
-  },
-  "actionNavigate": {
-    "message": "Mở địa chỉ"
-  },
-  "actionPayment": {
-    "message": "Thanh toán"
-  },
-  "actionSend": {
-    "message": "Gửi"
-  },
-  "actionOauth": {
-    "message": "Liên kết tài khoản"
-  },
-  "actionSensitiveChange": {
-    "message": "Thực hiện thay đổi nhạy cảm"
-  },
-  "actionNetworkSummary": {
-    "message": "Xem tóm tắt kết nối"
-  },
   "cmdPanicStop": {
     "message": "Dừng ngay"
-  },
-  "cmdPinToPrompt": {
-    "message": "Dùng thông tin này"
-  },
-  "approvalTitle": {
-    "message": "Cho phép thao tác này?"
-  },
-  "approve": {
-    "message": "Chấp thuận"
-  },
-  "deny": {
-    "message": "Từ chối"
-  },
-  "grant": {
-    "message": "Cho phép trong thẻ này"
-  },
-  "site": {
-    "message": "Trang web"
-  },
-  "action": {
-    "message": "Thao tác"
-  },
-  "recipient": {
-    "message": "Người nhận"
-  },
-  "change": {
-    "message": "Thay đổi"
-  },
-  "address": {
-    "message": "Địa chỉ"
-  },
-  "amount": {
-    "message": "Số tiền"
-  },
-  "statusActive": {
-    "message": "Phiên đang hoạt động trong thẻ này"
-  },
-  "statusRevoked": {
-    "message": "Quyền đã bị thu hồi. Cần bạn cho phép để bắt đầu lại."
   },
   "statusIdle": {
     "message": "Không có phiên trong thẻ này"
   },
   "statusDisconnected": {
     "message": "Browsen đã ngắt kết nối"
-  },
-  "modeReadOnly": {
-    "message": "Chỉ đọc"
-  },
-  "modeInteractive": {
-    "message": "Hỗ trợ tương tác"
   },
   "shortcutUnassigned": {
     "message": "Chưa đặt phím tắt"
@@ -149,12 +228,6 @@
   },
   "firefoxDescription": {
     "message": "Chia sẻ bản tóm tắt cấu trúc thẻ đã chọn với Browsen trên máy tính của bạn."
-  },
-  "handoverInstructions": {
-    "message": "Đến lượt bạn. Hãy hoàn thành bước này rồi nhấp Tiếp tục."
-  },
-  "handoverContinue": {
-    "message": "Tiếp tục"
   },
   "firefoxIntro": {
     "message": "Gửi số lượng phần chính, tiêu đề, bảng và danh sách trong thẻ này cùng thông tin kỹ thuật về kết nối đến Browsen trên máy tính của bạn."
@@ -179,6 +252,9 @@
   },
   "handoverTitle": {
     "message": "Browsen cần bạn giúp"
+  },
+  "handoverUseNotification": {
+    "message": "Hãy trả lời trong thông báo của Browsen."
   },
   "handoverDone": {
     "message": "Xong"
@@ -237,5 +313,23 @@
   },
   "firefoxTabUnavailable": {
     "message": "Chọn một thẻ web thông thường và giữ thẻ đó mở trong khi chia sẻ bản tóm tắt."
+  },
+  "permissionAction_webmcp": {
+    "message": "dùng một công cụ của trang"
+  },
+  "permissionAction_session_restore": {
+    "message": "khôi phục phiên đã lưu"
+  },
+  "viewerAccessLabel": {
+    "message": "Live viewer"
+  },
+  "viewerAccess_off": {
+    "message": "Off"
+  },
+  "viewerAccess_agent": {
+    "message": "Agent tabs only"
+  },
+  "viewerAccess_all": {
+    "message": "All tabs"
   }
 }

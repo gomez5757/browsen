@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { recordingName, recordingRole } from '../src/mv3/recipe-page.js';
+import { recordingName, recordingRole } from '../src/page/recipe.js';
 
 afterEach(() => {
   vi.unstubAllGlobals();

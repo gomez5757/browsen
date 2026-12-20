@@ -1,17 +1,17 @@
 import { spawn } from 'node:child_process';
-import { bitwardenExecutable } from '@browsen/relay-bridge';
+import { bitwardenCommand } from '@browsen/relay-bridge';
 import { requestBridge } from './bridge.js';
 
 /** Runs bw without a shell. Interactive runs share the user's terminal for the master password prompt. */
 export type BitwardenCli = (args: string[], interactive?: boolean) => Promise<string>;
 
 const runBitwarden: BitwardenCli = (args, interactive = false) => new Promise((resolve, reject) => {
-  const file = bitwardenExecutable();
-  if (!file) {
+  const command = bitwardenCommand();
+  if (!command) {
     reject(new Error('BW_NOT_INSTALLED'));
     return;
   }
-  const child = spawn(file, args, {
+  const child = spawn(command.file, [...command.prefix, ...args], {
     stdio: [interactive ? 'inherit' : 'ignore', 'pipe', interactive ? 'inherit' : 'ignore'], windowsHide: !interactive, shell: false,
   });
   let output = '';

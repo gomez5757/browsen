@@ -1,133 +1,212 @@
 {
-  "permissionLabel": { "message": "Permissions" },
-  "permissionLevel_read_only": { "message": "Read only" },
-  "permissionLevel_ask_all": { "message": "Ask for everything" },
-  "permissionLevel_ask_sensitive": { "message": "Ask for sensitive steps" },
-  "permissionLevel_no_ask": { "message": "Don't ask" },
-  "permissionTitle": { "message": "Allow this action?" },
-  "permissionAllow": { "message": "Allow" },
-  "permissionCancel": { "message": "Cancel" },
-  "permissionRequest": { "message": "The agent wants to $one$$two$ on $three$.", "placeholders": { "one": { "content": "$1" }, "two": { "content": "$2" }, "three": { "content": "$3" } } },
-  "permissionSchedule": { "message": "Allow the recipe “$one$” to run on its own, including its sensitive steps?", "placeholders": { "one": { "content": "$1" } } },
-  "permissionAction_click": { "message": "click" },
-  "permissionAction_fill": { "message": "fill in" },
-  "permissionAction_select": { "message": "select an option" },
-  "permissionAction_choose": { "message": "choose an option" },
-  "permissionAction_check": { "message": "change a checkbox" },
-  "permissionAction_press": { "message": "press a key" },
-  "permissionAction_drag": { "message": "drag" },
-  "permissionAction_upload": { "message": "upload a file" },
-  "permissionAction_download": { "message": "download" },
-  "permissionAction_goto": { "message": "open a page" },
-  "permissionAction_back": { "message": "go back" },
-  "permissionAction_forward": { "message": "go forward" },
-  "permissionAction_reload": { "message": "reload the page" },
-  "permissionAction_read": {"message":"copy a key"},
-  "logOpen": { "message": "View log" },
-  "logHeading": { "message": "Activity log" },
-  "logDay": { "message": "Day" },
-  "logReload": { "message": "Refresh" },
-  "logTime": { "message": "Time" },
-  "logSite": { "message": "Site" },
-  "logSummary": { "message": "What it did" },
-  "logOutcome": { "message": "Result" },
-  "logPrevious": { "message": "Previous" },
-  "logNext": { "message": "Next" },
-  "logLoading": { "message": "Loading the log…" },
-  "logEmpty": { "message": "No activity on this day." },
-  "logSuccess": { "message": "Success" },
-  "logBefore": { "message": "Before" },
-  "logAfter": { "message": "After" },
-  "logUnavailable": { "message": "Couldn't open the log." },
+  "permissionSite24h": {
+    "message": "Allow on this site for 24 hours"
+  },
+  "permissionSiteAlways": {
+    "message": "Always allow on this site"
+  },
+  "permissionSites": {
+    "message": "Sites with permission"
+  },
+  "permissionPending": {
+    "message": "Pending permissions"
+  },
+  "permissionSiteNoExpiry": {
+    "message": "Never expires"
+  },
+  "permissionSiteRemove": {
+    "message": "Remove"
+  },
+  "permissionAction_oauth": {
+    "message": "authorize an application’s access"
+  },
+  "permissionAction_sensitive_change": {
+    "message": "change permissions or access"
+  },
+  "permissionAction_permanent_delete": {
+    "message": "delete permanently"
+  },
+  "permissionLabel": {
+    "message": "Permissions"
+  },
+  "profileLabel": {
+    "message": "Name of this profile"
+  },
+  "profilePlaceholder": {
+    "message": "e.g. Work"
+  },
+  "profileSaved": {
+    "message": "Profile saved."
+  },
+  "recipeDone": {
+    "message": "Scheduled recipe finished"
+  },
+  "recipeFailed": {
+    "message": "Scheduled recipe did not finish"
+  },
+  "permissionLevel_read_only": {
+    "message": "Read only"
+  },
+  "permissionLevel_ask_all": {
+    "message": "Ask for everything"
+  },
+  "permissionLevel_ask_sensitive": {
+    "message": "Ask for sensitive steps"
+  },
+  "permissionLevel_no_ask": {
+    "message": "Don't ask"
+  },
+  "permissionTitle": {
+    "message": "Allow this action?"
+  },
+  "permissionAllow": {
+    "message": "Allow"
+  },
+  "permissionCancel": {
+    "message": "Cancel"
+  },
+  "permissionRequest": {
+    "message": "The agent wants to $one$$two$ on $three$.",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      },
+      "three": {
+        "content": "$3"
+      }
+    }
+  },
+  "permissionBatch": {
+    "message": "The agent wants to run this batch on $one$: $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "permissionMore": {
+    "message": "and $one$ more",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionSchedule": {
+    "message": "Allow the recipe “$one$” to run on its own, including its sensitive steps?",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionAction_click": {
+    "message": "click"
+  },
+  "permissionAction_fill": {
+    "message": "fill in"
+  },
+  "permissionAction_select": {
+    "message": "select an option"
+  },
+  "permissionAction_choose": {
+    "message": "choose an option"
+  },
+  "permissionAction_check": {
+    "message": "change a checkbox"
+  },
+  "permissionAction_press": {
+    "message": "press a key"
+  },
+  "permissionAction_drag": {
+    "message": "drag"
+  },
+  "permissionAction_upload": {
+    "message": "upload a file"
+  },
+  "permissionAction_download": {
+    "message": "download"
+  },
+  "permissionAction_goto": {
+    "message": "open a page"
+  },
+  "permissionAction_back": {
+    "message": "go back"
+  },
+  "permissionAction_forward": {
+    "message": "go forward"
+  },
+  "permissionAction_reload": {
+    "message": "reload the page"
+  },
+  "permissionAction_read": {
+    "message": "copy a key"
+  },
+  "logOpen": {
+    "message": "View log"
+  },
+  "logHeading": {
+    "message": "Activity log"
+  },
+  "logDay": {
+    "message": "Day"
+  },
+  "logReload": {
+    "message": "Refresh"
+  },
+  "logTime": {
+    "message": "Time"
+  },
+  "logSite": {
+    "message": "Site"
+  },
+  "logSummary": {
+    "message": "What it did"
+  },
+  "logOutcome": {
+    "message": "Result"
+  },
+  "logPrevious": {
+    "message": "Previous"
+  },
+  "logNext": {
+    "message": "Next"
+  },
+  "logLoading": {
+    "message": "Loading the log…"
+  },
+  "logEmpty": {
+    "message": "No activity on this day."
+  },
+  "logSuccess": {
+    "message": "Success"
+  },
+  "logBefore": {
+    "message": "Before"
+  },
+  "logAfter": {
+    "message": "After"
+  },
+  "logUnavailable": {
+    "message": "Couldn't open the log."
+  },
   "languageTag": {
     "message": "en"
   },
-  "actionSnapshot": {
-    "message": "Read the page"
-  },
-  "actionClick": {
-    "message": "Click an item"
-  },
-  "actionFill": {
-    "message": "Enter text"
-  },
-  "actionFillPii": {
-    "message": "Fill in personal data"
-  },
-  "actionScroll": {
-    "message": "Scroll the page"
-  },
-  "actionNavigate": {
-    "message": "Open an address"
-  },
-  "actionPayment": {
-    "message": "Make a payment"
-  },
-  "actionSend": {
-    "message": "Send"
-  },
-  "actionOauth": {
-    "message": "Connect an account"
-  },
-  "actionSensitiveChange": {
-    "message": "Make a sensitive change"
-  },
-  "actionNetworkSummary": {
-    "message": "View a connection summary"
-  },
   "cmdPanicStop": {
     "message": "Stop now"
-  },
-  "cmdPinToPrompt": {
-    "message": "Use this detail"
-  },
-  "approvalTitle": {
-    "message": "Allow this action?"
-  },
-  "approve": {
-    "message": "Approve"
-  },
-  "deny": {
-    "message": "Deny"
-  },
-  "grant": {
-    "message": "Allow in this tab"
-  },
-  "site": {
-    "message": "Site"
-  },
-  "action": {
-    "message": "Action"
-  },
-  "recipient": {
-    "message": "Recipient"
-  },
-  "change": {
-    "message": "Change"
-  },
-  "address": {
-    "message": "Address"
-  },
-  "amount": {
-    "message": "Amount"
-  },
-  "statusActive": {
-    "message": "Session active in this tab"
-  },
-  "statusRevoked": {
-    "message": "Permission withdrawn. Your approval is needed to start again."
   },
   "statusIdle": {
     "message": "No session in this tab"
   },
   "statusDisconnected": {
     "message": "Browsen is disconnected"
-  },
-  "modeReadOnly": {
-    "message": "Read only"
-  },
-  "modeInteractive": {
-    "message": "Interactive assistance"
   },
   "shortcutUnassigned": {
     "message": "No shortcut assigned"
@@ -149,12 +228,6 @@
   },
   "firefoxDescription": {
     "message": "Share a summary of the selected tab’s structure with Browsen on your computer."
-  },
-  "handoverInstructions": {
-    "message": "Your turn: finish this step and click Continue."
-  },
-  "handoverContinue": {
-    "message": "Continue"
   },
   "firefoxIntro": {
     "message": "Send Browsen on your computer the counts of main sections, headings, tables and lists in this tab, along with technical connection details."
@@ -179,6 +252,9 @@
   },
   "handoverTitle": {
     "message": "Browsen needs your help"
+  },
+  "handoverUseNotification": {
+    "message": "Answer in the Browsen notification."
   },
   "handoverDone": {
     "message": "Done"
@@ -237,5 +313,23 @@
   },
   "firefoxTabUnavailable": {
     "message": "Select a regular web tab and keep it open while sharing the summary."
+  },
+  "permissionAction_webmcp": {
+    "message": "use a tool of the site"
+  },
+  "permissionAction_session_restore": {
+    "message": "restore a saved session"
+  },
+  "viewerAccessLabel": {
+    "message": "Live viewer"
+  },
+  "viewerAccess_off": {
+    "message": "Off"
+  },
+  "viewerAccess_agent": {
+    "message": "Agent tabs only"
+  },
+  "viewerAccess_all": {
+    "message": "All tabs"
   }
 }

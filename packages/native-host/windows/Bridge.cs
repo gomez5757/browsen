@@ -98,6 +98,15 @@ internal static class Bridge {
         }
     }
 
+    private static void AclBatch(string[] args) {
+        if (args.Length < 3 || args.Length % 2 != 1) throw new ArgumentException();
+        for (int i = 1; i < args.Length; i += 2) {
+            if (args[i] != "directory" && args[i] != "file") throw new ArgumentException();
+            Acl(args[i + 1], args[i]);
+        }
+        Console.WriteLine(User.Value);
+    }
+
     private static NamedPipeServerStream CreatePipe(string name, bool first) {
         IntPtr descriptor;
         if (!ConvertStringSecurityDescriptorToSecurityDescriptor("O:" + User + "D:P(A;;GA;;;" + User + ")",
@@ -133,6 +142,7 @@ internal static class Bridge {
             try {
                 VerifyPeer(pipe, true);
                 using (var client = new TcpClient(AddressFamily.InterNetwork)) {
+                    client.NoDelay = true;
                     client.Connect(IPAddress.Loopback, port);
                     using (var stream = client.GetStream()) {
                         stream.Write(secret, 0, secret.Length);
@@ -199,6 +209,7 @@ internal static class Bridge {
             switch (args[0]) {
                 case "sid": Console.WriteLine(User.Value); break;
                 case "acl": Acl(args[2], args[1]); break;
+                case "acl-batch": AclBatch(args); break;
                 case "listen": Serve(args[1], int.Parse(args[2])); break;
                 case "connect": Connect(args[1]); break;
                 default: return 1;

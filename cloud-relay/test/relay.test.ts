@@ -69,6 +69,7 @@ async function setup() {
     const init = { method: 'POST', body, duplex: 'half',
       headers: { cookie: 'test-request-cookie', 'CF-Connecting-IP': ip } };
     return worker.fetch(new Request('https://relay.example/' + query, init), {
+      ROUTES: `other-route, ${sender.route}`,
       RELAY: {
         idFromName: name => name,
         get: key => {
@@ -120,6 +121,25 @@ describe('opaque cloud relay', () => {
     } finally {
       db?.close();
     }
+  });
+
+  it('lets only the routes listed in ROUTES start, so strangers cannot create paid routes', async () => {
+    const stranger = await createIdentity();
+    const route = await deviceId(stranger.publicKeys);
+    const relay = vi.fn();
+    const init = async (routes?: string) => worker.fetch(new Request('https://relay.example/', {
+      method: 'POST', headers: { 'CF-Connecting-IP': '198.51.100.7' },
+      body: JSON.stringify(await signControl(stranger, route, 1, { kind: 'init', identity: stranger.publicKeys })),
+    }), {
+      ...(routes === undefined ? {} : { ROUTES: routes }),
+      RELAY: {
+        idFromName: name => name,
+        get: key => String(key).startsWith('ip:') ? { fetch: async () => new Response('{}') } : { fetch: relay },
+      },
+    });
+    expect((await init()).status).toBe(403);
+    expect((await init('someone-else')).status).toBe(403);
+    expect(relay).not.toHaveBeenCalled();
   });
 
   it('stores and forwards only an opaque signed envelope, with explicit acknowledgment', async () => {
@@ -418,6 +438,7 @@ describe('opaque cloud relay', () => {
     expect((await admin(3, { kind: 'pull' })).status).toBe(429);
   });
 
+  // 128 signed enrolments take about 1.5 s alone but can pass 5 s while the whole suite loads the PC.
   it('allows exactly 128 active devices and reuses slots without reenrolling revoked identities', async () => {
     let now = 120_000;
     vi.spyOn(Date, 'now').mockImplementation(() => now);
@@ -439,7 +460,7 @@ describe('opaque cloud relay', () => {
     expect(storage.records.get('active-devices')).toBe(128);
     expect(storage.records.get('revoked:' + receiver.id)).toBe(true);
     expect(storage.records.has('device:' + receiver.id)).toBe(false);
-  });
+  }, 30_000);
 
   it('migrates existing revoked devices and keeps the owner control counter', async () => {
     const { sender, receiver, member, admin, storage, restart } = await setup();

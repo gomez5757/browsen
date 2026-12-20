@@ -1,522 +1,369 @@
-import { send, setHandedOver, type TabSession } from './cdp-session.js';
-import { showHandoverCard, type CardHandle } from './handover-card.js';
-import { lookupRef } from './page-tree.js';
+import { all, assign, callPage, clampNumber, DOM_QUAD, DOM_SCR, E_CANCEL, fail, isStr, keys, max, mp, nop, now, offDebugger, onAbort, onDebugger, parseUrl, pr, quiet, race, send, sendNode, sendQ, setHandedOver, st, stopTimer, timer, toggleListeners, urlOrigin, type TabSession } from './cdp-session.js';
+import { showHandoverCard, type CardHandle, type SiteChoice } from './handover-card.js';
+import { pageScript } from './page-scripts.js';
+import { lookupRef, stale } from './page-tree.js';
+import { INVISIBLE_TEXT } from './redact-sensitive.js';
 import { redactUrl } from './urls.js';
-import { datedFileStem, safeFilePart } from '@browsen/core-protocol/extension';
+import { datedFileStem, safeFilePart } from './protocol.js';
 
 export const HANDOVER_REASONS = ['sign_in', 'confirmation', 'browser_prompt', 'manual_step'] as const;
 type HandoverReason = typeof HANDOVER_REASONS[number];
-
-const handoverKeys: Record<HandoverReason, [key: string, fallback: string]> = {
-  sign_in: ['handoverSignIn', 'Sign in, then click Done.'],
-  confirmation: ['handoverConfirmation', 'Check the confirmation, then click Done.'],
-  browser_prompt: ['handoverBrowserPrompt', 'Answer the browser prompt, then click Done.'],
-  manual_step: ['handoverManualStep', 'Finish the manual step, then click Done.'],
+const H_PFX = 'handover', P_PFX = 'permission';
+const handoverKeys: Record<HandoverReason, [string, string]> = {
+  sign_in: ['SignIn', 'Sign in'],
+  confirmation: ['Confirmation', 'Check the confirmation'],
+  browser_prompt: ['BrowserPrompt', 'Answer the browser prompt'],
+  manual_step: ['ManualStep', 'Finish the manual step'],
 };
 
-const tr = (key: string, fallback: string) => chrome.i18n?.getMessage?.(key) || fallback;
-const HANDOVER_PREFIX = 'browsen-handover-';
+const tr = (key: string, fb: string, pfx = H_PFX) => chrome.i18n?.getMessage?.(pfx + key) || fb;
+const S_CANC = 'cancelled', S_TO = 'timeout', S_DONE = 'done', S_WAIT = 'waiting', E_HUNK = 'HANDOVER_UNKNOWN';
 let pendingHandovers = 0;
+const badgeState = { handover: false, working: false };
 
-/** Clears handover notifications left behind when the service worker restarted mid-wait. */
+export async function showBadge(change: Partial<typeof badgeState>): Promise<void> {
+  assign(badgeState, change);
+  const text = badgeState.handover ? '!' : badgeState.working ? '●' : '';
+  if (text) await chrome.action.setBadgeBackgroundColor({ color: text === '!' ? '#d93025' : '#16a34a' });
+  await chrome.action.setBadgeText({ text });
+}
+
 export async function clearStaleHandovers(): Promise<void> {
   const open = await chrome.notifications.getAll?.() ?? {};
-  await Promise.all(Object.keys(open).filter(id => id.startsWith(HANDOVER_PREFIX)).map(id => chrome.notifications.clear(id)));
+  await all(keys(open).filter(id => id.startsWith('browsen-handover-')).map(id => chrome.notifications.clear(id)));
 }
 
-type HandoverStatus = 'done' | 'cancelled' | 'timeout' | 'ended';
+type HandoverStatus = 'done' | 'cancelled' | 'timeout' | 'ended' | SiteChoice;
 interface ActiveHandover {
-  tabId?: number;
-  link?: string;
-  approval?: boolean;
-  // Set when the page left the sign-in pages, so `done` did not come from a click.
-  auto?: boolean;
-  settled: Promise<HandoverStatus>;
-  resolve: (status: HandoverStatus) => void;
+  t?: number; l?: string; a?: boolean; p?: { text: string; origin: string }; u?: boolean;
+  s: Promise<HandoverStatus>; r: (status: HandoverStatus) => void;
 }
-export type HandoverResult = {
-  status: HandoverStatus | 'waiting'; tabId?: number; handoverId?: string; link?: string; auto?: true;
-};
+export type HandoverResult = { status: HandoverStatus | 'waiting'; tabId?: number; handoverId?: string; link?: string; auto?: true };
 
-// Sign-in, SSO and second-factor pages, by host or path.
 const AUTH_HOST = /^(?:auth|login|signin|sso|accounts?|id|idp)\./i;
 const AUTH_PATH = /(?:^|[/_.=-])(?:log-?in|sign-?in|logon|auth|oauth2?|sso|saml|2fa|mfa|otp|totp|verify|verification|challenge|password|captcha)(?:$|[/_.?=&-])/i;
-function isAuthUrl(raw: string): boolean {
-  try {
-    const url = new URL(raw);
-    return AUTH_HOST.test(url.hostname) || AUTH_PATH.test(url.pathname + url.search);
-  } catch { return false; }
-}
+const isAuthUrl = (raw: string) => { const u = parseUrl(raw); return !!u && (AUTH_HOST.test(u.hostname) || AUTH_PATH.test(u.pathname + u.search)); };
 
-/** A handover stays open across calls for at most this long, then ends as `timeout`. */
 export const HANDOVER_TTL_MS = 15 * 60_000;
 const LINK_MARK = '#browsen-handover=';
-const handovers = new Map<string, ActiveHandover>();
-// Answers that arrived while no call was waiting, kept until the agent asks again.
-const finished = new Map<string, { status: HandoverStatus; tabId?: number; auto?: boolean; at: number }>();
+const handovers = mp<string, ActiveHandover>(), finished = mp<string, { s: HandoverStatus; t?: number; u?: boolean; at: number }>();
+export const popupRefresh = () => void quiet(chrome.runtime?.sendMessage?.({ type: 'browsen:refresh' }));
 
-/** Random lowercase letters: output redaction never mistakes them for card numbers or IDs. */
-function letters(length: number): string {
-  return Array.from(crypto.getRandomValues(new Uint8Array(length)), byte => String.fromCharCode(97 + (byte % 26))).join('');
+export const pendingApprovals = () => [...handovers].flatMap(([id, h]) => h.a && h.p ? [{ id, ...h.p }] : []);
+
+export function answerApproval(id: unknown, answer: unknown): boolean {
+  const active = isStr(id) ? handovers.get(id) : undefined;
+  if (!active?.a || (answer !== S_DONE && answer !== S_CANC)) return false;
+  active.r(answer);
+  return true;
 }
 
-/**
- * Asks the user to do a step by hand. With a tab it shows a card in the page (beside `point` when
- * given) and a notification, both with Done and Cancel. Each call waits at most `timeoutMs`: if the
- * user has not answered yet it returns `waiting` with `handoverId` and a `link` that brings the tab
- * to the front, and a later call with that `handoverId` keeps waiting.
- */
+const letters = (len: number) => Array.from(crypto.getRandomValues(new Uint8Array(len)), b => String.fromCharCode(97 + (b % 26))).join('');
+const mkRes = (status: HandoverResult['status'], t?: number, extra?: Partial<HandoverResult>): HandoverResult =>
+  ({ status, ...(t !== undefined && { tabId: t }), ...extra });
+
 export async function handover(args: {
-  tabId?: number;
-  reason?: HandoverReason;
-  message?: string;
-  timeoutMs?: number;
-  handoverId?: string;
-  point?: { backendNodeId: number };
-  signal?: AbortSignal | undefined;
-  approval?: boolean;
-  /** The agent ends its own handover, e.g. after reading that the user already signed in. */
-  end?: boolean;
+  tabId?: number; reason?: HandoverReason; message?: string; timeoutMs?: number; handoverId?: string;
+  point?: { backendNodeId: number }; signal?: AbortSignal | undefined; approval?: boolean; siteOptions?: boolean; end?: boolean;
 }): Promise<HandoverResult> {
-  const started = Date.now();
-  const timeoutMs = Math.min(110_000, Math.max(0, args.timeoutMs ?? 110_000));
-  let handoverId = args.handoverId;
-  let active = handoverId === undefined ? undefined : handovers.get(handoverId);
-  if (handoverId !== undefined && !active) {
-    for (const [key, entry] of finished) if (Date.now() - entry.at > HANDOVER_TTL_MS) finished.delete(key);
-    const answer = finished.get(handoverId);
-    if (!answer) throw new Error('HANDOVER_UNKNOWN');
-    finished.delete(handoverId);
-    return { status: answer.status, ...(answer.tabId === undefined ? {} : { tabId: answer.tabId }), ...(answer.auto ? { auto: true } : {}) };
+  const started = now(), timeoutMs = clampNumber(args.timeoutMs ?? 110_000, 0, 110_000);
+  let id = args.handoverId, active = id === undefined ? undefined : handovers.get(id);
+  if (id !== undefined && !active) {
+    for (const [k, e] of finished) if (now() - e.at > HANDOVER_TTL_MS) finished.delete(k);
+    const ans = finished.get(id);
+    if (!ans) fail(E_HUNK);
+    finished.delete(id);
+    return mkRes(ans.s, ans.t, ans.u ? { auto: true } : undefined);
   }
   if (args.end) {
-    // A permission prompt is answered by the user only.
-    if (!active || active.approval) throw new Error('HANDOVER_UNKNOWN');
-    active.resolve('ended');
+    if (!active || active.a) fail(E_HUNK);
+    active.r('ended');
   }
   if (!active) {
-    if (!args.reason) throw new Error('INVALID_REASON');
-    handoverId = letters(16);
-    active = await openHandover(handoverId, { ...args, reason: args.reason });
+    if (!args.reason) fail('INVALID_REASON');
+    id = letters(16);
+    active = await openHandover(id, { ...args, reason: args.reason });
   }
-  const { signal } = args;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let onAbort: (() => void) | undefined;
-  const status = await Promise.race([
-    active.settled,
-    new Promise<'waiting' | 'timeout'>(resolve => {
-      timer = setTimeout(() => resolve(args.approval ? 'timeout' : 'waiting'),
-        args.approval ? Math.max(0, timeoutMs - (Date.now() - started)) : timeoutMs);
+  let t: ReturnType<typeof setTimeout> | undefined, off: () => void = nop;
+  const status = await race([
+    active.s,
+    pr<'waiting' | 'timeout'>(res => {
+      t = timer(() => res(args.approval ? S_TO : S_WAIT),
+        args.approval ? max(0, timeoutMs - (now() - started)) : timeoutMs);
     }),
-    // The panic stop or a cancelled call ends the handover itself.
-    new Promise<'cancelled'>(resolve => {
-      onAbort = () => resolve('cancelled');
-      if (signal?.aborted) onAbort();
-      else signal?.addEventListener('abort', onAbort, { once: true });
-    }),
-  ]).finally(() => {
-    clearTimeout(timer);
-    if (onAbort) signal?.removeEventListener('abort', onAbort);
-  });
-  if (status !== 'waiting') {
-    // This call delivers the answer, so it is not kept for a later one.
-    active.resolve(status);
-    await active.settled;
-    finished.delete(handoverId!);
-  }
-  const tab = active.tabId === undefined ? {} : { tabId: active.tabId };
-  return status === 'waiting'
-    ? { status, ...tab, handoverId: handoverId!, ...(active.link ? { link: active.link } : {}) }
-    : { status, ...tab, ...(status === 'done' && active.auto ? { auto: true } : {}) };
+    pr<'cancelled'>(res => { off = onAbort(args.signal, () => res(S_CANC)); }),
+  ]).finally(() => { stopTimer(t); off(); });
+  if (status !== S_WAIT) { active.r(status); await active.s; finished.delete(id!); }
+  return status === S_WAIT
+    ? mkRes(status, active.t, { handoverId: id!, ...(active.l && { link: active.l }) })
+    : mkRes(status, active.t, status === S_DONE && active.u ? { auto: true } : undefined);
 }
 
 async function openHandover(id: string, args: {
-  tabId?: number; reason: HandoverReason; message?: string; point?: { backendNodeId: number }; approval?: boolean;
+  tabId?: number; reason: HandoverReason; message?: string; point?: { backendNodeId: number }; approval?: boolean; siteOptions?: boolean;
 }): Promise<ActiveHandover> {
-  const { tabId, reason, message, point, approval } = args;
-  const { notifications, action, tabs } = chrome;
-  if (await notifications.getPermissionLevel?.() === 'denied') throw new Error('NOTIFICATIONS_BLOCKED');
-  if (tabId !== undefined && [...handovers.values()].some(other => other.tabId === tabId)) throw new Error('HANDOVER_ACTIVE');
-  const notificationId = `${HANDOVER_PREFIX}${id}`;
-  const { promise, resolve } = makeHandoverResult();
-  let origin = '';
-  let link: string | undefined;
-  let startPath = '';
-  const token = letters(24);
+  const { tabId, reason, message, point, approval } = args, { notifications, tabs, webNavigation: wn } = chrome;
+  if (await notifications.getPermissionLevel?.() === 'denied') fail('NOTIFICATIONS_BLOCKED');
+  if (tabId !== undefined && [...handovers.values()].some(o => o.t === tabId)) fail('HANDOVER_ACTIVE');
+  const nid = 'browsen-handover-' + id, token = letters(24);
+  let resolve!: (s: HandoverStatus) => void;
+  const promise = pr<HandoverStatus>(r => { resolve = r; });
+  let origin = '', link: string | undefined, startPath = '';
   if (tabId !== undefined) {
-    let url: URL;
-    try { url = new URL((await tabs.get(tabId)).url ?? ''); } catch { throw new Error('TAB_CLOSED'); }
-    origin = url.origin;
-    startPath = url.pathname + url.search;
-    if (!approval && /^https?:$/.test(url.protocol)) link = `${url.origin}${url.pathname}${LINK_MARK}${token}`;
+    const u = parseUrl((await tabs.get(tabId).catch(() => fail('TAB_CLOSED'))).url ?? '') ?? fail('TAB_CLOSED');
+    origin = u.origin; startPath = u.pathname + u.search;
+    if (!approval && /^https?:$/.test(u.protocol)) link = `${origin}${u.pathname}${LINK_MARK}${token}`;
   }
-
-  // Only on the user's click, and only the tab: the window is left where it is.
-  async function focusTab(): Promise<void> {
-    if (tabId === undefined) return;
-    try {
-      await tabs.update(tabId, { active: true });
-    } catch {
-      // The tab or window may have been closed while the notification was visible.
-    }
-  }
-  function onClicked(clickedId: string): void {
-    if (clickedId === notificationId) void focusTab();
-  }
-  function onButtonClicked(clickedId: string, button: number): void {
-    if (clickedId !== notificationId) return;
-    if (button === 0) resolve('done');
-    if (button === 1) resolve('cancelled');
-  }
-  function onClosed(closedId: string, byUser: boolean): void {
-    if (closedId === notificationId && byUser) resolve('cancelled');
-  }
-  function onRemoved(removedId: number): void {
-    if (removedId === tabId) resolve('cancelled');
-  }
-  // Opening the link starts a new tab on the site: close it and show the waiting tab instead.
-  function onBeforeNavigate(details: { tabId: number; frameId: number; url: string }): void {
-    if (details.frameId !== 0 || details.tabId === tabId || !details.url.endsWith(`${LINK_MARK}${token}`)) return;
-    void tabs.remove(details.tabId).catch(() => undefined);
-    void focusTab();
-  }
-  // A sign-in ends by itself once the tab leaves the sign-in pages it went through.
+  const focusTab = () => { if (tabId !== undefined) void quiet(tabs.update(tabId, { active: true })); };
+  const onClicked = (cid: string) => { if (cid === nid) focusTab(); };
+  const onButton = (cid: string, btn: number) => { if (cid === nid) resolve(btn === 0 ? S_DONE : S_CANC); };
+  const onClosed = (cid: string, byUser: boolean) => { if (cid === nid && byUser) resolve(S_CANC); };
+  const onRemoved = (rid: number) => { if (rid === tabId) resolve(S_CANC); };
+  const onBeforeNav = (d: { tabId: number; frameId: number; url: string }) => {
+    if (d.frameId === 0 && d.tabId !== tabId && d.url.endsWith(LINK_MARK + token)) { void quiet(tabs.remove(d.tabId)); focusTab(); }
+  };
   let sawAuth = false;
-  function onPageChange(details: { tabId: number; frameId: number; url: string }): void {
-    if (details.tabId !== tabId || details.frameId !== 0) return;
-    if (isAuthUrl(details.url)) { sawAuth = true; return; }
-    if (sawAuth && details.url.startsWith('http')) { active.auto = true; resolve('done'); }
-  }
+  const onPage = (d: { tabId: number; frameId: number; url: string }) => {
+    if (d.tabId !== tabId || d.frameId !== 0) return;
+    if (isAuthUrl(d.url)) sawAuth = true;
+    else if (sawAuth && d.url.startsWith('http')) { active.u = true; resolve(S_DONE); }
+  };
   const watchSignIn = reason === 'sign_in' && !approval && tabId !== undefined;
+  const pairs: readonly (readonly [{ addListener?: Function; removeListener?: Function } | undefined, Function])[] = [
+    [notifications.onClicked, onClicked], [notifications.onButtonClicked, onButton],
+    [notifications.onClosed, onClosed], [tabs.onRemoved, onRemoved],
+    ...(link ? [[wn?.onBeforeNavigate, onBeforeNav] as const] : []),
+    ...(watchSignIn ? [[wn?.onCommitted, onPage] as const, [wn?.onHistoryStateUpdated, onPage] as const] : []),
+  ];
 
   pendingHandovers++;
-  const ttl = setTimeout(() => resolve('timeout'), HANDOVER_TTL_MS);
-  let card: CardHandle | undefined;
-  let ended = false;
+  const ttl = timer(() => resolve(S_TO), HANDOVER_TTL_MS);
+  let card: CardHandle | undefined, ended = false;
   const cleanup = async () => {
     ended = true;
     try {
-      clearTimeout(ttl);
+      stopTimer(ttl);
       handovers.delete(id);
+      if (approval) popupRefresh();
       if (tabId !== undefined) setHandedOver(tabId, false);
-      notifications.onClicked.removeListener(onClicked);
-      notifications.onButtonClicked.removeListener(onButtonClicked);
-      notifications.onClosed.removeListener(onClosed);
-      tabs.onRemoved?.removeListener(onRemoved);
-      chrome.webNavigation?.onBeforeNavigate.removeListener(onBeforeNavigate);
-      chrome.webNavigation?.onCommitted?.removeListener(onPageChange);
-      chrome.webNavigation?.onHistoryStateUpdated?.removeListener(onPageChange);
-      await Promise.all([notifications.clear(notificationId), card?.close()]);
-    } finally {
-      if (--pendingHandovers === 0) await action.setBadgeText({ text: '' });
-    }
+      toggleListeners(pairs, false);
+      await all([notifications.clear(nid), card?.close()]);
+    } finally { if (--pendingHandovers === 0) await showBadge({ handover: false }); }
   };
   const settled = promise.then(async status => {
-    finished.set(id, { status, ...(tabId === undefined ? {} : { tabId }), ...(active.auto ? { auto: true } : {}), at: Date.now() });
-    await cleanup().catch(() => undefined);
+    finished.set(id, { s: status, ...(tabId !== undefined && { t: tabId }), ...(active.u && { u: true }), at: now() });
+    await quiet(cleanup());
     return status;
   });
-  const active: ActiveHandover = {
-    ...(tabId !== undefined ? { tabId } : {}), ...(link ? { link } : {}), ...(approval ? { approval } : {}), settled, resolve,
-  };
+  const active: ActiveHandover = { ...(tabId !== undefined && { t: tabId }), ...(link && { l: link }), ...(approval && { a: true }), s: settled, r: resolve };
   handovers.set(id, active);
   if (tabId !== undefined) setHandedOver(tabId, true);
   try {
-    notifications.onClicked.addListener(onClicked);
-    notifications.onButtonClicked.addListener(onButtonClicked);
-    notifications.onClosed.addListener(onClosed);
-    tabs.onRemoved?.addListener(onRemoved);
-    if (link) chrome.webNavigation?.onBeforeNavigate.addListener(onBeforeNavigate);
-    if (watchSignIn) {
-      sawAuth = isAuthUrl(`${origin}${startPath}`);
-      chrome.webNavigation?.onCommitted?.addListener(onPageChange);
-      chrome.webNavigation?.onHistoryStateUpdated?.addListener(onPageChange);
-    }
-    await action.setBadgeText({ text: '!' });
-    // The agent's own words are labelled as such, so they cannot pass for a message from Browsen.
-    const cleanMessage = message?.replace(/[\u0000-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g, '');
-    const agentText = !approval && cleanMessage ? `${tr('handoverAgentSays', 'Agent')}: ${cleanMessage}` : '';
-    const title = approval ? tr('permissionTitle', '¿Permitir esta acción?') : tr('handoverTitle', 'Browsen needs your help');
-    const text = approval ? cleanMessage ?? '' : tr(...handoverKeys[reason]);
-    const done = approval ? tr('permissionAllow', 'Permitir') : tr('handoverDone', 'Done');
-    const cancel = approval ? tr('permissionCancel', 'Cancelar') : tr('handoverCancel', 'Cancel');
-    await notifications.create(notificationId, {
-      type: 'basic',
-      title,
-      message: [text, agentText].filter(Boolean).join(' ').slice(0, 200),
-      ...(origin ? { contextMessage: origin } : {}),
-      iconUrl: '/icons/icon-128.png',
-      requireInteraction: true,
+    if (watchSignIn) sawAuth = isAuthUrl(origin + startPath);
+    toggleListeners(pairs, true);
+    await showBadge({ handover: true });
+    const cleanMsg = message?.replace(INVISIBLE_TEXT, '');
+    const agent = !approval && cleanMsg ? `${tr('AgentSays', 'Agent')}: ${cleanMsg}` : '';
+    const title = approval ? tr('Title', '¿Permitir esta acción?', P_PFX) : tr('Title', 'Browsen needs your help');
+    const [rk, rfb] = handoverKeys[reason];
+    const text = approval ? cleanMsg ?? '' : tr(rk, rfb + ', then click Done.');
+    const done = approval ? tr('Allow', 'Permitir', P_PFX) : tr('Done', 'Done');
+    const cancel = approval ? tr('Cancel', 'Cancelar', P_PFX) : tr('Cancel', 'Cancel');
+    if (approval) { active.p = { text: text.slice(0, 200), origin }; popupRefresh(); }
+    await notifications.create(nid, {
+      type: 'basic', title, message: [text, agent].filter(Boolean).join(' ').slice(0, 200),
+      ...(origin && { contextMessage: origin }), iconUrl: '/icons/icon-128.png', requireInteraction: true,
       buttons: [{ title: done }, { title: cancel }],
     });
     if (tabId !== undefined && /^https?:/.test(origin)) {
-      // The card is a convenience: the notification alone still works if the tab cannot host it.
-      card = await showHandoverCard(tabId, {
-        title, text, ...(agentText ? { agent: agentText.slice(0, 200) } : {}), origin, done, cancel,
-      }, choice => resolve(choice === 'done' ? 'done' : 'cancelled'), point, approval).catch(() => undefined);
-      // The user may have answered while the card was being drawn.
+      card = await quiet(showHandoverCard(tabId, {
+        title, text, ...(agent && { agent: agent.slice(0, 200) }), origin, done, cancel,
+        blocked: tr('UseNotification', 'Answer in the Browsen notification.'),
+        ...(approval && args.siteOptions && {
+          site24h: tr('Site24h', 'Permitir en este sitio 24 h', P_PFX),
+          siteAlways: tr('SiteAlways', 'Permitir siempre en este sitio', P_PFX),
+        }),
+      }, choice => resolve(choice === 'cancel' ? S_CANC : choice), point, approval));
       if (ended) await card?.close();
     }
-  } catch (error) {
-    resolve('cancelled');
-    await settled;
-    throw error;
-  }
+  } catch (e) { resolve(S_CANC); await settled; throw e; }
   return active;
 }
 
-function makeHandoverResult() {
-  type Status = HandoverStatus;
-  let resolve!: (status: Status) => void;
-  const promise = new Promise<Status>(done => { resolve = done; });
-  return { promise, resolve };
-}
+const cleanDownloadUrl = (url: string) => /^data:/i.test(url) ? 'data:'
+  : /^blob:/i.test(url) ? `blob:${url.slice(5).replace(/^(https?:\/\/[^/]+).*$/i, '$1')}`
+  : redactUrl(url.replace(/[?#].*$/, ''));
+const baseName = (s?: string) => s?.split(/[\\/]/).pop() ?? '';
+const addCapped = (set: Set<number>, id: number) => { set.add(id); if (set.size > 500) set.delete(set.values().next().value!); };
 
-function cleanDownloadUrl(url: string): string {
-  // data: URLs carry the whole file and blob: URLs are meaningless outside the page.
-  if (/^data:/i.test(url)) return 'data:';
-  if (/^blob:/i.test(url)) return `blob:${url.slice(5).replace(/^(https?:\/\/[^/]+).*$/i, '$1')}`;
-  return redactUrl(url.replace(/[?#].*$/, ''));
-}
-
-// Danger states where Chrome holds the file until the user decides.
-const NEEDS_USER = new Set(['file', 'url', 'content', 'uncommon', 'host', 'unwanted', 'promptForScanning',
-  'promptForLocalPasswordScanning', 'passwordProtected']);
-const activeDownloadIds = new Set<number>();
-const authorizedDownloadIds = new Set<number>();
-const completedDownloadIds = new Set<number>();
-let unassignedWatchers = 0;
+const NEEDS_USER = st('file,url,content,uncommon,host,unwanted,promptForScanning,promptForLocalPasswordScanning,passwordProtected'.split(','));
+const activeDl = st<number>(), authDl = st<number>(), doneDl = st<number>();
 
 function downloadResult(item: chrome.downloads.DownloadItem, folder?: string) {
-  const filename = item.filename?.replace(/\\/g, '/') ?? '';
-  const root = folder ? filename.lastIndexOf('/' + folder + '/') : -1;
+  const fn = item.filename?.replace(/\\/g, '/') ?? '', root = folder ? fn.lastIndexOf('/' + folder + '/') : -1;
   return {
-    id: item.id,
-    state: item.state,
-    filename: filename.split('/').pop() ?? '',
-    ...(root >= 0 && { path: filename.slice(root + 1) }),
-    bytes: item.bytesReceived,
-    mime: item.mime,
+    id: item.id, state: item.state, filename: baseName(fn),
+    ...(root >= 0 && { path: fn.slice(root + 1) }), bytes: item.bytesReceived, mime: item.mime,
     url: cleanDownloadUrl(item.finalUrl || item.url),
-    ...(item.error === undefined ? {} : { error: item.error }),
-    ...(item.danger === undefined ? {} : { danger: item.danger }),
+    ...(item.error !== undefined && { error: item.error }), ...(item.danger !== undefined && { danger: item.danger }),
   };
 }
 
-type Naming = { tabId: number; frameId: string; folder: string; saveAs: unknown; nameContains: unknown;
-  armed(): boolean; ignored: string[] };
+type Naming = { tabId: number; frameId: string; folder: string; saveAs: unknown; nameContains: unknown; armed(): boolean; ignored: string[] };
 type Determiner = Parameters<typeof chrome.downloads.onDeterminingFilename.addListener>[0];
-const determiners = new Set<(item: chrome.downloads.DownloadItem) => string | undefined>();
+const determiners = st<(item: chrome.downloads.DownloadItem) => string | undefined>();
 const determineFilename: Determiner = (item, suggest) => {
-  for (const determine of determiners) {
-    const filename = determine(item);
-    if (filename) { suggest({ filename, conflictAction: 'uniquify' }); return; }
-  }
+  for (const d of determiners) { const f = d(item); if (f) { suggest({ filename: f, conflictAction: 'uniquify' }); return; } }
   suggest();
 };
 
 export async function watchDownload(args: {
-  downloadId?: number;
-  urlContains?: string;
-  origin?: string;
-  timeoutMs?: number;
-  /** 'new' only accepts downloads that start after the call (used right before a click). */
-  since?: 'new' | 'recent';
-  onlyAuthorized?: boolean;
-  signal?: AbortSignal;
-  naming?: Naming;
+  downloadId?: number; urlContains?: string; origin?: string; timeoutMs?: number;
+  since?: 'new' | 'recent'; onlyAuthorized?: boolean; signal?: AbortSignal; naming?: Naming;
 }): Promise<ReturnType<typeof downloadResult>> {
   const { downloadId, urlContains, origin, signal, naming } = args;
-  if (args.onlyAuthorized && downloadId !== undefined && !authorizedDownloadIds.has(downloadId)) {
-    throw new Error('DOWNLOAD_NOT_AUTHORIZED');
-  }
-  const onlyNew = args.since === 'new';
-  const started = Date.now();
-  const earliest = started - 60_000;
-  const timeoutMs = Math.min(110_000, Math.max(1_000, args.timeoutMs ?? 60_000));
-  const downloads = chrome.downloads;
+  if (args.onlyAuthorized && downloadId !== undefined && !authDl.has(downloadId)) fail('DOWNLOAD_NOT_AUTHORIZED');
+  const onlyNew = args.since === 'new', started = now(), earliest = started - 60_000;
+  const timeoutMs = clampNumber(args.timeoutMs ?? 60_000, 1_000, 110_000);
+  const downloads = chrome.downloads, unassigned = downloadId === undefined;
   let selectedId = downloadId;
-  const unassigned = downloadId === undefined;
-  if (unassigned) unassignedWatchers++;
 
-  function matchesUrl(item: chrome.downloads.DownloadItem): boolean {
-    if (origin && (!URL.canParse(item.url) || new URL(item.url).origin !== origin)) return false;
-    // Sites like WhatsApp download from blob: URLs, so the file name is the only useful match.
-    return !urlContains || item.url.includes(urlContains) || !!item.finalUrl?.includes(urlContains) ||
-      !!item.filename?.split(/[\\/]/).pop()?.includes(urlContains);
-  }
+  const matchesUrl = (item: chrome.downloads.DownloadItem) =>
+    (!origin || urlOrigin(item.url) === origin) && (!urlContains || item.url.includes(urlContains) ||
+      !!item.finalUrl?.includes(urlContains) || baseName(item.filename).includes(urlContains));
 
-  function eligible(item: chrome.downloads.DownloadItem): boolean {
-    if (naming) return false;
-    if (activeDownloadIds.has(item.id) || completedDownloadIds.has(item.id)) return false;
+  const eligible = (item: chrome.downloads.DownloadItem) => {
+    if (naming || activeDl.has(item.id) || doneDl.has(item.id)) return false;
     const start = Date.parse(item.startTime);
-    return matchesUrl(item) && (onlyNew ? start >= started : start >= earliest && authorizedDownloadIds.has(item.id));
-  }
+    return matchesUrl(item) && (onlyNew ? start >= started : start >= earliest && authDl.has(item.id));
+  };
 
-  return new Promise<ReturnType<typeof downloadResult>>((resolve, reject) => {
-    let finished = false;
-    let latest: chrome.downloads.DownloadItem | undefined;
-    let pendingUrl: string | undefined;
-    const startedHere = new Set<number>();
+  return pr((resolve, reject) => {
+    let done = false, final = false, latest: chrome.downloads.DownloadItem | undefined, pendingUrl: string | undefined, off: () => void = nop;
+    const startedHere = st<number>();
 
-    function onDebugger(source: chrome.debugger.DebuggerSession, method: string, params?: object) {
+    const onDbg = (source: chrome.debugger.DebuggerSession, method: string, params?: object) => {
       if (method !== 'Page.downloadWillBegin' || !naming) return;
-      const event = params as { frameId?: string; url?: string } | undefined;
-      pendingUrl = source.tabId === naming.tabId && event?.frameId === naming.frameId && naming.armed()
-        ? event.url : undefined;
-    }
+      const ev = params as { frameId?: string; url?: string } | undefined;
+      pendingUrl = source.tabId === naming.tabId && ev?.frameId === naming.frameId && naming.armed() ? ev.url : undefined;
+    };
 
-    function determine(item: chrome.downloads.DownloadItem): string | undefined {
+    const determine = (item: chrome.downloads.DownloadItem): string | undefined => {
       if (!naming || !startedHere.delete(item.id)) return;
-      const original = item.filename.split(/[\\/]/).pop() || 'download';
-      if (selectedId !== undefined || !matchesUrl(item) ||
-          (typeof naming.nameContains === 'string' && !original.includes(naming.nameContains))) {
-        if (naming.ignored.length < 20) naming.ignored.push(original);
+      const orig = baseName(item.filename) || 'download';
+      if (selectedId !== undefined || !matchesUrl(item) || (isStr(naming.nameContains) && !orig.includes(naming.nameContains))) {
+        if (naming.ignored.length < 20) naming.ignored.push(orig);
         return;
       }
-      const dot = original.lastIndexOf('.');
-      const extension = dot > 0 ? '.' + safeFilePart(original.slice(dot + 1), 'file', 90) : '';
-      const requested = typeof naming.saveAs === 'string' && naming.saveAs.trim() || original;
-      const stem = extension && requested.toLowerCase().endsWith(extension.toLowerCase())
-        ? requested.slice(0, -extension.length) : requested;
+      const dot = orig.lastIndexOf('.'), ext = dot > 0 ? '.' + safeFilePart(orig.slice(dot + 1), 'file', 90) : '';
+      const req = (isStr(naming.saveAs) && naming.saveAs.trim()) || orig;
+      const stem = ext && req.toLowerCase().endsWith(ext.toLowerCase()) ? req.slice(0, -ext.length) : req;
       observe(item);
-      return naming.folder + '/' + datedFileStem(stem, extension) + extension;
-    }
+      return naming.folder + '/' + datedFileStem(stem, ext) + ext;
+    };
 
-    function cleanup(): void {
-      finished = true;
-      if (unassigned) {
-        if (selectedId !== undefined) {
-          activeDownloadIds.delete(selectedId);
-          completedDownloadIds.add(selectedId);
-        }
-        // A concurrent observer's search may return after this one has finished.
-        if (--unassignedWatchers === 0) completedDownloadIds.clear();
-      }
-      clearTimeout(timer);
-      downloads.onCreated.removeListener(onCreated);
-      downloads.onChanged.removeListener(onChanged);
+    const onCreated = (item: chrome.downloads.DownloadItem) => {
       if (naming) {
-        chrome.debugger.onEvent.removeListener(onDebugger);
-        determiners.delete(determine);
-        if (!determiners.size) downloads.onDeterminingFilename.removeListener(determineFilename);
-      }
-      signal?.removeEventListener('abort', onAbort);
-    }
-    function onAbort(): void { fail(new Error('CANCELLED')); }
-
-    function finish(item?: chrome.downloads.DownloadItem): void {
-      if (!item) { fail(new Error('DOWNLOAD_NOT_FOUND')); return; }
-      const result = downloadResult(item, naming?.folder);
-      cleanup();
-      resolve(result);
-    }
-
-    function fail(error: unknown): void {
-      if (finished) return;
-      cleanup();
-      reject(error);
-    }
-
-    function observe(item: chrome.downloads.DownloadItem): void {
-      if (finished || (selectedId !== undefined && selectedId !== item.id)) return;
-      if (selectedId === undefined) {
-        if (activeDownloadIds.has(item.id) || completedDownloadIds.has(item.id)) return;
-        activeDownloadIds.add(item.id);
-        if (onlyNew && !authorizedDownloadIds.has(item.id)) {
-          authorizedDownloadIds.add(item.id);
-          if (authorizedDownloadIds.size > 500) authorizedDownloadIds.delete(authorizedDownloadIds.values().next().value!);
-        }
-      }
-      selectedId = item.id;
-      latest = item;
-      if (item.state === 'in_progress' && item.danger && NEEDS_USER.has(item.danger)) {
-        fail(Object.assign(new Error('DOWNLOAD_NEEDS_USER'), { detail: downloadResult(item, naming?.folder) }));
-      } else if (item.state !== 'in_progress') finish(item);
-    }
-
-    function onCreated(item: chrome.downloads.DownloadItem): void {
-      if (naming) {
-        // Chromium announces the tab's CDP event immediately before onCreated for the same item.
         if (pendingUrl && (pendingUrl === item.finalUrl || pendingUrl === item.url)) startedHere.add(item.id);
         pendingUrl = undefined;
         return;
       }
-      // A blob: download has no file name yet here; onChanged matches it once the name is known.
+      try { if (selectedId === undefined ? eligible(item) : selectedId === item.id) observe(item); } catch (e) { stop(e); }
+    };
+    const onChanged = async (delta: chrome.downloads.DownloadDelta) => {
       try {
-        if (selectedId === undefined ? eligible(item) : selectedId === item.id) observe(item);
-      } catch (error) {
-        fail(error);
-      }
-    }
-
-    async function onChanged(delta: chrome.downloads.DownloadDelta): Promise<void> {
-      try {
-        if (finished) return;
-        const possibleRedirect = selectedId === undefined && urlContains &&
+        if (done) return;
+        const redir = selectedId === undefined && urlContains &&
           (delta.finalUrl?.current?.includes(urlContains) || delta.filename?.current?.includes(urlContains));
-        if (selectedId !== delta.id && !possibleRedirect) return;
+        if (selectedId !== delta.id && !redir) return;
         const [item] = await downloads.search({ id: delta.id });
-        if (!finished && item && (selectedId === delta.id || eligible(item))) observe(item);
-      } catch (error) {
-        fail(error);
-      }
-    }
+        if (!done && item && (selectedId === delta.id || eligible(item))) observe(item);
+      } catch (e) { stop(e); }
+    };
+    const pairs: readonly (readonly [{ addListener?: Function; removeListener?: Function } | undefined, Function])[] = [[downloads.onCreated, onCreated], [downloads.onChanged, onChanged]];
 
-    async function scan(atTimeout: boolean): Promise<void> {
+    const cleanup = () => {
+      done = true;
+      if (unassigned && selectedId !== undefined) { activeDl.delete(selectedId); if (final) addCapped(doneDl, selectedId); }
+      stopTimer(t); toggleListeners(pairs, false);
+      if (naming) { offDebugger(onDbg); determiners.delete(determine); if (!determiners.size) downloads.onDeterminingFilename.removeListener(determineFilename); }
+      off();
+    };
+    const stop = (err: unknown) => { if (!done) { cleanup(); reject(err); } };
+    const stopErr = (code: string, detail?: object) => stop(detail ? assign(new Error(code), { detail }) : new Error(code));
+    const finish = (item?: chrome.downloads.DownloadItem) => {
+      if (!item) return stopErr('DOWNLOAD_NOT_FOUND');
+      final = item.state !== 'in_progress';
+      const res = downloadResult(item, naming?.folder);
+      cleanup(); resolve(res);
+    };
+    const observe = (item: chrome.downloads.DownloadItem) => {
+      if (done || (selectedId !== undefined && selectedId !== item.id)) return;
+      if (selectedId === undefined) {
+        if (activeDl.has(item.id) || doneDl.has(item.id)) return;
+        activeDl.add(item.id);
+        if (onlyNew && !authDl.has(item.id)) addCapped(authDl, item.id);
+      }
+      selectedId = item.id; latest = item;
+      const prog = item.state === 'in_progress';
+      if (prog && item.danger && NEEDS_USER.has(item.danger)) stopErr('DOWNLOAD_NEEDS_USER', downloadResult(item, naming?.folder));
+      else if (!prog) finish(item);
+    };
+    const scan = async (atTimeout: boolean) => {
       const id = selectedId;
       try {
-        const items = await downloads.search(id === undefined
-          ? { startedAfter: new Date(earliest).toISOString(), orderBy: ['-startTime'], limit: 0 }
-          : { id });
-        if (finished) return;
-        const item = selectedId === undefined
-          ? items.find(eligible)
-          : items.find(candidate => candidate.id === selectedId);
+        const items = await downloads.search(id === undefined ? { startedAfter: new Date(earliest).toISOString(), orderBy: ['-startTime'], limit: 0 } : { id });
+        if (done) return;
+        const item = selectedId === undefined ? items.find(eligible) : items.find(c => c.id === selectedId);
         if (item) observe(item);
-        if (atTimeout && !finished) {
-          // A download can be selected while the deadline search is in flight.
+        if (atTimeout && !done) {
           if (selectedId !== undefined && selectedId !== id && !item) await scan(true);
           else finish(latest);
         }
-      } catch (error) {
-        fail(error);
-      }
-    }
+      } catch (e) { stop(e); }
+    };
 
-    const timer = setTimeout(() => void scan(true), timeoutMs);
+    const t = timer(() => void scan(true), timeoutMs);
     try {
-      signal?.addEventListener('abort', onAbort);
-      if (signal?.aborted) { onAbort(); return; }
-      downloads.onCreated.addListener(onCreated);
-      downloads.onChanged.addListener(onChanged);
+      off = onAbort(signal, () => stopErr(E_CANCEL));
+      if (done) return;
+      toggleListeners(pairs, true);
       if (naming) {
-        chrome.debugger.onEvent.addListener(onDebugger);
+        onDebugger(onDbg);
         if (!determiners.size) downloads.onDeterminingFilename.addListener(determineFilename);
         determiners.add(determine);
       } else void scan(false);
-    } catch (error) {
-      fail(error);
-    }
+    } catch (e) { stop(e); }
   });
 }
 
-export async function setFileInput(session: TabSession, ref: string, paths: string[]): Promise<{ files: number }> {
-  const { frameKey, backendNodeId } = lookupRef(session.tabId, ref);
-  const target = session.target(frameKey);
-  const { node } = await send<{ node: { nodeName: string; attributes?: string[] } }>(
-    target, 'DOM.describeNode', { backendNodeId },
-  ).catch(() => { throw new Error('REF_STALE'); });
-  const attributes = new Map<string, string>();
-  const pairs = node.attributes ?? [];
-  for (let i = 0; i + 1 < pairs.length; i += 2) {
-    attributes.set(pairs[i]!.toLowerCase(), pairs[i + 1]!);
-  }
-  if (node.nodeName.toLowerCase() !== 'input' || attributes.get('type')?.toLowerCase() !== 'file') {
-    throw new Error('NOT_FILE_INPUT');
-  }
-  if (paths.length > 1 && !attributes.has('multiple')) throw new Error('NOT_MULTIPLE');
+export async function dropFilesAt(session: TabSession, at: { x: number; y: number }, paths: string[],
+  target: Parameters<typeof send>[0] = session.root): Promise<{ files: number; dropped: true }> {
+  const point = { x: at.x, y: at.y, data: { items: [], files: paths, dragOperationsMask: 1 } };
   session.check();
-  await send(target, 'DOM.setFileInputFiles', { files: paths, backendNodeId });
+  for (const type of ['dragEnter', 'dragOver', 'drop']) await send(target, 'Input.dispatchDragEvent', { type, ...point });
+  return { files: paths.length, dropped: true };
+}
+
+async function checkFileInput(session: TabSession, ref: string, count: number) {
+  const { frameKey, backendNodeId } = lookupRef(session.tabId, ref), target = session.target(frameKey);
+  const { object } = await sendNode<{ object: { objectId: string } }>(target, 'DOM.resolveNode', backendNodeId).catch(stale);
+  const err = (await callPage<string>(target, object, await pageScript(21), [{ value: 21 }, { value: count }]).catch(stale)).result?.value ?? '';
+  return { target, backendNodeId, err };
+}
+
+export const fileInputError = async (session: TabSession, ref: string): Promise<string> => (await checkFileInput(session, ref, 1)).err;
+
+export async function setFileInput(session: TabSession, ref: string, paths: string[], drop = false): Promise<{ files: number; dropped?: true }> {
+  const { target, backendNodeId: id, err } = await checkFileInput(session, ref, paths.length);
+  if (drop && err === 'NOT_FILE_INPUT') {
+    await quiet(sendNode(target, DOM_SCR, id));
+    const quad = (await sendNode<{ quads: number[][] }>(target, DOM_QUAD, id).catch(stale)).quads?.[0];
+    if (!quad) fail('NOT_VISIBLE');
+    return dropFilesAt(session, { x: (quad[0]! + quad[4]!) / 2, y: (quad[1]! + quad[5]!) / 2 }, paths, target);
+  }
+  if (err) fail(err);
+  session.check();
+  await sendNode(target, 'DOM.setFileInputFiles', id, { files: paths });
   return { files: paths.length };
 }

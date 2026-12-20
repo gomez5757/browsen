@@ -64,6 +64,24 @@ describe('framing', () => {
       expect(protocol.decodeFrames(protocol.encodeFrame(value)).messages).toEqual([JSON.parse(JSON.stringify(value))]);
     }));
   });
+
+  it('encodes ASCII, Unicode, escaped characters and lone surrogates to the exact UTF-8 bytes', () => {
+    for (const message of [null, 123, { ascii: 'hello' }, 'ñ漢🦊', '\ud800', '\u0000\\"', { text: 'é'.repeat(2048) }]) {
+      const payload = new TextEncoder().encode(JSON.stringify(message));
+      const frame = protocol.encodeFrame(message, payload.length);
+      expect(frame).toHaveLength(4 + payload.length);
+      expect(new DataView(frame.buffer, frame.byteOffset).getUint32(0, true)).toBe(payload.length);
+      expect(frame.subarray(4)).toEqual(payload);
+      expect(() => protocol.encodeFrame(message, payload.length - 1)).toThrow();
+    }
+  });
+
+  it('retains the public frame limit and rejects invalid encoding limits', () => {
+    expect(protocol.MAX_FRAME_BYTES).toBe(1024 * 1024);
+    for (const limit of [0, -1, 1.5, NaN, Infinity, protocol.MAX_FRAME_BYTES + 1]) {
+      expect(() => protocol.encodeFrame(1, limit)).toThrow(/limit/);
+    }
+  });
 });
 
 describe('handshake', () => {
@@ -109,16 +127,23 @@ describe('authority', () => {
     expect(protocol.GrantSchema.safeParse({ ...grant, expiresAt: 'tomorrow' }).success).toBe(false);
   });
 
-  it('validates closed actions, document bindings, rules and decisions', () => {
+  it('validates closed actions and document bindings', () => {
     expect(protocol.ActionRequestSchema.parse(request)).toEqual(request);
     expect(protocol.ActionRequestSchema.safeParse({
       ...request, action: { ...action, element: { ...element, document: { ...document, generation: 1 } } },
     }).success).toBe(false);
     expect(protocol.ActionRequestSchema.safeParse({ ...request, action: { kind: 'evaluate', script: '1' } }).success).toBe(false);
-    expect(protocol.PolicyRuleSchema.parse({ id: 'rule', origin, mode: 'interactive', actions: ['click'], effect: 'approval_required' }))
-      .toMatchObject({ effect: 'approval_required' });
-    expect(protocol.ActionDecisionSchema.safeParse({ decision: 'deny', code: 'POLICY_DENIED' }).success).toBe(true);
-    expect(protocol.ActionDecisionSchema.safeParse({ decision: 'allow', code: 'POLICY_DENIED' }).success).toBe(false);
+    expect(protocol.ActionRequestSchema.safeParse({ ...request, action: { kind: 'network_summary' } }).success).toBe(false);
+  });
+
+  it('recognises permanent deletion as a kind and requires an element on the action', () => {
+    const kind = 'permanent_delete';
+    expect([...protocol.ActionKindSchema.options].sort()).toEqual(
+      protocol.ActionSchema.options.map(variant => variant.shape.kind.value).sort(),
+    );
+    expect(protocol.ActionKindSchema.parse(kind)).toBe(kind);
+    expect(protocol.ActionRequestSchema.parse({ ...request, action: { kind, element } })).toMatchObject({ action: { kind, element } });
+    expect(protocol.ActionSchema.safeParse({ kind }).success).toBe(false);
   });
 });
 

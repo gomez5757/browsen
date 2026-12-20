@@ -1,133 +1,212 @@
 {
-  "permissionLabel": {"message":"Machtigingen"},
-  "permissionLevel_read_only": {"message":"Alleen lezen"},
-  "permissionLevel_ask_all": {"message":"Alles vragen"},
-  "permissionLevel_ask_sensitive": {"message":"Vragen bij gevoelige stappen"},
-  "permissionLevel_no_ask": {"message":"Niet vragen"},
-  "permissionTitle": {"message":"Deze actie toestaan?"},
-  "permissionAllow": {"message":"Toestaan"},
-  "permissionCancel": {"message":"Annuleren"},
-  "permissionRequest": {"message":"De agent wil $one$$two$ op $three$.","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
-  "permissionSchedule": {"message":"Het recept “$one$” zelfstandig laten draaien, inclusief de gevoelige stappen?","placeholders":{"one":{"content":"$1"}}},
-  "permissionAction_click": {"message":"klikken"},
-  "permissionAction_fill": {"message":"invullen"},
-  "permissionAction_select": {"message":"een optie selecteren"},
-  "permissionAction_choose": {"message":"een optie kiezen"},
-  "permissionAction_check": {"message":"een selectievakje wijzigen"},
-  "permissionAction_press": {"message":"een toets indrukken"},
-  "permissionAction_drag": {"message":"slepen"},
-  "permissionAction_upload": {"message":"een bestand uploaden"},
-  "permissionAction_download": {"message":"downloaden"},
-  "permissionAction_goto": {"message":"een pagina openen"},
-  "permissionAction_back": {"message":"teruggaan"},
-  "permissionAction_forward": {"message":"vooruitgaan"},
-  "permissionAction_reload": {"message":"de pagina opnieuw laden"},
-  "permissionAction_read": {"message":"een sleutel kopiëren"},
-  "logOpen": { "message": "Logboek bekijken" },
-  "logHeading": { "message": "Activiteitenlogboek" },
-  "logDay": { "message": "Dag" },
-  "logReload": { "message": "Vernieuwen" },
-  "logTime": { "message": "Tijd" },
-  "logSite": { "message": "Website" },
-  "logSummary": { "message": "Wat er is gedaan" },
-  "logOutcome": { "message": "Resultaat" },
-  "logPrevious": { "message": "Vorige" },
-  "logNext": { "message": "Volgende" },
-  "logLoading": { "message": "Logboek laden…" },
-  "logEmpty": { "message": "Geen activiteit op deze dag." },
-  "logSuccess": { "message": "Geslaagd" },
-  "logBefore": { "message": "Voor" },
-  "logAfter": { "message": "Na" },
-  "logUnavailable": { "message": "Het logboek kon niet worden geopend." },
+  "permissionSite24h": {
+    "message": "Op deze site 24 uur toestaan"
+  },
+  "permissionSiteAlways": {
+    "message": "Op deze site altijd toestaan"
+  },
+  "permissionSites": {
+    "message": "Sites met toestemming"
+  },
+  "permissionPending": {
+    "message": "Openstaande toestemmingen"
+  },
+  "permissionSiteNoExpiry": {
+    "message": "Verloopt nooit"
+  },
+  "permissionSiteRemove": {
+    "message": "Verwijderen"
+  },
+  "permissionAction_oauth": {
+    "message": "een app toegang verlenen"
+  },
+  "permissionAction_sensitive_change": {
+    "message": "machtigingen of toegang wijzigen"
+  },
+  "permissionAction_permanent_delete": {
+    "message": "definitief verwijderen"
+  },
+  "permissionLabel": {
+    "message": "Machtigingen"
+  },
+  "profileLabel": {
+    "message": "Naam van dit profiel"
+  },
+  "profilePlaceholder": {
+    "message": "bijv. Werk"
+  },
+  "profileSaved": {
+    "message": "Profiel opgeslagen."
+  },
+  "recipeDone": {
+    "message": "Gepland recept voltooid"
+  },
+  "recipeFailed": {
+    "message": "Gepland recept niet voltooid"
+  },
+  "permissionLevel_read_only": {
+    "message": "Alleen lezen"
+  },
+  "permissionLevel_ask_all": {
+    "message": "Alles vragen"
+  },
+  "permissionLevel_ask_sensitive": {
+    "message": "Vragen bij gevoelige stappen"
+  },
+  "permissionLevel_no_ask": {
+    "message": "Niet vragen"
+  },
+  "permissionTitle": {
+    "message": "Deze actie toestaan?"
+  },
+  "permissionAllow": {
+    "message": "Toestaan"
+  },
+  "permissionCancel": {
+    "message": "Annuleren"
+  },
+  "permissionRequest": {
+    "message": "De agent wil $one$$two$ op $three$.",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      },
+      "three": {
+        "content": "$3"
+      }
+    }
+  },
+  "permissionBatch": {
+    "message": "De agent wil deze reeks acties uitvoeren op $one$: $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "permissionMore": {
+    "message": "en nog $one$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionSchedule": {
+    "message": "Het recept “$one$” zelfstandig laten draaien, inclusief de gevoelige stappen?",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionAction_click": {
+    "message": "klikken"
+  },
+  "permissionAction_fill": {
+    "message": "invullen"
+  },
+  "permissionAction_select": {
+    "message": "een optie selecteren"
+  },
+  "permissionAction_choose": {
+    "message": "een optie kiezen"
+  },
+  "permissionAction_check": {
+    "message": "een selectievakje wijzigen"
+  },
+  "permissionAction_press": {
+    "message": "een toets indrukken"
+  },
+  "permissionAction_drag": {
+    "message": "slepen"
+  },
+  "permissionAction_upload": {
+    "message": "een bestand uploaden"
+  },
+  "permissionAction_download": {
+    "message": "downloaden"
+  },
+  "permissionAction_goto": {
+    "message": "een pagina openen"
+  },
+  "permissionAction_back": {
+    "message": "teruggaan"
+  },
+  "permissionAction_forward": {
+    "message": "vooruitgaan"
+  },
+  "permissionAction_reload": {
+    "message": "de pagina opnieuw laden"
+  },
+  "permissionAction_read": {
+    "message": "een sleutel kopiëren"
+  },
+  "logOpen": {
+    "message": "Logboek bekijken"
+  },
+  "logHeading": {
+    "message": "Activiteitenlogboek"
+  },
+  "logDay": {
+    "message": "Dag"
+  },
+  "logReload": {
+    "message": "Vernieuwen"
+  },
+  "logTime": {
+    "message": "Tijd"
+  },
+  "logSite": {
+    "message": "Website"
+  },
+  "logSummary": {
+    "message": "Wat er is gedaan"
+  },
+  "logOutcome": {
+    "message": "Resultaat"
+  },
+  "logPrevious": {
+    "message": "Vorige"
+  },
+  "logNext": {
+    "message": "Volgende"
+  },
+  "logLoading": {
+    "message": "Logboek laden…"
+  },
+  "logEmpty": {
+    "message": "Geen activiteit op deze dag."
+  },
+  "logSuccess": {
+    "message": "Geslaagd"
+  },
+  "logBefore": {
+    "message": "Voor"
+  },
+  "logAfter": {
+    "message": "Na"
+  },
+  "logUnavailable": {
+    "message": "Het logboek kon niet worden geopend."
+  },
   "languageTag": {
     "message": "nl"
   },
-  "actionSnapshot": {
-    "message": "Pagina lezen"
-  },
-  "actionClick": {
-    "message": "Op een onderdeel klikken"
-  },
-  "actionFill": {
-    "message": "Tekst invoeren"
-  },
-  "actionFillPii": {
-    "message": "Persoonsgegevens invullen"
-  },
-  "actionScroll": {
-    "message": "Door de pagina scrollen"
-  },
-  "actionNavigate": {
-    "message": "Een adres openen"
-  },
-  "actionPayment": {
-    "message": "Een betaling doen"
-  },
-  "actionSend": {
-    "message": "Verzenden"
-  },
-  "actionOauth": {
-    "message": "Een account koppelen"
-  },
-  "actionSensitiveChange": {
-    "message": "Een gevoelige wijziging aanbrengen"
-  },
-  "actionNetworkSummary": {
-    "message": "Een overzicht van verbindingen bekijken"
-  },
   "cmdPanicStop": {
     "message": "Nu stoppen"
-  },
-  "cmdPinToPrompt": {
-    "message": "Deze informatie gebruiken"
-  },
-  "approvalTitle": {
-    "message": "Deze actie toestaan?"
-  },
-  "approve": {
-    "message": "Goedkeuren"
-  },
-  "deny": {
-    "message": "Weigeren"
-  },
-  "grant": {
-    "message": "Toestaan in dit tabblad"
-  },
-  "site": {
-    "message": "Website"
-  },
-  "action": {
-    "message": "Actie"
-  },
-  "recipient": {
-    "message": "Ontvanger"
-  },
-  "change": {
-    "message": "Wijziging"
-  },
-  "address": {
-    "message": "Adres"
-  },
-  "amount": {
-    "message": "Bedrag"
-  },
-  "statusActive": {
-    "message": "Sessie actief in dit tabblad"
-  },
-  "statusRevoked": {
-    "message": "Toestemming ingetrokken. Je toestemming is nodig om opnieuw te beginnen."
   },
   "statusIdle": {
     "message": "Geen sessie in dit tabblad"
   },
   "statusDisconnected": {
     "message": "Browsen is niet verbonden"
-  },
-  "modeReadOnly": {
-    "message": "Alleen lezen"
-  },
-  "modeInteractive": {
-    "message": "Interactieve hulp"
   },
   "shortcutUnassigned": {
     "message": "Geen sneltoets ingesteld"
@@ -149,12 +228,6 @@
   },
   "firefoxDescription": {
     "message": "Deel een overzicht van de opbouw van het geselecteerde tabblad met Browsen op je computer."
-  },
-  "handoverInstructions": {
-    "message": "Jij bent aan de beurt. Rond deze stap af en klik op Doorgaan."
-  },
-  "handoverContinue": {
-    "message": "Doorgaan"
   },
   "firefoxIntro": {
     "message": "Stuur het aantal hoofdsecties, koppen, tabellen en lijsten in dit tabblad samen met technische verbindingsgegevens naar Browsen op je computer."
@@ -179,6 +252,9 @@
   },
   "handoverTitle": {
     "message": "Browsen heeft je hulp nodig"
+  },
+  "handoverUseNotification": {
+    "message": "Antwoord in de Browsen-melding."
   },
   "handoverDone": {
     "message": "Klaar"
@@ -237,5 +313,23 @@
   },
   "firefoxTabUnavailable": {
     "message": "Selecteer een normaal webtabblad en laat het open terwijl je de samenvatting deelt."
+  },
+  "permissionAction_webmcp": {
+    "message": "een tool van de site gebruiken"
+  },
+  "permissionAction_session_restore": {
+    "message": "een opgeslagen sessie herstellen"
+  },
+  "viewerAccessLabel": {
+    "message": "Live viewer"
+  },
+  "viewerAccess_off": {
+    "message": "Off"
+  },
+  "viewerAccess_agent": {
+    "message": "Agent tabs only"
+  },
+  "viewerAccess_all": {
+    "message": "All tabs"
   }
 }

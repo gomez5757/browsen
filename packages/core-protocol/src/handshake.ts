@@ -1,9 +1,11 @@
 import { z } from 'zod';
 import { ownObject, withOwnFields } from './common.js';
+import { MAX_FRAME_BYTES } from './limits.js';
+
+export { MAX_FRAME_BYTES } from './limits.js';
 
 export const PROTOCOL_VERSION = 2;
 export const MIN_PROTOCOL_VERSION = PROTOCOL_VERSION - 1;
-export const MAX_FRAME_BYTES = 1024 * 1024;
 
 const CapabilityNameSchema = z.string().max(64).regex(/^[a-z][a-z0-9-]*$/);
 const CapabilityListSchema = withOwnFields(z.array(CapabilityNameSchema).max(128)
@@ -62,6 +64,7 @@ export function negotiateCapabilities(clientRange: HandshakeRequest, hostRange: 
 const HEADER_BYTES = 4;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+const nonAscii = /[^\x00-\x7f]/;
 
 function validateFrameLimit(maxBytes: number): void {
   if (!Number.isInteger(maxBytes) || maxBytes < 1 || maxBytes > MAX_FRAME_BYTES) {
@@ -74,12 +77,14 @@ export function encodeFrame(message: unknown, maxBytes = MAX_FRAME_BYTES): Uint8
   const json = JSON.stringify(message);
   if (json === undefined) throw new TypeError('Expected a JSON message');
   if (json.length > maxBytes) throw new RangeError('Frame exceeds size limit');
-  const payload = encoder.encode(json);
-  if (payload.length > maxBytes) throw new RangeError('Frame exceeds size limit');
-
-  const frame = new Uint8Array(HEADER_BYTES + payload.length);
-  new DataView(frame.buffer).setUint32(0, payload.length, true);
-  frame.set(payload, HEADER_BYTES);
+  // ASCII JSON fits directly; avoid allocating and then copying an encoded payload.
+  const payload = nonAscii.test(json) ? encoder.encode(json) : undefined;
+  const size = payload?.length ?? json.length;
+  if (size > maxBytes) throw new RangeError('Frame exceeds size limit');
+  const frame = new Uint8Array(HEADER_BYTES + size);
+  new DataView(frame.buffer).setUint32(0, size, true);
+  if (payload) frame.set(payload, HEADER_BYTES);
+  else encoder.encodeInto(json, frame.subarray(HEADER_BYTES));
   return frame;
 }
 

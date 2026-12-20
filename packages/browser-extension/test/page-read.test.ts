@@ -336,6 +336,33 @@ it('drops relative and malformed URL strings even if they survive URL redaction'
   }
 });
 
+// Fase Real, 2026-12-18: GitHub's code view keeps the file in a read-only textarea with transparent text, so nothing was read.
+it('reads a read-only textarea with transparent text, but not an editable one', async () => {
+  const code = attr('textarea', { 'aria-label': 'file content' });
+  const github = attr('textarea', { 'aria-label': 'file content', 'aria-readonly': 'true' });
+  const editable = attr('textarea', {});
+  for (const [area, value, readOnly] of [[code, 'const express = require("express");', true], [github, '{\n  "name": "express",\n  "version": "5.1.0"\n}', false], [editable, 'Hidden note', false]] as const) {
+    Object.assign(area.style, { color: 'transparent' });
+    Object.assign(area, { readOnly });
+    Object.defineProperty(area, 'value', { value });
+  }
+  const { session } = setUp({ id: 'main', document: new TestDocument(el('body', el('p', 'package.json'), code, github, editable)) });
+  const { text } = await readPageArticle(session);
+  expect(text).toContain('const express = require("express");');
+  expect(text).toContain('"name": "express",\n"version": "5.1.0"');
+  expect(text).not.toContain('Hidden note');
+});
+
+// Fase Real, 2026-12-18: on a news front page maxChars 4000 came back as 16 KB, three quarters of it links.
+it('keeps links within the size asked for', async () => {
+  const links = Array.from({ length: 50 }, (_, i) => attr('a', { href: `/noticias/${'seccion-larga/'.repeat(4)}${i}` }, `Titular largo número ${i} de la portada`));
+  const { session } = setUp({ id: 'main', document: new TestDocument(el('body', el('p', 'x'.repeat(600)), ...links)) });
+  const result = await readPageArticle(session, { maxChars: 500 });
+  const size = result.links!.reduce((sum, link) => sum + link.href.length + link.text.length, 0);
+  expect(result.links!.length).toBeGreaterThan(0);
+  expect(size).toBeLessThanOrEqual(125);
+});
+
 it('deduplicates redacted link destinations, limits to 50 and omits the links key on request', async () => {
   const duplicate = ['First order', 'Second order'].map((text, index) =>
     attr('a', { href: `/orders?token=${index ? 'second' : 'first'}` }, text));
@@ -407,4 +434,19 @@ it.each([[0, 500], [undefined, 15_000], [Infinity, 50_000], [NaN, 15_000]])('cla
   expect(result.text).toHaveLength(size!);
   expect(result.text).toMatch(/^Contact \[REDACTED\] x/);
   expect(result).toMatchObject({ truncated: true, wordCount: 3 });
+});
+
+// Found by the final tester on 2026-12-17: text inside an open shadow root was missing from browsen_read.
+it('reads text inside open shadow roots and what their slots show', async () => {
+  const slotted = el('span', 'Slotted name');
+  const host = el('x-card', slotted);
+  const slot = el('slot', 'Fallback never shown');
+  const shadow = [el('p', 'Bloque Shadow visible'), el('p', 'Owner: ', slot)];
+  Object.assign(slot, { assignedNodes: () => [slotted] });
+  Object.assign(host, { shadowRoot: { childNodes: shadow } });
+  const document = new TestDocument(el('body', el('main', el('p', 'Light intro'), host)));
+  for (const node of [...shadow, slot]) node.ownerDocument = document;
+  const { session } = setUp({ id: 'main', document });
+  expect(await readPageArticle(session)).toMatchObject({ text: 'Light intro\n\nBloque Shadow visible\n\nOwner: Slotted name' });
+  expect(await readPageArticle(session, { search: 'bloque shadow' })).toMatchObject({ matches: 1 });
 });

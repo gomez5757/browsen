@@ -80,13 +80,15 @@ const toolLabels: Record<string, string> = {
   browsen_act: 'Ejecutar paso', browsen_batch_act: 'Ejecutar varios pasos', browsen_fetch_in_session: 'Consultar la web',
   browsen_handover: 'Pedir intervención', browsen_download_watch: 'Esperar una descarga',
   browsen_upload_local: 'Subir archivos', browsen_recipe_run: 'Ejecutar receta',
+  browsen_collect: 'Recoger lista', browsen_network: 'Leer red capturada', browsen_accessibility: 'Revisar accesibilidad',
+  browsen_webmcp: 'Usar herramienta de la web', browsen_storage: 'Leer almacenamiento del sitio',
   'tab.run': 'Ejecutar pasos',
 };
 const stepLabels: Record<string, string> = {
   click: 'Pulsar', fill: 'Rellenar', select: 'Seleccionar', choose: 'Elegir', press: 'Pulsar tecla',
   goto: 'Ir a otra página', wait: 'Esperar', scroll: 'Desplazar', check: 'Marcar', uncheck: 'Desmarcar',
   tree: 'Leer elementos', drag: 'Arrastrar', hover: 'Situar el puntero', download: 'Descargar',
-  read: 'Leer', back: 'Retroceder', forward: 'Avanzar', reload: 'Recargar',
+  read: 'Leer', back: 'Retroceder', forward: 'Avanzar', reload: 'Recargar', type: 'Escribir', pdf: 'Guardar PDF',
 };
 
 function describeStep(value: unknown): string {
@@ -99,20 +101,38 @@ function describeStep(value: unknown): string {
   if (typeof secret === 'string' && /^(?:(?:Guardar clave|Escribir la clave) [A-Z_][A-Z0-9_]{0,63}|(?:Rellenar|Repetir) contraseña nueva)$/.test(secret)) {
     return `${secret}${ref}`;
   }
-  const length = kind === 'fill' && typeof step.value === 'string' ? ` (${step.value.length} caracteres)` : '';
+  // Found by the tester on 2026-12-17: typed text and mouse button steps showed as "Otro paso".
+  if (kind === 'mouse') return `${step.action === 'up' ? 'Soltar' : 'Mantener pulsado'} el botón del ratón${ref}`;
+  const typed = kind === 'fill' ? step.value : kind === 'type' ? step.text : undefined;
+  const length = typeof typed === 'string' ? ` (${typed.length} caracteres)` : '';
   return `${label}${ref}${length}`;
 }
 
 function describe(tool: string, input: unknown, activity: Activity, scheduled: boolean): string {
   const args = object(input);
+  if (tool === 'browsen_collect') {
+    const reason = safeCode(String(args.endReason ?? args.status).toUpperCase());
+    return `Recoger lista (${typeof args.items === 'number' ? args.items : 0}, ${reason})`;
+  }
   if (tool === 'browsen_recipe_run') {
+    if (typeof args.row === 'number') return `Ejecutar elemento de receta #${args.row}`;
+    if (args.dryRun === true) return 'Preparar lote de receta';
+    if (typeof args.planId === 'string') return 'Ejecutar lote de receta';
+    if (typeof args.jobId === 'string') return args.report === true ? 'Consultar informe de receta' : 'Consultar lote de receta';
     if (scheduled) return 'Ejecutar receta programada';
     if (args.record === 'start') return 'Iniciar grabación de receta';
     if (args.record === 'stop') return 'Guardar grabación de receta';
     if (args.action === 'add') return 'Programar receta';
     if (args.action === 'list') return 'Listar recetas programadas';
     if (args.action === 'remove') return 'Quitar receta programada';
-    if (typeof args.recipeId !== 'string') return 'Listar recetas';
+    if (typeof args.recipeId !== 'string' && !args.recipe) return 'Listar recetas';
+  }
+  // Found by the tester on 2026-12-17: these showed as "Herramienta desconocida". Site tool names stay out.
+  if (tool === 'browsen_webmcp' && args.action === 'list') return 'Listar herramientas de la web';
+  if (tool === 'browsen_storage') {
+    const storage: Record<string, string> = { list: 'Listar sesiones guardadas', save: 'Guardar sesión del sitio',
+      restore: 'Restaurar sesión del sitio', delete: 'Borrar sesión guardada' };
+    if (typeof args.action === 'string' && Object.hasOwn(storage, args.action)) return storage[args.action]!;
   }
   const label = (Object.hasOwn(toolLabels, tool) && toolLabels[tool]) || 'Herramienta desconocida';
   const steps = activity.steps ?? (Array.isArray(args.steps) ? args.steps : args.step ? [args.step] : []);

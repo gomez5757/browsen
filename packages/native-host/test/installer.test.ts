@@ -114,6 +114,10 @@ describe('native host installer', () => {
     expect(await readdir(join(root, '..'))).toEqual([]);
     await expect(installNativeHost({ ...ids, firefox: '*@browsen.example' }, { root, dryRun: true })).rejects.toThrow(/Invalid/);
     await expect(installNativeHost({ ...ids, chrome: '*' }, { root, dryRun: true })).rejects.toThrow(/Invalid/);
+    // Only the browsers given are registered, so a Chrome-only setup needs no placeholder IDs.
+    const chromeOnly = await installNativeHost({ chrome: ids.chrome, firefox: ids.firefox }, { root, dryRun: true });
+    expect(chromeOnly.map(item => item.browser)).toEqual(['chrome', 'firefox']);
+    await expect(installNativeHost({}, { root, dryRun: true })).rejects.toThrow(/at least one/);
   });
 
   it.skipIf(process.platform !== 'win32')('installs and diagnoses four actual manifests in an isolated root', async () => {

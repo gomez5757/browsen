@@ -1,6 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import type { CallExtension } from '../agent-tools.js';
+import { trackScopedSecrets } from '../pii/scrubber.js';
 import { sanitizeOutput } from '../security/log-sanitizer.js';
 import type { Recipe, RecipeStore } from './store.js';
 
@@ -9,12 +10,15 @@ type Fields = Record<string, unknown>;
 export const asRecord = (value: unknown): Fields =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Fields : {};
 export const json = (value: unknown): Json => JSON.parse(JSON.stringify(value));
-const findSchema = z.strictObject({ name: z.string().min(1), role: z.string().optional(), exact: z.boolean().optional(), nth: z.int().optional() });
+const findSchema = z.strictObject({ name: z.string().min(1), role: z.string().optional(), exact: z.boolean().optional(),
+  nth: z.int().optional(), within: z.strictObject({ link: z.string().min(1).max(200) }).optional() });
 const navActions = new Set(['click', 'press', 'upload', 'choose', 'check', 'select', 'download']);
 export const couldChangeData = (steps: Recipe['steps']) => steps.some(step =>
   navActions.has(step.do) || step.do === 'drag' || step.do === 'fill' || step.dialog !== undefined);
 const transient = /^(?:(?:NO_EXTENSION_CONNECTED|EXTENSION_DISCONNECTED|TAB_DISCONNECTED|RUN_DEADLINE|WAIT_TIMEOUT|HTTP_5XX)(?:$|:)|net::ERR_[A-Z_]+)/;
-const interrupted = /^(?:CANCELLED|PANIC_ACTIVE|NO_EXTENSION_CONNECTED|EXTENSION_DISCONNECTED|BROWSER_NOT_CONNECTED)(?:$|:)/;
+const interrupted = /^(?:CANCELLED|PANIC_ACTIVE|NO_EXTENSION_CONNECTED|EXTENSION_DISCONNECTED|BROWSER_NOT_CONNECTED|PROFILE_NOT_CONNECTED|ACTION_NOT_ALLOWED)(?:$|:)/;
+export const originFailure = /^(?:ORIGIN_CHANGED|SITE_BLOCKED)(?:$|:)/;
+const lostExecution = /^(?:EXTENSION_DISCONNECTED|EXEC_TIMEOUT|CANCELLED|PANIC_ACTIVE|TAB_DISCONNECTED|RUN_DEADLINE)(?:$|:)/;
 const findFailure = /^(?:FIND_NO_MATCH|FIND_NOT_FOUND|ELEMENT_NOT_FOUND|REF_[A-Z_]+)(?:$|:)/;
 
 /** Match the forms an extension reply may use for a bound secret. */
@@ -48,6 +52,7 @@ export type Playback = {
   stop?: boolean;
   uncertain?: boolean;
   reply?: Fields;
+  rateLimit?: { reset: number; retryAfter: number; status?: number };
 };
 
 async function hint(call: CallExtension, tabId: number, name: string) {
@@ -71,9 +76,18 @@ type Options = {
   tabId?: number | undefined;
   batch?: boolean | undefined;
   beforeDispatch?: (() => void) | undefined;
+  daemon?: Fields;
+  saveRepairs?: boolean;
 };
 
 export async function playRecipe(options: Options): Promise<Playback> {
+  const { substitutions } = options.materialized;
+  if (!substitutions?.size) return play(options);
+  const release = trackScopedSecrets(substitutions);
+  try { return await play(options); } finally { release(); }
+}
+
+async function play(options: Options): Promise<Playback> {
   const { recipes, recipe, call, space, snapshot, signal } = options;
   const { url, origin, steps, expect, secrets: boundSecrets } = options.materialized;
   const secrets = secretForms(boundSecrets);
@@ -82,7 +96,8 @@ export async function playRecipe(options: Options): Promise<Playback> {
   const finish = (result: Playback): Playback => {
     if (tabId !== undefined) result.tabId = tabId;
     if (result.error) {
-      result.stop = interrupted.test(result.error) || signal?.aborted === true;
+      result.stop = interrupted.test(result.error) || originFailure.test(result.error) || signal?.aborted === true ||
+        (!!options.daemon?.planId && lostExecution.test(result.error));
       result.error = String(redact(result.error, secrets));
     }
     if (result.reply) {
@@ -95,7 +110,8 @@ export async function playRecipe(options: Options): Promise<Playback> {
     if (wait) await delay(wait, undefined, { signal }).catch(() => undefined);
     if (signal?.aborted) return finish({ ok: false, error: 'CANCELLED', attempts: index });
     const attempts = index + 1;
-    const openArgs = { url, space, reuseExactUrl: !options.batch && index === 0 };
+    const openArgs = { url, space, reuseExactUrl: !options.batch && index === 0,
+      ...(options.daemon && { __daemon: { ...options.daemon, ...(options.materialized.privateUrl && { privateUrl: true }) } }) };
     let opened = await call('tabs.open', json({ ...openArgs, ...(tabId !== undefined && { tabId }) }));
     if (!opened.ok && tabId !== undefined && /^(?:TAB_NOT_FOUND|TAB_NOT_IN_AGENT_SPACE|TAB_NOT_AUTHORIZED|STALE_REF)\b/.test(opened.error)) {
       opened = await call('tabs.open', json(openArgs));
@@ -114,8 +130,11 @@ export async function playRecipe(options: Options): Promise<Playback> {
     tabId = id;
     if (signal?.aborted) return finish({ ok: false, error: 'CANCELLED', attempts });
     if (canChangeData) options.beforeDispatch?.();
-    const run = await call('tab.run', json({ tabId, steps, expectedOrigin: origin, snapshot, __daemon: { recipe: true, folder: recipe.id } }), 118_000);
+    const run = await call('tab.run', json({ tabId, steps, expectedOrigin: origin, snapshot,
+      __daemon: { recipe: true, folder: recipe.id, ...options.daemon } }), 118_000);
     const contents = run.ok ? asRecord(run.result) : {};
+    if (options.daemon?.probe === true && contents.probe === 'stopped_before_delicate')
+      return finish({ ok: true, attempts, reply: { stoppedBefore: contents.stoppedBefore } });
     const results = Array.isArray(contents.results) ? contents.results.map(asRecord) : [];
     const semantic = Array.isArray(contents.steps) ? contents.steps.map(asRecord) : [];
     const all = [...results, ...semantic];
@@ -126,10 +145,19 @@ export async function playRecipe(options: Options): Promise<Playback> {
       : typeof failure?.error === 'string' ? failure.error : contents.ok === false ? 'RECIPE_RUN_FAILED' : undefined;
     // A completed click or similar may have saved something without navigating: never replay it.
     const changed = all.some(step => step.delicate === true ||
-      (step.ok === true && (navActions.has(String(step.do)) || step.do === 'drag')));
+      ((step.ok === true || step.performed === true) && (navActions.has(String(step.do)) || step.do === 'drag' ||
+        (!!options.daemon?.planId && step.do === 'fill'))));
     // Lost replies can hide actions that ran before the connection or debugger went away.
-    const lostReply = !run.ok && /^(?:EXTENSION_DISCONNECTED|EXEC_TIMEOUT|CANCELLED|PANIC_ACTIVE|TAB_DISCONNECTED|RUN_DEADLINE)(?:$|:)/.test(run.error);
+    const lostReply = (!run.ok || options.daemon?.planId !== undefined) && lostExecution.test(error ?? '');
     const uncertain = changed || (lostReply && canChangeData);
+    const { reset, retryAfter, status } = asRecord(contents.rateLimit);
+    const rateLimit = options.daemon?.planId && (error === 'RATE_LIMIT' || typeof status === 'number') ? {
+      reset: typeof reset === 'number' && Number.isFinite(reset) ? reset : 0,
+      retryAfter: typeof retryAfter === 'number' && Number.isFinite(retryAfter) ? retryAfter : 0,
+      ...(typeof status === 'number' && { status }),
+    } : undefined;
+    if (error === 'RATE_LIMIT' && rateLimit)
+      return finish({ ok: false, error, attempts, uncertain, rateLimit });
     if (error && index < 2 && transient.test(error) && !uncertain && !(options.batch && interrupted.test(error))) {
       if (interrupted.test(error)) tabId = undefined;
       continue;
@@ -154,18 +182,23 @@ export async function playRecipe(options: Options): Promise<Playback> {
       }
       return finish({ ok: false, error, attempts, ...(failedStep !== undefined && { step: failedStep }), uncertain, reply });
     }
-    if (expect) {
+    if (expect && options.daemon?.probe !== true) {
       const check = await call('tab.wait', json({
-        tabId, steps: [{ do: 'wait', ...expect, timeoutMs: 10_000, __daemon: true }], snapshot: false,
+        tabId, expectedOrigin: origin, steps: [{ do: 'wait', ...expect, timeoutMs: 10_000, __daemon: true }], snapshot: false,
+        // The batch's own tab stays locked for anyone else, so the check says it belongs to the batch.
+        ...(options.daemon && { __daemon: options.daemon }),
       }), 12_000);
       if (!check.ok && options.batch && interrupted.test(check.error)) {
         return finish({ ok: false, error: check.error, attempts, uncertain: canChangeData, reply });
       }
-      if (!check.ok || asRecord(check.result).ok !== true) {
-        return finish({ ok: false, error: 'RECIPE_UNVERIFIED', attempts, reply });
+      const verified = check.ok ? asRecord(check.result) : {};
+      if (verified.ok !== true) {
+        const code = check.ok ? asRecord(Array.isArray(verified.results) ? verified.results[0] : undefined).error : check.error;
+        const error = typeof code === 'string' && originFailure.test(code) ? code : 'RECIPE_UNVERIFIED';
+        return finish({ ok: false, error, attempts, uncertain: changed, reply });
       }
     }
-    if (repaired.length && !signal?.aborted) {
+    if (repaired.length && !signal?.aborted && options.saveRepairs !== false) {
       const saved = await recipes.edit(recipe.id, current => {
         // Preserve concurrent edits, including changes to the final check.
         if (JSON.stringify(current) !== JSON.stringify(recipe)) return;
@@ -175,7 +208,7 @@ export async function playRecipe(options: Options): Promise<Playback> {
       }).catch(() => false);
       if (!saved) Object.assign(reply, { repairSaved: false });
     }
-    return finish({ ok: true, attempts, reply });
+    return finish({ ok: true, attempts, reply, ...(rateLimit && { rateLimit }) });
   }
   throw new Error('RECIPE_RUN_FAILED');
 }

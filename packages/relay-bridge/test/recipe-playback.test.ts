@@ -92,6 +92,13 @@ it('retries transient errors twice with the specified delays and reports attempt
   expect(delay.mock.calls.map(([ms]) => ms)).toEqual([5000, 20_000]);
 });
 
+it.each(['PROFILE_NOT_CONNECTED:Casa', 'BROWSER_NOT_CONNECTED:brave'])('stops at once when %s, without retries', async error => {
+  const call: CallExtension = async () => ({ ok: false, error });
+  expect(await invoke(call, { recipeId: 'list', values: { item: 'test' } }))
+    .toMatchObject({ result: { ok: false, error, attempts: 1 } });
+  expect(delay).not.toHaveBeenCalled();
+});
+
 it.each([{ delicate: true }, { navigated: true, do: 'click' }, { do: 'click' }, { do: 'press' }])('does not retry after a completed write %j', async step => {
   const call: CallExtension = async action => action === 'tabs.open' ? open : failed('RUN_DEADLINE', [{ ok: true, ...step }]);
   expect(await invoke(call, { recipeId: 'list', values: { item: 'test' } }))

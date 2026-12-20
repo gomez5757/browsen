@@ -10,8 +10,8 @@
   "workspaces": ["packages/core-protocol", "packages/*", "cloud-relay", "bench-fixtures", "web-landing"],
   "scripts": {
     "build": "npm run build -w @browsen/core-protocol && npm run build -w @browsen/native-host && npm run build -w @browsen/browser-drivers && npm run build -w @browsen/relay-bridge && npm run build -w browsen && npm run build -w @browsen/browser-extension && npm run build -w @browsen/cloud-relay",
-    "typecheck": "npm run typecheck --workspaces --if-present",
-    "test": "vitest run && node --test scripts/release/audit-stores.test.mjs scripts/bench/token-bench.test.mjs",
+    "typecheck": "node scripts/typecheck.mjs",
+    "test": "vitest run && node --test scripts/release/audit-stores.test.mjs scripts/bench/token-bench.test.mjs scripts/typecheck.test.mjs",
     "bench:tokens": "node scripts/bench/token-bench.mjs",
     "package:stores": "node packages/browser-extension/scripts/package-stores.mjs",
     "audit:stores": "node scripts/release/audit-stores.mjs"

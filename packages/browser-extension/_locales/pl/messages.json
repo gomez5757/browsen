@@ -1,133 +1,212 @@
 {
-  "permissionLabel": {"message":"Uprawnienia"},
-  "permissionLevel_read_only": {"message":"Tylko odczyt"},
-  "permissionLevel_ask_all": {"message":"Pytaj o wszystko"},
-  "permissionLevel_ask_sensitive": {"message":"Pytaj o wrażliwe kroki"},
-  "permissionLevel_no_ask": {"message":"Nie pytaj"},
-  "permissionTitle": {"message":"Zezwolić na tę czynność?"},
-  "permissionAllow": {"message":"Zezwól"},
-  "permissionCancel": {"message":"Anuluj"},
-  "permissionRequest": {"message":"Agent chce $one$$two$ na $three$.","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
-  "permissionSchedule": {"message":"Zezwolić, aby scenariusz „$one$” uruchamiał się sam, włącznie z wrażliwymi krokami?","placeholders":{"one":{"content":"$1"}}},
-  "permissionAction_click": {"message":"kliknąć"},
-  "permissionAction_fill": {"message":"wypełnić"},
-  "permissionAction_select": {"message":"wybrać opcję"},
-  "permissionAction_choose": {"message":"wybrać jedną z opcji"},
-  "permissionAction_check": {"message":"zmienić pole wyboru"},
-  "permissionAction_press": {"message":"nacisnąć klawisz"},
-  "permissionAction_drag": {"message":"przeciągnąć"},
-  "permissionAction_upload": {"message":"przesłać plik"},
-  "permissionAction_download": {"message":"pobrać"},
-  "permissionAction_goto": {"message":"otworzyć stronę"},
-  "permissionAction_back": {"message":"cofnąć się"},
-  "permissionAction_forward": {"message":"przejść dalej"},
-  "permissionAction_reload": {"message":"przeładować stronę"},
-  "permissionAction_read": {"message":"skopiować klucz"},
-  "logOpen": { "message": "Pokaż dziennik" },
-  "logHeading": { "message": "Dziennik aktywności" },
-  "logDay": { "message": "Dzień" },
-  "logReload": { "message": "Odśwież" },
-  "logTime": { "message": "Godzina" },
-  "logSite": { "message": "Witryna" },
-  "logSummary": { "message": "Co zrobił" },
-  "logOutcome": { "message": "Wynik" },
-  "logPrevious": { "message": "Poprzednia" },
-  "logNext": { "message": "Następna" },
-  "logLoading": { "message": "Wczytywanie dziennika…" },
-  "logEmpty": { "message": "Tego dnia brak aktywności." },
-  "logSuccess": { "message": "Sukces" },
-  "logBefore": { "message": "Przed" },
-  "logAfter": { "message": "Po" },
-  "logUnavailable": { "message": "Nie udało się otworzyć dziennika." },
+  "permissionSite24h": {
+    "message": "Zezwól w tej witrynie przez 24 godziny"
+  },
+  "permissionSiteAlways": {
+    "message": "Zawsze zezwalaj w tej witrynie"
+  },
+  "permissionSites": {
+    "message": "Witryny z uprawnieniami"
+  },
+  "permissionPending": {
+    "message": "Oczekujące uprawnienia"
+  },
+  "permissionSiteNoExpiry": {
+    "message": "Bezterminowo"
+  },
+  "permissionSiteRemove": {
+    "message": "Usuń"
+  },
+  "permissionAction_oauth": {
+    "message": "zezwolić aplikacji na dostęp"
+  },
+  "permissionAction_sensitive_change": {
+    "message": "zmienić uprawnienia lub dostęp"
+  },
+  "permissionAction_permanent_delete": {
+    "message": "usunąć na stałe"
+  },
+  "permissionLabel": {
+    "message": "Uprawnienia"
+  },
+  "profileLabel": {
+    "message": "Nazwa tego profilu"
+  },
+  "profilePlaceholder": {
+    "message": "np. Praca"
+  },
+  "profileSaved": {
+    "message": "Profil zapisany."
+  },
+  "recipeDone": {
+    "message": "Zaplanowany przepis zakończony"
+  },
+  "recipeFailed": {
+    "message": "Zaplanowany przepis niezakończony"
+  },
+  "permissionLevel_read_only": {
+    "message": "Tylko odczyt"
+  },
+  "permissionLevel_ask_all": {
+    "message": "Pytaj o wszystko"
+  },
+  "permissionLevel_ask_sensitive": {
+    "message": "Pytaj o wrażliwe kroki"
+  },
+  "permissionLevel_no_ask": {
+    "message": "Nie pytaj"
+  },
+  "permissionTitle": {
+    "message": "Zezwolić na tę czynność?"
+  },
+  "permissionAllow": {
+    "message": "Zezwól"
+  },
+  "permissionCancel": {
+    "message": "Anuluj"
+  },
+  "permissionRequest": {
+    "message": "Agent chce $one$$two$ na $three$.",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      },
+      "three": {
+        "content": "$3"
+      }
+    }
+  },
+  "permissionBatch": {
+    "message": "Agent chce wykonać tę grupę działań na $one$: $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "permissionMore": {
+    "message": "i jeszcze $one$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionSchedule": {
+    "message": "Zezwolić, aby scenariusz „$one$” uruchamiał się sam, włącznie z wrażliwymi krokami?",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionAction_click": {
+    "message": "kliknąć"
+  },
+  "permissionAction_fill": {
+    "message": "wypełnić"
+  },
+  "permissionAction_select": {
+    "message": "wybrać opcję"
+  },
+  "permissionAction_choose": {
+    "message": "wybrać jedną z opcji"
+  },
+  "permissionAction_check": {
+    "message": "zmienić pole wyboru"
+  },
+  "permissionAction_press": {
+    "message": "nacisnąć klawisz"
+  },
+  "permissionAction_drag": {
+    "message": "przeciągnąć"
+  },
+  "permissionAction_upload": {
+    "message": "przesłać plik"
+  },
+  "permissionAction_download": {
+    "message": "pobrać"
+  },
+  "permissionAction_goto": {
+    "message": "otworzyć stronę"
+  },
+  "permissionAction_back": {
+    "message": "cofnąć się"
+  },
+  "permissionAction_forward": {
+    "message": "przejść dalej"
+  },
+  "permissionAction_reload": {
+    "message": "przeładować stronę"
+  },
+  "permissionAction_read": {
+    "message": "skopiować klucz"
+  },
+  "logOpen": {
+    "message": "Pokaż dziennik"
+  },
+  "logHeading": {
+    "message": "Dziennik aktywności"
+  },
+  "logDay": {
+    "message": "Dzień"
+  },
+  "logReload": {
+    "message": "Odśwież"
+  },
+  "logTime": {
+    "message": "Godzina"
+  },
+  "logSite": {
+    "message": "Witryna"
+  },
+  "logSummary": {
+    "message": "Co zrobił"
+  },
+  "logOutcome": {
+    "message": "Wynik"
+  },
+  "logPrevious": {
+    "message": "Poprzednia"
+  },
+  "logNext": {
+    "message": "Następna"
+  },
+  "logLoading": {
+    "message": "Wczytywanie dziennika…"
+  },
+  "logEmpty": {
+    "message": "Tego dnia brak aktywności."
+  },
+  "logSuccess": {
+    "message": "Sukces"
+  },
+  "logBefore": {
+    "message": "Przed"
+  },
+  "logAfter": {
+    "message": "Po"
+  },
+  "logUnavailable": {
+    "message": "Nie udało się otworzyć dziennika."
+  },
   "languageTag": {
     "message": "pl"
   },
-  "actionSnapshot": {
-    "message": "Odczytać stronę"
-  },
-  "actionClick": {
-    "message": "Kliknąć element"
-  },
-  "actionFill": {
-    "message": "Wpisać tekst"
-  },
-  "actionFillPii": {
-    "message": "Wprowadzić dane osobowe"
-  },
-  "actionScroll": {
-    "message": "Przewinąć stronę"
-  },
-  "actionNavigate": {
-    "message": "Otworzyć adres"
-  },
-  "actionPayment": {
-    "message": "Dokonać płatności"
-  },
-  "actionSend": {
-    "message": "Wysłać"
-  },
-  "actionOauth": {
-    "message": "Połączyć konto"
-  },
-  "actionSensitiveChange": {
-    "message": "Wprowadzić istotną zmianę"
-  },
-  "actionNetworkSummary": {
-    "message": "Wyświetlić podsumowanie połączeń"
-  },
   "cmdPanicStop": {
     "message": "Zatrzymaj teraz"
-  },
-  "cmdPinToPrompt": {
-    "message": "Użyj tej informacji"
-  },
-  "approvalTitle": {
-    "message": "Zezwolić na to działanie?"
-  },
-  "approve": {
-    "message": "Zatwierdź"
-  },
-  "deny": {
-    "message": "Odrzuć"
-  },
-  "grant": {
-    "message": "Zezwól na tej karcie"
-  },
-  "site": {
-    "message": "Witryna"
-  },
-  "action": {
-    "message": "Działanie"
-  },
-  "recipient": {
-    "message": "Odbiorca"
-  },
-  "change": {
-    "message": "Zmiana"
-  },
-  "address": {
-    "message": "Adres"
-  },
-  "amount": {
-    "message": "Kwota"
-  },
-  "statusActive": {
-    "message": "Aktywna sesja na tej karcie"
-  },
-  "statusRevoked": {
-    "message": "Uprawnienie cofnięto. Ponowne rozpoczęcie wymaga Twojej zgody."
   },
   "statusIdle": {
     "message": "Brak sesji na tej karcie"
   },
   "statusDisconnected": {
     "message": "Browsen jest rozłączony"
-  },
-  "modeReadOnly": {
-    "message": "Tylko odczyt"
-  },
-  "modeInteractive": {
-    "message": "Pomoc interaktywna"
   },
   "shortcutUnassigned": {
     "message": "Nie przypisano skrótu"
@@ -149,12 +228,6 @@
   },
   "firefoxDescription": {
     "message": "Udostępnij podsumowanie struktury wybranej karty aplikacji Browsen na swoim komputerze."
-  },
-  "handoverInstructions": {
-    "message": "Teraz Twoja kolej. Ukończ ten krok i kliknij Kontynuuj."
-  },
-  "handoverContinue": {
-    "message": "Kontynuuj"
   },
   "firefoxIntro": {
     "message": "Wyślij do Browsen na komputerze liczbę głównych sekcji, nagłówków, tabel i list na tej karcie wraz z danymi technicznymi połączenia."
@@ -179,6 +252,9 @@
   },
   "handoverTitle": {
     "message": "Browsen potrzebuje Twojej pomocy"
+  },
+  "handoverUseNotification": {
+    "message": "Odpowiedz w powiadomieniu Browsen."
   },
   "handoverDone": {
     "message": "Gotowe"
@@ -237,5 +313,23 @@
   },
   "firefoxTabUnavailable": {
     "message": "Wybierz zwykłą kartę internetową i pozostaw ją otwartą podczas udostępniania podsumowania."
+  },
+  "permissionAction_webmcp": {
+    "message": "użyć narzędzia strony"
+  },
+  "permissionAction_session_restore": {
+    "message": "przywrócić zapisaną sesję"
+  },
+  "viewerAccessLabel": {
+    "message": "Live viewer"
+  },
+  "viewerAccess_off": {
+    "message": "Off"
+  },
+  "viewerAccess_agent": {
+    "message": "Agent tabs only"
+  },
+  "viewerAccess_all": {
+    "message": "All tabs"
   }
 }

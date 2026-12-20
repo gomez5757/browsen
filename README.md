@@ -11,7 +11,7 @@ Browsen is MIT-licensed and distributed from source. Chrome Web Store and Firefo
 - **Clean reader and page search (`browsen_read`):** returns the main visible content and links without navigation, chrome or cookie banners. With `search` it returns only the lines of the whole page that contain the text, including menus and sidebars.
 - **Batched steps (`browsen_run`):** up to 50 steps per call across frames, with real mouse and keyboard events, `find` queries, `back`/`forward`/`reload`, smart waits, `expectedOrigin` guards and dialog handling. It can also save a page as PDF, download files into a dated `Downloads\Browsen` folder, record the tab as video (`record`) and capture network calls with redacted bodies (`capture`). Videos are not masked: review them before sharing.
 - **Privacy redaction and annotated screenshots (`browsen_screenshot`):** text and URL outputs are redacted by format. Screenshots mask sensitive page content by default. `annotate: true` labels elements with their `[eN]` references.
-- **Permission levels and panic stop:** the extension menu sets the level (see below). `strict_read` mode exposes 15 read tools and `interactive` mode 26. **Parar ya** (`Alt+Shift+X`) aborts every run at once and keeps execution locked across restarts until the user resumes it.
+- **Permission levels and panic stop:** the extension menu sets the level (see below). `strict_read` mode exposes 16 read tools and `interactive` mode 31. **Parar ya** (`Alt+Shift+X`) aborts every run at once and keeps execution locked across restarts until the user resumes it.
 - **Hand-over to a person (`browsen_handover`):** when the agent needs a manual step, such as signing in, Browsen shows a notification and a card in the page. A sign-in ends by itself once the tab leaves the sign-in pages. Browsen does not solve captchas.
 - **Secrets the agent never sees:** an agent can copy an API key from a page into your project's `.env` file, type a key from that file into another site, and create accounts with a generated password that nobody sees. Passwords go to the Browsen vault and, optionally, to Bitwarden (unlock it once with `browsen bitwarden`). [Details](docs/agent-tools.md#secrets-and-new-accounts)
 - **Tables, fields and reconciliation:** extracts HTML and ARIA tables for paging and querying (`browsen_query`), compares tables across tabs (`browsen_reconcile_preview`) and reads up to 30 labelled fields with checks for Spanish NIF, NIE, CIF, IBAN, dates and amounts (`browsen_extract_fields`).
@@ -19,16 +19,16 @@ Browsen is MIT-licensed and distributed from source. Chrome Web Store and Firefo
 
 ## Permission levels
 
-The extension menu offers four levels: **Read only**, **Ask for everything**, **Ask for sensitive steps** (the default) and **Don't ask**. Labels follow the browser language. When Browsen asks, answer **Allow** or **Cancel** in the notification or in the card on the page. Local development sites on `localhost` skip the questions but still respect **Read only**.
+The extension menu offers four levels: **Read only**, **Ask for everything**, **Ask for sensitive steps** (the default) and **Don't ask**. Labels follow the browser language. When Browsen asks, answer **Allow** or **Cancel** in the notification or in the card on the page. The default level also asks before an agent opens an address that carries data to a new site, and a key from a `.env` file typed on a new site always asks, whatever the level. Local development sites on `localhost` skip the questions but still respect **Read only**.
 
 `browsen permisos` shows the current level. `browsen permisos subir <level>` moves to a stricter level (`no_ask`, `ask_sensitive`, `ask_all`, `read_only`, in that order). Granting more permissions is only possible from the extension menu. When you schedule a recipe, Browsen asks whether it may run without asking at each step.
 
 ## Supported browsers
 
-- **Chromium (Chrome 132+, Brave, Edge, MV3).** Full background automation uses ten permissions (`debugger`, `nativeMessaging`, `tabs`, `tabGroups`, `downloads`, `webNavigation`, `storage`, `notifications`, `alarms`, `scripting`) and access to http and https sites, which adds no install warning beyond the one `debugger` already shows. The unpacked build is in `packages/browser-extension/dist/chrome`.
+- **Chromium (Chrome 132+, Brave, Edge, MV3).** Full background automation uses eleven permissions (`debugger`, `nativeMessaging`, `tabs`, `tabGroups`, `downloads`, `webNavigation`, `storage`, `notifications`, `alarms`, `scripting`, `webRequest`) and access to http and https sites, which adds no install warning beyond the one `debugger` already shows. The unpacked build is in `packages/browser-extension/dist/chrome`.
 - **Firefox (`browsen@browsen.dev`).** The popup shares counts of elements in the selected tab when the user asks for a summary. It uses `activeTab`, `scripting` and `nativeMessaging`, asks for consent before sending anything to the local host, and is not allowed in private windows. `npm run build` also builds `packages/browser-extension/dist/firefox`.
 
-The Node.js packages and CLI are version `0.1.0`. The Chrome and Firefox extensions are version `0.12.0`.
+The Node.js packages and CLI are version `0.2.0`. The Chrome and Firefox extensions are version `0.13.0`.
 
 ## Quick start
 
@@ -44,7 +44,7 @@ Use **Node.js 24 LTS** with its bundled **npm**. The native host installer and t
    ```
 
 2. In Chrome, open `chrome://extensions`, enable **Developer mode** and choose **Load unpacked**. Select `packages/browser-extension/dist/chrome` and copy the extension's 32-character ID.
-3. Register the native messaging host for your Windows user and paste the Chrome ID when prompted. The installer writes one registration per browser. The Brave and Edge values below are valid placeholders for a Chrome-only setup; use the real IDs for any other browser where you load Browsen.
+3. Register the native messaging host for your Windows user and paste the Chrome ID when prompted. The installer registers only the browsers you list. To use Browsen in Brave or Edge too, add `brave: '<id>'` or `edge: '<id>'` with the ID that browser shows.
 
    ```powershell
    $chromeId = (Read-Host 'Chrome extension ID').Trim()
@@ -52,8 +52,6 @@ Use **Node.js 24 LTS** with its bundled **npm**. The native host installer and t
    import { installNativeHost } from './packages/native-host/dist/index.js';
    await installNativeHost({
      chrome: process.argv[2],
-     brave: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-     edge: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
      firefox: 'browsen@browsen.dev',
    });
    '@ | node --input-type=module - $chromeId
@@ -133,7 +131,7 @@ In Chrome and Brave, open the Browsen menu and choose **View log**. The viewer s
 | [`packages/browser-drivers`](packages/browser-drivers) | Browser drivers and authority guards. |
 | [`packages/relay-bridge`](packages/relay-bridge) | Local daemon: authentication, data scrubbing, tables, reconciliation, password managers, secrets, recipes and the activity log. |
 | [`packages/cli-mcp`](packages/cli-mcp) | `browsen` CLI and MCP stdio server. |
-| [`cloud-relay`](cloud-relay) | Optional end-to-end encrypted relay worker. |
+| [`cloud-relay`](cloud-relay) | Experimental end-to-end encrypted relay worker for remote access. No Browsen package connects to it yet. |
 | [`bench-fixtures`](bench-fixtures) | Local HTML fixtures for tests and performance checks. |
 | [`web-landing`](web-landing) | Static site, reconciliation demo and privacy policy (ES/EN). |
 

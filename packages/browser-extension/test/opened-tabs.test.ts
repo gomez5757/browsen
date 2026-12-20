@@ -144,3 +144,40 @@ it('includes each adopted tab once in the current run result with credentials an
   expect(tabs.group).toHaveBeenCalledTimes(1);
   expect(await runSteps(tab, args)).not.toHaveProperty('newTabs');
 });
+
+it('leaves a tab the user opens from an agent tab alone: no adoption, no focus change', async () => {
+  // Earlier tests ran steps on tab 1: move past their grace.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(Date.now() + 60_000);
+  const { tabById, activate, tabs, navigation } = setUp(1);
+  tabById.set(4, { id: 4, windowId: 10, groupId: -1 });
+  activate(4);
+  navigation.emit({ tabId: 4, sourceTabId: 1, url: 'https://app.test/user' });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  vi.useRealTimers();
+  expect(tabs.get).not.toHaveBeenCalledWith(4);
+  expect(await isOwnedAgentTab(4)).toBe(false);
+  expect(tabs.update).not.toHaveBeenCalled();
+  expect(tabById.get(4)?.active).toBe(true);
+});
+
+it('adopts a tab the page opens shortly after the run, but not once the grace has passed', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    const { tabById, tabs } = setUp();
+    trackOpenedTabs(1).stop();
+    vi.advanceTimersByTime(9000);
+    const late = { id: 4, windowId: 10, groupId: -1, openerTabId: 1, pendingUrl: 'https://app.test/late' };
+    tabById.set(4, late);
+    tabs.onCreated.emit(late);
+    await vi.waitFor(async () => expect(await isOwnedAgentTab(4)).toBe(true));
+    vi.advanceTimersByTime(2000);
+    const after = { id: 5, windowId: 10, groupId: -1, openerTabId: 1, pendingUrl: 'https://app.test/after' };
+    tabById.set(5, after);
+    tabs.onCreated.emit(after);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(await isOwnedAgentTab(5)).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});

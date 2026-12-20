@@ -1,133 +1,212 @@
 {
-  "permissionLabel": {"message":"권한"},
-  "permissionLevel_read_only": {"message":"읽기 전용"},
-  "permissionLevel_ask_all": {"message":"모든 작업 묻기"},
-  "permissionLevel_ask_sensitive": {"message":"민감한 단계만 묻기"},
-  "permissionLevel_no_ask": {"message":"묻지 않음"},
-  "permissionTitle": {"message":"이 작업을 허용할까요?"},
-  "permissionAllow": {"message":"허용"},
-  "permissionCancel": {"message":"취소"},
-  "permissionRequest": {"message":"에이전트가 $three$에서 $two$$one$ 작업을 하려고 합니다.","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
-  "permissionSchedule": {"message":"민감한 단계를 포함해 레시피 “$one$”을 자동으로 실행하도록 허용할까요?","placeholders":{"one":{"content":"$1"}}},
-  "permissionAction_click": {"message":"클릭"},
-  "permissionAction_fill": {"message":"입력"},
-  "permissionAction_select": {"message":"옵션 선택"},
-  "permissionAction_choose": {"message":"옵션 고르기"},
-  "permissionAction_check": {"message":"확인란 변경"},
-  "permissionAction_press": {"message":"키 누르기"},
-  "permissionAction_drag": {"message":"드래그"},
-  "permissionAction_upload": {"message":"파일 업로드"},
-  "permissionAction_download": {"message":"다운로드"},
-  "permissionAction_goto": {"message":"페이지 열기"},
-  "permissionAction_back": {"message":"뒤로 가기"},
-  "permissionAction_forward": {"message":"앞으로 가기"},
-  "permissionAction_reload": {"message":"페이지 새로 고침"},
-  "permissionAction_read": {"message":"키 복사"},
-  "logOpen": { "message": "기록 보기" },
-  "logHeading": { "message": "활동 기록" },
-  "logDay": { "message": "날짜" },
-  "logReload": { "message": "새로 고침" },
-  "logTime": { "message": "시간" },
-  "logSite": { "message": "사이트" },
-  "logSummary": { "message": "수행한 작업" },
-  "logOutcome": { "message": "결과" },
-  "logPrevious": { "message": "이전" },
-  "logNext": { "message": "다음" },
-  "logLoading": { "message": "기록을 불러오는 중…" },
-  "logEmpty": { "message": "이 날짜에는 활동이 없습니다." },
-  "logSuccess": { "message": "성공" },
-  "logBefore": { "message": "작업 전" },
-  "logAfter": { "message": "작업 후" },
-  "logUnavailable": { "message": "기록을 열 수 없습니다." },
+  "permissionSite24h": {
+    "message": "이 사이트에서 24시간 허용"
+  },
+  "permissionSiteAlways": {
+    "message": "이 사이트에서 항상 허용"
+  },
+  "permissionSites": {
+    "message": "권한이 부여된 사이트"
+  },
+  "permissionPending": {
+    "message": "대기 중인 권한"
+  },
+  "permissionSiteNoExpiry": {
+    "message": "만료 없음"
+  },
+  "permissionSiteRemove": {
+    "message": "삭제"
+  },
+  "permissionAction_oauth": {
+    "message": "앱의 접근을 승인"
+  },
+  "permissionAction_sensitive_change": {
+    "message": "권한 또는 접근 설정을 변경"
+  },
+  "permissionAction_permanent_delete": {
+    "message": "영구적으로 삭제"
+  },
+  "permissionLabel": {
+    "message": "권한"
+  },
+  "profileLabel": {
+    "message": "이 프로필의 이름"
+  },
+  "profilePlaceholder": {
+    "message": "예: 업무"
+  },
+  "profileSaved": {
+    "message": "프로필을 저장했습니다."
+  },
+  "recipeDone": {
+    "message": "예약된 레시피가 완료되었습니다"
+  },
+  "recipeFailed": {
+    "message": "예약된 레시피가 완료되지 않았습니다"
+  },
+  "permissionLevel_read_only": {
+    "message": "읽기 전용"
+  },
+  "permissionLevel_ask_all": {
+    "message": "모든 작업 묻기"
+  },
+  "permissionLevel_ask_sensitive": {
+    "message": "민감한 단계만 묻기"
+  },
+  "permissionLevel_no_ask": {
+    "message": "묻지 않음"
+  },
+  "permissionTitle": {
+    "message": "이 작업을 허용할까요?"
+  },
+  "permissionAllow": {
+    "message": "허용"
+  },
+  "permissionCancel": {
+    "message": "취소"
+  },
+  "permissionRequest": {
+    "message": "에이전트가 $three$에서 $two$$one$ 작업을 하려고 합니다.",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      },
+      "three": {
+        "content": "$3"
+      }
+    }
+  },
+  "permissionBatch": {
+    "message": "에이전트가 $one$에서 다음 작업을 일괄 실행하려고 합니다: $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "permissionMore": {
+    "message": "외 $one$개",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionSchedule": {
+    "message": "민감한 단계를 포함해 레시피 “$one$”을 자동으로 실행하도록 허용할까요?",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionAction_click": {
+    "message": "클릭"
+  },
+  "permissionAction_fill": {
+    "message": "입력"
+  },
+  "permissionAction_select": {
+    "message": "옵션 선택"
+  },
+  "permissionAction_choose": {
+    "message": "옵션 고르기"
+  },
+  "permissionAction_check": {
+    "message": "확인란 변경"
+  },
+  "permissionAction_press": {
+    "message": "키 누르기"
+  },
+  "permissionAction_drag": {
+    "message": "드래그"
+  },
+  "permissionAction_upload": {
+    "message": "파일 업로드"
+  },
+  "permissionAction_download": {
+    "message": "다운로드"
+  },
+  "permissionAction_goto": {
+    "message": "페이지 열기"
+  },
+  "permissionAction_back": {
+    "message": "뒤로 가기"
+  },
+  "permissionAction_forward": {
+    "message": "앞으로 가기"
+  },
+  "permissionAction_reload": {
+    "message": "페이지 새로 고침"
+  },
+  "permissionAction_read": {
+    "message": "키 복사"
+  },
+  "logOpen": {
+    "message": "기록 보기"
+  },
+  "logHeading": {
+    "message": "활동 기록"
+  },
+  "logDay": {
+    "message": "날짜"
+  },
+  "logReload": {
+    "message": "새로 고침"
+  },
+  "logTime": {
+    "message": "시간"
+  },
+  "logSite": {
+    "message": "사이트"
+  },
+  "logSummary": {
+    "message": "수행한 작업"
+  },
+  "logOutcome": {
+    "message": "결과"
+  },
+  "logPrevious": {
+    "message": "이전"
+  },
+  "logNext": {
+    "message": "다음"
+  },
+  "logLoading": {
+    "message": "기록을 불러오는 중…"
+  },
+  "logEmpty": {
+    "message": "이 날짜에는 활동이 없습니다."
+  },
+  "logSuccess": {
+    "message": "성공"
+  },
+  "logBefore": {
+    "message": "작업 전"
+  },
+  "logAfter": {
+    "message": "작업 후"
+  },
+  "logUnavailable": {
+    "message": "기록을 열 수 없습니다."
+  },
   "languageTag": {
     "message": "ko"
   },
-  "actionSnapshot": {
-    "message": "페이지 읽기"
-  },
-  "actionClick": {
-    "message": "항목 클릭"
-  },
-  "actionFill": {
-    "message": "텍스트 입력"
-  },
-  "actionFillPii": {
-    "message": "개인정보 입력"
-  },
-  "actionScroll": {
-    "message": "페이지 스크롤"
-  },
-  "actionNavigate": {
-    "message": "주소 열기"
-  },
-  "actionPayment": {
-    "message": "결제하기"
-  },
-  "actionSend": {
-    "message": "보내기"
-  },
-  "actionOauth": {
-    "message": "계정 연결"
-  },
-  "actionSensitiveChange": {
-    "message": "중요한 변경 수행"
-  },
-  "actionNetworkSummary": {
-    "message": "연결 요약 보기"
-  },
   "cmdPanicStop": {
     "message": "지금 중지"
-  },
-  "cmdPinToPrompt": {
-    "message": "이 정보 사용"
-  },
-  "approvalTitle": {
-    "message": "이 작업을 허용할까요?"
-  },
-  "approve": {
-    "message": "승인"
-  },
-  "deny": {
-    "message": "거부"
-  },
-  "grant": {
-    "message": "이 탭에서 허용"
-  },
-  "site": {
-    "message": "사이트"
-  },
-  "action": {
-    "message": "작업"
-  },
-  "recipient": {
-    "message": "받는 사람"
-  },
-  "change": {
-    "message": "변경 내용"
-  },
-  "address": {
-    "message": "주소"
-  },
-  "amount": {
-    "message": "금액"
-  },
-  "statusActive": {
-    "message": "이 탭에서 세션 진행 중"
-  },
-  "statusRevoked": {
-    "message": "권한이 철회되었습니다. 다시 시작하려면 허용해야 합니다."
   },
   "statusIdle": {
     "message": "이 탭에 세션이 없습니다"
   },
   "statusDisconnected": {
     "message": "Browsen 연결이 끊어졌습니다"
-  },
-  "modeReadOnly": {
-    "message": "읽기 전용"
-  },
-  "modeInteractive": {
-    "message": "허용하면 세션이 끝나거나 권한을 철회하거나 권한이 만료될 때까지 어시스턴트가 이 탭에서 클릭하고 작업할 수 있습니다."
   },
   "shortcutUnassigned": {
     "message": "지정된 단축키 없음"
@@ -149,12 +228,6 @@
   },
   "firefoxDescription": {
     "message": "선택한 탭의 구조 요약을 컴퓨터의 Browsen과 공유합니다."
-  },
-  "handoverInstructions": {
-    "message": "직접 진행할 차례입니다. 이 단계를 완료한 뒤 계속을 누르세요."
-  },
-  "handoverContinue": {
-    "message": "계속"
   },
   "firefoxIntro": {
     "message": "이 탭의 주요 영역, 제목, 표, 목록 수와 연결 관련 기술 정보를 컴퓨터의 Browsen에 보냅니다."
@@ -179,6 +252,9 @@
   },
   "handoverTitle": {
     "message": "Browsen에 도움이 필요합니다"
+  },
+  "handoverUseNotification": {
+    "message": "Browsen 알림에서 응답하세요."
   },
   "handoverDone": {
     "message": "완료"
@@ -237,5 +313,23 @@
   },
   "firefoxTabUnavailable": {
     "message": "일반 웹 탭을 선택하고 요약을 공유하는 동안 열어 두세요."
+  },
+  "permissionAction_webmcp": {
+    "message": "사이트의 도구 사용"
+  },
+  "permissionAction_session_restore": {
+    "message": "저장된 세션 복원"
+  },
+  "viewerAccessLabel": {
+    "message": "Live viewer"
+  },
+  "viewerAccess_off": {
+    "message": "Off"
+  },
+  "viewerAccess_agent": {
+    "message": "Agent tabs only"
+  },
+  "viewerAccess_all": {
+    "message": "All tabs"
   }
 }

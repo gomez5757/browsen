@@ -95,3 +95,35 @@ it('caps frame rate, drops frames under backpressure and flushes sanitized batch
     clock.mockRestore();
   }
 });
+
+it('redacts provider keys recognisable by their prefix', () => {
+  for (const value of ['sk-proj-Abc123def456ghi789', 'sk-live-0123456789abcdef', 'ghp_1234567890abcdef1234567890abcdef1234',
+    'github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz', 'AKIAIOSFODNN7EXAMPLE', 'sk_live_51Habcdefghijklmn',
+    'xoxb-1234567890-abcdefghij', 'AIzaSyA1234567890abcdefghijklmnopqrstuv', 'npm_abcdefghijklmnopqrstuvwxyz0123456789']) {
+    expect(sanitizeOutput(`clave ${value} fin`), value).not.toContain(value);
+  }
+});
+
+it('hides OAuth and signed-link parameters inside URL-like text such as tab titles', () => {
+  const title = 'mock.test/authorize?client=app&state=48ec4203-d836-4b51&code=abc123&lang=es#sig=zz9';
+  const out = sanitizeOutput(title);
+  for (const secret of ['48ec4203-d836-4b51', 'abc123', 'zz9']) expect(out).not.toContain(secret);
+  expect(out).toContain('client=app');
+  expect(out).toContain('lang=es');
+  expect(sanitizeOutput('Order state: pending, code review done')).toBe('Order state: pending, code review done');
+  // Found by the tester on 2026-12-17: a title with a bare "state=" after a space kept the value.
+  for (const bare of ['Callback OAuth state=tok_ficticio_9911&code=cod_22', 'state=tok_ficticio_9911']) {
+    const shown = sanitizeOutput(bare);
+    expect(shown).not.toContain('tok_ficticio_9911');
+    expect(shown).not.toContain('cod_22');
+    expect(shown).toMatch(/^(?:Callback OAuth )?state=/);
+  }
+});
+
+// Found by the tester on 2026-12-17: an inline recipe id whose last UUID group was all digits came back as [REDACTED].
+it('keeps ids whose UUID groups are all digits but still hides a whole UUID used as a token', () => {
+  for (const id of ['inline-8c1d0e2f-1a2b-4c3d-8e9f-123456789012', 'p_12345678-1234-4234-8234-123456789012'])
+    expect(sanitizeOutput(`{"recipeId":"${id}"}`)).toBe(`{"recipeId":"${id}"}`);
+  expect(sanitizeOutput('token=8c1d0e2f-1a2b-4c3d-8e9f-123456789012')).not.toContain('123456789012');
+  expect(sanitizeOutput('Llamar al 612345678901')).not.toContain('612345678901');
+});

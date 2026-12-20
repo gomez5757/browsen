@@ -1,503 +1,254 @@
-import { callPage, clampNumber, domObject, evaluate, frameTree, interruptible, isolatedWorld, pageFunction, send, trackLoading, type TabSession } from './cdp-session.js';
+import { withoutGlow } from './activity-glow.js';
+import { all, b64Decode, b64Len, callPage, clampNumber, DOM_BOX, DOM_SCR, domObject, evaluate, fail, floor, frameTree, interruptible, isFin, isNum, isStr, isolatedWorld, jStr, layoutMetrics, max, min, pageCall, pageFunction, PG_SHOT, quiet, releaseGroup, round, send, sendNode, sendQ, trackLoading, urlOrigin, uuid, type TabSession } from './cdp-session.js';
+import { pageScript } from './page-scripts.js';
 import { findElement, listTabRefs, lookupRef, readPageTree, type FindQuery } from './page-tree.js';
-import { screenshotValueSource, secretNameSource } from './redact-sensitive.js';
+import { secretNameSource, screenshotValueSource } from './redact-sensitive.js';
+import { acquireScreencast, hasViewerScreencast } from './screencast-mux.js';
 import { redactUrl } from './urls.js';
 
 export interface ScreenshotOptions {
-  format?: 'webp' | 'png' | 'jpeg';
-  quality?: number;
-  fullPage?: boolean;
-  ref?: string;
-  find?: FindQuery;
-  maskSensitive?: boolean;
-  annotate?: boolean;
-  maxWidth?: number;
+  format?: 'webp' | 'png' | 'jpeg'; quality?: number; fullPage?: boolean; maxWidth?: number;
+  ref?: string; find?: FindQuery; maskSensitive?: boolean; annotate?: boolean;
+  region?: { x: number; y: number; width: number; height: number }; trim?: boolean;
 }
-
 export interface ScreenshotResult {
-  url: string;
-  mimeType: 'image/webp' | 'image/png' | 'image/jpeg';
-  data: string;
-  bytes: number;
-  maskedCount: number;
-  annotatedCount?: number;
-  clipped?: boolean;
-  downgraded?: boolean;
-  trimmed?: boolean;
+  url: string; mimeType: string; data: string; bytes: number; maskedCount: number;
+  annotatedCount?: number; clipped?: true; downgraded?: true; trimmed?: true;
+  scale?: number; offset?: { x: number; y: number };
+}
+export type Decorations = { attribute: string; mask: boolean; refs: string[]; closedCount?: number; maxWidth?: number };
+export type DecoratedPage = { count: number; annotatedCount: number; url: string; vw?: number; vh?: number; sx?: number; sy?: number; dpr?: number };
+type Clip = { x: number; y: number; width: number; height: number; scale: number };
+type Layout = { cssContentSize: { x: number; y: number; width: number; height: number }; cssVisualViewport: { pageX: number; pageY: number } };
+type Rect = { x: number; y: number; width: number; height: number };
+
+const MAX_BASE64 = 700_000, MAX_FULLPAGE_AREA = 16_000_000, TRIM_TOL = 24, TRIM_PAD = 8, TRIM_MAX = 0.8;
+const toB64 = (Uint8Array.prototype as unknown as { toBase64?: () => string }).toBase64;
+function bytesToB64(b: Uint8Array): string {
+  if (toB64) return toB64.call(b);
+  let bin = '';
+  for (let i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode(...b.subarray(i, i + 0x8000));
+  return btoa(bin);
 }
 
-type Format = NonNullable<ScreenshotOptions['format']>;
-type Rect = { x: number; y: number; width: number; height: number };
-type Clip = Rect & { scale: number };
-type Layout = { cssContentSize: Rect; cssVisualViewport: { pageX: number; pageY: number } };
-type Decorations = { attribute: string; mask: boolean; refs: string[]; closedCount?: number; maxWidth?: number };
-type DecoratedPage = { count: number; annotatedCount: number; url: string; vw?: number; vh?: number; sx?: number; sy?: number; dpr?: number };
-const MAX_BASE64 = 700_000;
-const VIEW_EXPRESSION = '({ url: location.href, vw: document.documentElement.clientWidth, vh: document.documentElement.clientHeight, '
-  + 'sx: scrollX, sy: scrollY, dpr: devicePixelRatio })';
-const MAX_FULLPAGE_AREA = 16_000_000;
-const TRIM_TOLERANCE = 24;
-const TRIM_PADDING = 8;
-const TRIM_MAX_AREA = 0.8;
-
-/**
- * Pixel box around everything that differs from the top-left background colour, padded.
- * Undefined for a uniform image or when trimming would keep more than 80% of the area.
- */
 export function contentBounds(rgba: ArrayLike<number>, width: number, height: number): Rect | undefined {
-  if (width < 1 || height < 1 || rgba.length < width * height * 4) return undefined;
-  const r = rgba[0]!, g = rgba[1]!, b = rgba[2]!;
-  let left = width, top = height, right = -1, bottom = -1;
-  for (let y = 0, i = 0; y < height; y++) {
-    for (let x = 0; x < width; x++, i += 4) {
-      if (Math.abs(rgba[i]! - r) <= TRIM_TOLERANCE && Math.abs(rgba[i + 1]! - g) <= TRIM_TOLERANCE
-        && Math.abs(rgba[i + 2]! - b) <= TRIM_TOLERANCE) continue;
-      if (x < left) left = x;
-      if (x > right) right = x;
-      if (y < top) top = y;
-      bottom = y;
+  const total = width * height;
+  if (width < 1 || height < 1 || rgba.length < total * 4) return;
+  const r0 = rgba[0]! - TRIM_TOL, g0 = rgba[1]! - TRIM_TOL, b0 = rgba[2]! - TRIM_TOL, span = TRIM_TOL * 2;
+  const a = ArrayBuffer.isView(rgba) && (rgba instanceof Uint8Array || rgba instanceof Uint8ClampedArray) && !(rgba.byteOffset & 3)
+    ? new Int32Array(rgba.buffer, rgba.byteOffset, total)
+    : new Int32Array(new Uint8Array(rgba).buffer, 0, total);
+  const bg = a[0]!, maxArea = TRIM_MAX * total;
+  const hit = (p: number) => (((p & 255) - r0) >>> 0) > span || ((((p >>> 8) & 255) - g0) >>> 0) > span || ((((p >>> 16) & 255) - b0) >>> 0) > span;
+  const fwd = (i: number, end: number) => {
+    while (i + 3 < end && ((a[i]! ^ bg) | (a[i + 1]! ^ bg) | (a[i + 2]! ^ bg) | (a[i + 3]! ^ bg)) === 0) i += 4;
+    while (i < end) { const p = a[i]!; if (p !== bg && hit(p)) return i; i++; }
+    return -1;
+  };
+  const bwd = (i: number, lo: number) => {
+    while (i - 3 >= lo && ((a[i]! ^ bg) | (a[i - 1]! ^ bg) | (a[i - 2]! ^ bg) | (a[i - 3]! ^ bg)) === 0) i -= 4;
+    while (i >= lo) { const p = a[i]!; if (p !== bg && hit(p)) return i; i--; }
+    return -1;
+  };
+  const fi = fwd(0, total);
+  if (fi < 0) return;
+  let top = (fi / width) | 0, left = fi - top * width, right = left;
+  const bj = bwd(total - 1, top * width);
+  const bottom = (bj / width) | 0, bx = bj - bottom * width;
+  if (bx < left) left = bx;
+  if (bx > right) right = bx;
+  const boxH = min(height, bottom + 1 + TRIM_PAD) - max(0, top - TRIM_PAD);
+  if (left > TRIM_PAD) {
+    for (let y = top; y <= bottom; y++) {
+      const row = y * width, k = fwd(row, row + left);
+      if (k >= 0 && (left = k - row) <= TRIM_PAD) break;
     }
   }
-  if (right < 0) return undefined;
-  left = Math.max(0, left - TRIM_PADDING);
-  top = Math.max(0, top - TRIM_PADDING);
-  const box = { x: left, y: top, width: Math.min(width, right + 1 + TRIM_PADDING) - left,
-    height: Math.min(height, bottom + 1 + TRIM_PADDING) - top };
-  return box.width * box.height > TRIM_MAX_AREA * width * height ? undefined : box;
+  const rightStop = width - 1 - TRIM_PAD;
+  if (right < rightStop) {
+    const padLeft = max(0, left - TRIM_PAD);
+    for (let y = top; y <= bottom; y++) {
+      const row = y * width, k = bwd(row + width - 1, row + right + 1);
+      if (k >= 0) {
+        right = k - row;
+        if (right >= rightStop || (min(width, right + 1 + TRIM_PAD) - padLeft) * boxH > maxArea) break;
+      }
+    }
+  }
+  left = max(0, left - TRIM_PAD);
+  top = max(0, top - TRIM_PAD);
+  const box = { x: left, y: top, width: min(width, right + 1 + TRIM_PAD) - left, height: min(height, bottom + 1 + TRIM_PAD) - top };
+  return box.width * box.height > maxArea ? undefined : box;
 }
 
-/** Crops blank margins from an encoded image. Undefined when the browser cannot decode or re-encode it, or nothing is trimmed. */
-async function trimImage(base64: string, mimeType: string, quality: number): Promise<string | undefined> {
-  if (typeof createImageBitmap !== 'function' || typeof OffscreenCanvas !== 'function') return undefined;
-  const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(base64), char => char.charCodeAt(0))], { type: mimeType }));
+async function trimImage(base64: string, mimeType: string, quality: number): Promise<{ data: string; x: number; y: number } | undefined> {
+  if (!globalThis.createImageBitmap || !globalThis.OffscreenCanvas) return;
+  const bmp = await createImageBitmap(new Blob([b64Decode(base64)], { type: mimeType }));
   try {
-    const { width, height } = bitmap;
-    const full = new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true });
-    if (!full) return undefined;
-    full.drawImage(bitmap, 0, 0);
+    const { width, height } = bmp, full = new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true });
+    if (!full) return;
+    full.drawImage(bmp, 0, 0);
     const box = contentBounds(full.getImageData(0, 0, width, height).data, width, height);
-    if (!box) return undefined;
-    const canvas = new OffscreenCanvas(box.width, box.height);
-    const context = canvas.getContext('2d');
-    if (!context) return undefined;
-    context.drawImage(bitmap, box.x, box.y, box.width, box.height, 0, 0, box.width, box.height);
-    // Re-encode near-losslessly so the crop does not add a second round of compression artefacts.
-    const blob = await canvas.convertToBlob({ type: mimeType, ...(mimeType === 'image/png' ? {} : { quality: Math.max(quality, 90) / 100 }) });
-    if (blob.type !== mimeType) return undefined;
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    let binary = '';
-    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    return btoa(binary);
-  } finally {
-    bitmap.close();
-  }
+    if (!box) return;
+    const canvas = new OffscreenCanvas(box.width, box.height), ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(bmp, box.x, box.y, box.width, box.height, 0, 0, box.width, box.height);
+    const blob = await canvas.convertToBlob({ type: mimeType, ...(mimeType !== 'image/png' && { quality: max(quality, 90) / 100 }) });
+    return blob.type === mimeType ? { data: bytesToB64(new Uint8Array(await blob.arrayBuffer())), x: box.x, y: box.y } : undefined;
+  } finally { bmp.close(); }
 }
 
 interface DocumentNode {
-  backendNodeId: number;
-  shadowRootType?: string;
-  children?: DocumentNode[];
-  shadowRoots?: DocumentNode[];
-  contentDocument?: DocumentNode;
+  backendNodeId: number; shadowRootType?: string; children?: DocumentNode[];
+  shadowRoots?: DocumentNode[]; contentDocument?: DocumentNode; documentURL?: string;
 }
 
 function closedHosts(root?: DocumentNode): number[] {
-  const hosts: number[] = [];
-  const pending = root ? [root] : [];
+  const hosts: number[] = [], pending = root ? [root] : [], origin = urlOrigin(root?.documentURL);
   while (pending.length) {
-    const node = pending.pop()!;
-    if (node.shadowRoots?.some(shadow => shadow.shadowRootType === 'closed')) hosts.push(node.backendNodeId);
-    for (const child of node.children ?? []) pending.push(child);
-    for (const shadow of node.shadowRoots ?? []) pending.push(shadow);
-    if (node.contentDocument) pending.push(node.contentDocument);
+    const n = pending.pop()!;
+    if (n.shadowRoots?.some(s => s.shadowRootType === 'closed')) hosts.push(n.backendNodeId);
+    if (n.children) pending.push(...n.children);
+    if (n.shadowRoots) pending.push(...n.shadowRoots);
+    const d = n.contentDocument;
+    if (d && (/^about:/.test(d.documentURL ?? '') || urlOrigin(d.documentURL) === origin)) pending.push(d);
   }
   return hosts;
 }
 
-// Serialized into the isolated world. Keep all page-side state inside this function.
-function decoratePage(
-  isSecret: (name: string) => boolean, privateValue: (value: string) => boolean,
-  { attribute: mark, mask, refs, closedCount = 0, maxWidth }: Decorations, ...nodes: Node[]
-): DecoratedPage {
-  const world = globalThis as unknown as Record<string, () => string | null>;
-  const undo: (() => void)[] = [];
-  const frames: [HTMLIFrameElement, Document, string | undefined][] = [];
-  let count = 0;
-  function restore() {
-    clearTimeout(timer);
-    removeEventListener('pagehide', restore);
-    delete world[mark];
-    for (let i = undo.length - 1; i >= 0; i--) undo[i]!();
-    if (frames.some(([el, doc, href]) => !el.isConnected || el.contentDocument !== doc || doc.location?.href !== href)) return null;
-    return location.href;
-  }
-  const timer = setTimeout(restore, 60_000);
-  world[mark] = restore;
-  addEventListener('pagehide', restore, { once: true });
-
-  const fields = ['name', 'id', 'autocomplete', 'aria-label', 'placeholder', 'title'];
-  const password = 'input[type="password" i]';
-  const attr = (el: Element, name: string) => el.getAttribute(name) ?? '';
-  function sensitive(value: string): boolean {
-    return isSecret(value) || privateValue(value);
-  }
-  function named(el: Element): boolean {
-    return fields.some(field => sensitive(attr(el, field)))
-      || Array.from((el as HTMLInputElement).labels ?? []).some(label => sensitive(label.textContent ?? ''))
-      || attr(el, 'aria-labelledby').split(/\s+/).some(id =>
-        !!id && sensitive((el.getRootNode() as Document | ShadowRoot).getElementById(id)?.textContent ?? ''));
-  }
-  const important = (...rules: string[]) => rules.join('!important;') + '!important';
-
-  function setHidden(el: Element, prop: string, hidden: string) {
-    const inline = (el as HTMLElement | SVGElement).style;
-    const hadStyle = el.hasAttribute('style');
-    for (const [name, value] of [['transition-property', 'none'], [prop, hidden]] as const) {
-      const prev = inline.getPropertyValue(name);
-      const priority = inline.getPropertyPriority(name);
-      undo.push(() => {
-        if (prev) inline.setProperty(name, prev, priority);
-        else inline.removeProperty(name);
-        if (!hadStyle && !inline.length) el.removeAttribute('style');
-      });
-      inline.setProperty(name, value, 'important');
-    }
-    if (getComputedStyle(el).getPropertyValue(prop) !== hidden) throw new Error('SCREENSHOT_MASK_FAILED');
-  }
-
-  function visit(root: Document | ShadowRoot) {
-    const doc = root.ownerDocument ?? root as Document;
-    let sheet: HTMLStyleElement | undefined;
-    const masked: Element[] = [];
-    for (const el of root.querySelectorAll('*')) {
-      if (el.shadowRoot) visit(el.shadowRoot);
-      let maskFrame = false;
-      if (el.isConnected && el.matches('iframe,frame')) {
-        const frame = el as HTMLIFrameElement;
-        let child: Document | null = null;
-        try { child = frame.contentDocument; } catch { maskFrame = true; }
-        if (child?.documentElement) {
-          frames.push([frame, child, child.location?.href]);
-          visit(child);
-        }
-        else if (!maskFrame) {
-          const { width, height } = el.getBoundingClientRect();
-          maskFrame = el.hasAttribute('src') || (width > 0 && height > 0);
-        }
-      }
-      const input = el.matches('input,textarea');
-      const editable = el.matches('[contenteditable=""],[contenteditable="true" i],[contenteditable="plaintext-only" i]');
-      const leaf = !el.childElementCount && !el.matches('script,style,title');
-      const image = el.matches('img,svg') && ['alt', 'aria-label', 'title', 'src'].some(name => sensitive(attr(el, name)));
-      const canvas = el.matches('canvas') && (() => {
-        const { width, height } = el.getBoundingClientRect();
-        const css = getComputedStyle(el);
-        return width > 0 && height > 0 && css.visibility === 'visible' && Number(css.opacity) > 0;
-      })();
-      if (!maskFrame && !image && !canvas && !el.matches(password) && !((input || editable) && named(el))) {
-        const value = input ? (el as HTMLInputElement | HTMLTextAreaElement).value
-          : editable || leaf || el.matches('td,th,[role="cell"],[role="gridcell"]') ? el.textContent ?? '' : '';
-        if (!value || !privateValue(value)) continue;
-      }
-      if (!sheet) {
-        const style = sheet = doc.createElement('style');
-        style.textContent = `[${mark}]{${important('transition-property:none', 'opacity:0', 'visibility:hidden')}}`;
-        undo.push(() => style.remove());
-        ('documentElement' in root ? root.head ?? root.documentElement : root).append(style);
-      }
-      const prev = el.getAttribute(mark);
-      undo.push(() => prev === null ? el.removeAttribute(mark) : el.setAttribute(mark, prev));
-      el.setAttribute(mark, '');
-      masked.push(el);
-    }
-
-    // CSP or an existing important declaration can prevent the temporary rule from taking effect.
-    for (const el of masked) {
-      const css = getComputedStyle(el);
-      const contents = css.display === 'contents';
-      const prop = contents ? 'visibility' : 'opacity';
-      const hidden = contents ? 'hidden' : '0';
-      if (css.getPropertyValue(prop) === hidden) continue;
-      setHidden(el, prop, hidden);
-    }
-    count += masked.length;
-  }
-
-  function annotatable(el: Element): boolean {
-    if (!el.isConnected || el.ownerDocument !== document) return false;
-    for (let node: Element | null = el; node; node = node.parentElement ?? (node.getRootNode() as ShadowRoot).host ?? null) {
-      if (node.getAttributeNames().some(name => name.startsWith('data-browsen-mask-')) || named(node)
-        || node.matches(password)) return false;
-    }
-    const text = el.textContent ?? '';
-    const { value } = el as HTMLInputElement;
-    if (sensitive(text) || (typeof value === 'string' && privateValue(value)) || privateValue(attr(el, 'href'))) return false;
-    const { visibility } = getComputedStyle(el);
-    return visibility !== 'hidden' && visibility !== 'collapse';
-  }
-
-  const vw = Number(document.documentElement?.clientWidth || (typeof innerWidth === 'number' ? innerWidth : 0)) || 0;
-  const vh = Number(document.documentElement?.clientHeight || (typeof innerHeight === 'number' ? innerHeight : 0)) || 0;
-  const sx = typeof scrollX === 'number' ? scrollX : 0;
-  const sy = typeof scrollY === 'number' ? scrollY : 0;
-  const dpr = typeof devicePixelRatio === 'number' && Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1;
-
-  function annotate(): number {
-    if (!nodes.length) return 0;
-    const overlay = document.createElement('div');
-    overlay.setAttribute('aria-hidden', 'true');
-    const absolute = important('all:initial', 'position:absolute', 'pointer-events:none') + ';';
-    overlay.style.cssText = absolute + important(
-      'left:0', 'top:0', 'width:0', 'height:0', 'z-index:2147483647',
-    );
-    const badges = overlay.attachShadow({ mode: 'closed' });
-    undo.push(() => overlay.remove());
-    document.documentElement.append(overlay);
-    const origin = overlay.getBoundingClientRect();
-    const fontPx = maxWidth && vw > maxWidth ? Math.min(22, Math.max(11, Math.round(11 * vw / maxWidth))) : 11;
-
-    let annotated = 0;
-    for (const [index, node] of nodes.entries()) {
-      const ref = refs[index];
-      if (!ref || !/^e\d+$/.test(ref) || node.nodeType !== 1 || !annotatable(node as Element)) continue;
-      const { left, top, width, height } = (node as Element).getBoundingClientRect();
-      if (width <= 0 || height <= 0) continue;
-      const badge = document.createElement('span');
-      badge.style.cssText = absolute + important(
-        'padding:1px 3px', 'border-radius:3px', 'color:white', 'background:#143d9c',
-        `font: bold ${fontPx}px/1.3 monospace`, 'white-space:nowrap', `left:${left - origin.left}px`, `top:${top - origin.top}px`,
-      );
-      badge.textContent = ref;
-      badges.append(badge);
-      annotated++;
-    }
-    if (!annotated) overlay.remove();
-    return annotated;
-  }
-
-  try {
-    if (mask) visit(document);
-    for (const node of nodes.splice(refs.length, closedCount)) {
-      if (node.nodeType !== 1 || !node.isConnected) throw new Error('SCREENSHOT_MASK_FAILED');
-      const el = node as Element;
-      if (getComputedStyle(el).display === 'contents') setHidden(el, 'display', 'none');
-      else setHidden(el, 'opacity', '0');
-      const previous = el.getAttribute(mark);
-      undo.push(() => previous === null ? el.removeAttribute(mark) : el.setAttribute(mark, previous));
-      el.setAttribute(mark, '');
-      count++;
-    }
-    return { count, annotatedCount: annotate(), url: location.href, ...(vw > 0 && vh > 0 ? { vw, vh, sx, sy, dpr } : {}) };
-  } catch (error) {
-    restore();
-    throw error;
-  }
-}
-const DECORATE_FN = pageFunction(decoratePage, secretNameSource(), screenshotValueSource());
-
-/**
- * Chrome on Windows stops painting a background tab whose window is covered, so a capture waits forever for a frame.
- * A tiny screencast keeps the tab painting for the length of the capture without activating anything.
- */
-async function whilePainting<T>(root: TabSession['root'], work: () => Promise<T>): Promise<T> {
-  const ack = (source: chrome.debugger.DebuggerSession, method: string, params?: object) => {
-    if (method !== 'Page.screencastFrame' || source.tabId !== root.tabId || source.sessionId) return;
-    void send(root, 'Page.screencastFrameAck', { sessionId: (params as { sessionId?: number }).sessionId }).catch(() => undefined);
-  };
-  chrome.debugger.onEvent.addListener(ack);
-  try {
-    await send(root, 'Page.startScreencast', { format: 'jpeg', quality: 10, maxWidth: 32, maxHeight: 32 }).catch(() => undefined);
-    return await work();
-  } finally {
-    await send(root, 'Page.stopScreencast').catch(() => undefined);
-    chrome.debugger.onEvent.removeListener(ack);
+export async function whilePainting<T>(root: TabSession['root'], work: () => Promise<T>): Promise<T> {
+  const rel = await quiet(acquireScreencast(root, { id: 'painter', maxWidth: 32, maxHeight: 32, quality: 10, autoAck: true }));
+  try { return await work(); } finally {
+    if (rel) await rel();
+    else if (root.tabId === undefined || !hasViewerScreencast(root.tabId)) await sendQ(root, 'Page.stopScreencast');
   }
 }
 
-function frameSignature(tree: Awaited<ReturnType<typeof frameTree>>): string {
-  return tree.childFrames?.map(child => {
-    const { id, loaderId } = child.frame as { id: string; loaderId?: string };
-    return id + ':' + loaderId + ',' + frameSignature(child);
-  }).join('') ?? '';
-}
+const frameSignature = (tree: Awaited<ReturnType<typeof frameTree>>): string =>
+  tree.childFrames?.map(c => `${c.frame.id}:${c.frame.loaderId},${frameSignature(c)}`).join('') ?? '';
 
 async function elementClip(session: TabSession, ref: string): Promise<Clip> {
-  const element = lookupRef(session.tabId, ref);
-  if (element.frameKey !== '') throw new Error('CROSS_ORIGIN_CLIP_UNSUPPORTED');
-  const target = session.root;
-  const params = { backendNodeId: element.backendNodeId };
-  const invisible = () => new Error('ELEMENT_NOT_VISIBLE');
+  const el = lookupRef(session.tabId, ref);
+  if (el.frameKey) fail('CROSS_ORIGIN_CLIP_UNSUPPORTED');
+  const target = session.root, id = el.backendNodeId, inv = (): never => fail('ELEMENT_NOT_VISIBLE');
   let quad: number[] | undefined;
   try {
-    await send(target, 'DOM.scrollIntoViewIfNeeded', params);
+    await sendNode(target, DOM_SCR, id);
     session.check();
-    const { model } = await send<{ model?: { border: number[] } }>(target, 'DOM.getBoxModel', params);
-    quad = model?.border;
-  } catch {
-    session.check();
-    throw invisible();
-  }
-  if (quad?.length !== 8 || !quad.every(Number.isFinite)) throw invisible();
-  const xs = quad.filter((_, index) => index % 2 === 0);
-  const ys = quad.filter((_, index) => index % 2 === 1);
-  const x = Math.min(...xs), y = Math.min(...ys);
-  const width = Math.max(...xs) - x, height = Math.max(...ys) - y;
-  if (width <= 0 || height <= 0) throw invisible();
+    quad = (await sendNode<{ model?: { border: number[] } }>(target, DOM_BOX, id)).model?.border;
+  } catch { session.check(); inv(); }
+  if (quad?.length !== 8 || !quad.every(isFin)) inv();
+  const [x0, y0, x1, y1, x2, y2, x3, y3] = quad as [number, number, number, number, number, number, number, number];
+  const x = min(x0, x1, x2, x3), y = min(y0, y1, y2, y3), width = max(x0, x1, x2, x3) - x, height = max(y0, y1, y2, y3) - y;
+  if (width <= 0 || height <= 0) inv();
   session.check();
-  // The box is viewport-relative; the screenshot clip is document-relative.
-  const { cssVisualViewport: { pageX, pageY } } = await send<Layout>(target, 'Page.getLayoutMetrics');
+  const { cssVisualViewport: { pageX, pageY } } = await layoutMetrics<Layout>(target);
   return { x: x + pageX, y: y + pageY, width, height, scale: 1 };
 }
 
 export async function captureTabScreenshot(session: TabSession, options: ScreenshotOptions = {}): Promise<ScreenshotResult> {
   session.check();
   const { root, tabId, signal } = session;
-  const frameId = await interruptible(signal, () => trackLoading(session));
-  const navSeq = session.navSeq;
-  const changed = () => { throw new Error('DOCUMENT_CHANGED'); };
-  function checkDocument() {
-    session.check();
-    if (session.navSeq !== navSeq) changed();
-  }
-  async function run<T>(work: () => Promise<T>): Promise<T> {
-    checkDocument();
-    const result = await interruptible(signal, work);
-    checkDocument();
-    return result;
-  }
-  const { find } = options;
+  const frameId = await interruptible(signal, () => trackLoading(session)), navSeq = session.navSeq;
+  const changed = (): never => fail('DOCUMENT_CHANGED'), maskFail = (): never => fail('SCREENSHOT_MASK_FAILED');
+  const checkDoc = () => { session.check(); if (session.navSeq !== navSeq) changed(); };
+  const run = async <T>(work: () => Promise<T>) => { checkDoc(); const r = await interruptible(signal, work); checkDoc(); return r; };
+
+  const { find, region } = options;
   const ref = options.ref ?? (find && await run(() => findElement(session, find)));
-  let clip: Clip | undefined;
-  let clipped = ref !== undefined;
+  let clip: Clip | undefined, clipped = ref !== undefined;
   if (ref !== undefined) clip = await run(() => elementClip(session, ref));
   else if (options.fullPage) {
-    const { cssContentSize } = await run(() => send<Layout>(root, 'Page.getLayoutMetrics'));
-    const width = Math.min(cssContentSize.width, MAX_FULLPAGE_AREA);
-    const height = Math.min(cssContentSize.height, Math.max(1, Math.floor(MAX_FULLPAGE_AREA / Math.max(1, width))));
-    clipped = width < cssContentSize.width || height < cssContentSize.height;
-    clip = { ...cssContentSize, width, height, scale: 1 };
+    const { cssContentSize: c } = await run(() => layoutMetrics<Layout>(root));
+    const width = min(c.width, MAX_FULLPAGE_AREA), height = min(c.height, max(1, floor(MAX_FULLPAGE_AREA / max(1, width))));
+    clipped = width < c.width || height < c.height;
+    clip = { ...c, width, height, scale: 1 };
   }
-  const mask = options.maskSensitive !== false;
-  const annotate = options.annotate === true;
-  const rawMaxWidth = options.maxWidth;
-  const maxWidth = rawMaxWidth === 0 ? 0
-    : typeof rawMaxWidth === 'number' && Number.isFinite(rawMaxWidth) ? clampNumber(Math.round(rawMaxWidth), 320, 4096) : 800;
-  let beyondViewport = clip !== undefined;
-  const attribute = mask || annotate ? `data-browsen-mask-${crypto.randomUUID()}` : undefined;
+  if (region && (ref !== undefined || options.fullPage || ![region.x, region.y, region.width, region.height].every(isFin))) fail('INVALID_REGION');
+  const mask = options.maskSensitive !== false, annotate = options.annotate === true, rawMax = options.maxWidth;
+  const maxWidth = rawMax === 0 ? 0 : isNum(rawMax) && isFin(rawMax) ? clampNumber(round(rawMax), 320, 4096) : 800;
+  const beyondViewport = clip !== undefined, attribute = mask || annotate ? `data-browsen-mask-${uuid()}` : undefined;
   let nodeRefs = annotate ? listTabRefs(tabId) : [];
-  if (annotate && !nodeRefs.length) {
-    await run(() => readPageTree(session, 20_000));
-    nodeRefs = listTabRefs(tabId);
-  }
-  let world: number | undefined;
-  let objectGroup: string | undefined;
-  let url: unknown;
-  let format = options.format ?? 'webp';
-  let maskedCount = 0;
-  let annotatedCount = 0;
-  let data = '';
-  let downgraded = false;
-  let trimmed = false;
-  let view: Partial<DecoratedPage> | undefined;
-  let used = 75;
+  if (annotate && !nodeRefs.length) { await run(() => readPageTree(session, 20_000)); nodeRefs = listTabRefs(tabId); }
 
-  const signature = async () => frameSignature(await run(() => frameTree(root)));
-  const before = attribute ? await signature() : undefined;
-  async function checkFrames() {
-    if (before !== undefined && before !== await signature()) changed();
-  }
-  async function capture(quality: number): Promise<string> {
+  let world: number | undefined, objectGroup: string | undefined, url: unknown;
+  let format = options.format ?? 'webp', maskedCount = 0, annotatedCount = 0, data = '', downgraded = false, trimmed = false;
+  let view: Partial<DecoratedPage> | undefined, used = 75, at: { x: number; y: number } | undefined;
+
+  const sig = async () => frameSignature(await run(() => frameTree(root)));
+  const before = attribute ? await sig() : undefined;
+  const checkFrames = async () => { if (before !== undefined && before !== await sig()) changed(); };
+  const capture = async (quality: number) => {
     await checkFrames();
-    const result = await run(() =>
-      send<{ data: string }>(root, 'Page.captureScreenshot', {
-        format, fromSurface: true, ...(format === 'png' ? {} : { quality }),
-        ...(clip ? { clip, ...(beyondViewport ? { captureBeyondViewport: true } : {}) } : {}),
-      }));
+    const res = await run(() => withoutGlow(root.tabId!, () => send<{ data: string }>(root, PG_SHOT, {
+      format, fromSurface: true, ...(format !== 'png' && { quality }), ...(clip && { clip, ...(beyondViewport && { captureBeyondViewport: true }) }),
+    })));
     await checkFrames();
-    return result.data;
-  }
+    return res.data;
+  };
 
   try {
     if (attribute) {
       world = await run(() => isolatedWorld(root, frameId));
-      if (!world) throw new Error('SCREENSHOT_MASK_FAILED');
-      const candidates = nodeRefs.filter(ref => !ref.frameKey && (!ref.frameId || ref.frameId === frameId)).slice(0, 60);
-      const hosts = mask ? closedHosts((await run(() =>
-        send<{ root?: DocumentNode } | undefined>(root, 'DOM.getDocument', { depth: -1, pierce: true })
-          .catch(() => { throw new Error('SCREENSHOT_MASK_FAILED'); })
-      ))?.root) : [];
-      if (candidates.length || hosts.length) objectGroup = attribute;
-      const resolved = await run(() => Promise.all(candidates.map(async ({ ref, backendNodeId }) => {
-        const objectId = await domObject(root, backendNodeId, world!, objectGroup).catch(() => undefined);
-        if (objectId) return { ref, objectId };
-      })));
-      const nodes = resolved.filter(node => node !== undefined);
-      const closed = await run(() => Promise.all(hosts.map(async backendNodeId => {
-        const objectId = await domObject(root, backendNodeId, world!, objectGroup).catch(() => undefined);
-        if (!objectId) throw new Error('SCREENSHOT_MASK_FAILED');
-        return { objectId };
-      })));
-      const config: Decorations = { attribute, mask, refs: nodes.map(node => node.ref),
-        ...(closed.length ? { closedCount: closed.length } : {}),
-        ...(!clip && maxWidth > 0 ? { maxWidth } : {}) };
-      const { result } = await run(() => callPage<DecoratedPage>(root, { executionContextId: world! }, DECORATE_FN,
-        [{ value: config }, ...nodes.map(({ objectId }) => ({ objectId })), ...closed]));
-      const decorated = result?.value;
-      if (typeof decorated?.url !== 'string') throw new Error('SCREENSHOT_MASK_FAILED');
-      maskedCount = decorated.count;
-      annotatedCount = decorated.annotatedCount;
-      url = decorated.url;
-      view = decorated;
+      if (!world) maskFail();
+      const cands = nodeRefs.filter(r => !r.frameKey && (!r.frameId || r.frameId === frameId)).slice(0, 60);
+      const hosts = mask ? closedHosts((await run(() => send<{ root?: DocumentNode }>(root, 'DOM.getDocument', { depth: -1, pierce: true }).catch(maskFail)))?.root) : [];
+      if (cands.length || hosts.length) objectGroup = attribute;
+      const resObj = (id: number) => quiet(domObject(root, id, world!, objectGroup));
+      const nodes = (await run(() => all(cands.map(async ({ ref, backendNodeId }) => { const objectId = await resObj(backendNodeId); return objectId ? { ref, objectId } : undefined; })))).filter(n => !!n);
+      const closed = await run(() => all(hosts.map(async id => ({ objectId: await resObj(id) || maskFail() }))));
+      const config: Decorations = { attribute, mask, refs: nodes.map(n => n.ref), ...(closed.length && { closedCount: closed.length }), ...(!clip && !region && maxWidth > 0 && { maxWidth }) };
+      const decorate = pageFunction(await pageScript(1), '1', secretNameSource(), screenshotValueSource());
+      const { result } = await run(() => callPage<DecoratedPage>(root, { executionContextId: world! }, decorate, [{ value: config }, ...nodes.map(({ objectId }) => ({ objectId })), ...closed]));
+      const dec = result?.value;
+      if (!dec || !isStr(dec.url)) return maskFail();
+      maskedCount = dec.count; annotatedCount = dec.annotatedCount; url = dec.url; view = dec;
     } else {
-      view = await run(() => evaluate(root, VIEW_EXPRESSION)) as DecoratedPage | undefined;
+      view = await run(async () => evaluate(root, pageCall(await pageScript(0), 0))) as DecoratedPage | undefined;
       url = view?.url;
     }
-    // Viewport captures honour maxWidth with or without masking, counting devicePixelRatio.
-    const pxWidth = (view?.vw ?? 0) * (view?.dpr ?? 1);
-    if (!clip && maxWidth > 0 && view?.vw && view.vh && pxWidth > maxWidth) {
-      clip = { x: view.sx ?? 0, y: view.sy ?? 0, width: view.vw, height: view.vh, scale: maxWidth / pxWidth };
+    const { vw = 0, vh = 0, sx = 0, sy = 0, dpr = 1 } = view ?? {}, pxWidth = vw * dpr;
+    if (region && vw && vh) {
+      if (region.x >= vw || region.y >= vh || region.x + region.width <= 0 || region.y + region.height <= 0) {
+        fail('REGION_OUTSIDE_VIEWPORT', { viewport: { width: vw, height: vh } });
+      }
+      const x = clampNumber(region.x, 0, vw - 1), y = clampNumber(region.y, 0, vh - 1);
+      at = { x, y };
+      clip = { x: x + sx, y: y + sy, width: clampNumber(region.width, 1, vw - x), height: clampNumber(region.height, 1, vh - y), scale: 1 };
+    } else if (!clip && maxWidth > 0 && vw && vh && pxWidth > maxWidth) {
+      clip = { x: sx, y: sy, width: vw, height: vh, scale: maxWidth / pxWidth };
     }
-    const quality = Math.round(options.quality ?? 75);
+    const q = round(options.quality ?? 75);
     await whilePainting(root, async () => {
-      for (const attempt of [Number.isNaN(quality) ? 75 : clampNumber(quality, 10, 100), 55, 30]) {
+      for (const attempt of [isNaN(q) ? 75 : clampNumber(q, 10, 100), 55, 30]) {
         used = attempt;
         data = await capture(attempt);
         if (data.length <= MAX_BASE64) break;
-        format = 'webp';
-        downgraded = true;
+        format = 'webp'; downgraded = true;
       }
     });
-    if (data.length > MAX_BASE64) throw new Error('SCREENSHOT_TOO_LARGE');
+    if (data.length > MAX_BASE64) fail('SCREENSHOT_TOO_LARGE');
   } finally {
     if (attribute && world) {
-      // The timeout is independent of request cancellation so the mask can still be removed.
-      const restore = interruptible(AbortSignal.timeout(2_000),
-        () => evaluate(root, `globalThis[${JSON.stringify(attribute)}]?.()`, world)).catch(() => undefined);
-      if (objectGroup) void send(root, 'Runtime.releaseObjectGroup', { objectGroup }).catch(() => undefined);
-      if (await restore !== url && typeof url === 'string') {
-        session.check();
-        changed();
-      }
+      const restore = quiet(interruptible(AbortSignal.timeout(2_000), () => evaluate(root, `globalThis[${jStr(attribute)}]?.()`, world)));
+      if (objectGroup) void releaseGroup(root, objectGroup);
+      if (await restore !== url && isStr(url)) { session.check(); changed(); }
     }
   }
-  checkDocument();
-  // Blank margins cost image tokens and carry nothing. The crop works on the captured pixels only.
-  if (ref === undefined && !options.fullPage) {
-    const cropped = await interruptible(signal, () => trimImage(data, `image/${format}`, used)).catch(error => {
-      if (signal?.aborted) throw error;
-      return undefined;
-    });
-    if (cropped && cropped.length <= MAX_BASE64) {
-      data = cropped;
-      trimmed = true;
+  checkDoc();
+  const mimeType = `image/${format}`, scale = round((clip?.scale ?? 1) * (view?.dpr ?? 1) * 1e4) / 1e4;
+  let offset: ScreenshotResult['offset'] = at && { x: round(at.x * scale), y: round(at.y * scale) };
+  if (ref === undefined && !options.fullPage && !region && options.trim !== false) {
+    const cropped = await interruptible(signal, () => trimImage(data, mimeType, used)).catch(e => { if (signal?.aborted) throw e; });
+    if (cropped && cropped.data.length <= MAX_BASE64) {
+      data = cropped.data; trimmed = true;
+      if (cropped.x || cropped.y) offset = { x: cropped.x, y: cropped.y };
     }
   }
-
   return {
-    url: redactUrl(typeof url === 'string' ? url : ''), mimeType: `image/${format}`, data,
-    bytes: Math.floor(data.length * 3 / 4) - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0),
-    maskedCount, ...(annotate ? { annotatedCount } : {}),
-    ...(clipped ? { clipped: true } : {}), ...(downgraded ? { downgraded: true } : {}),
-    ...(trimmed ? { trimmed: true } : {}),
+    url: redactUrl(isStr(url) ? url : ''), mimeType, data, bytes: b64Len(data),
+    maskedCount, ...(annotate ? { annotatedCount } : {}), ...(clipped ? { clipped: true as const } : {}),
+    ...(downgraded ? { downgraded: true as const } : {}), ...(trimmed ? { trimmed: true as const } : {}),
+    ...(scale !== 1 ? { scale } : {}), ...(offset ? { offset } : {}),
   };
 }

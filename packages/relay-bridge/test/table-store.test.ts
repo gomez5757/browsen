@@ -1,7 +1,225 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { TableStore } from '../src/data/table-store.js';
+import { CollectJobs } from '../src/data/collect-jobs.js';
+import type { CallExtension } from '../src/agent-tools.js';
 
 const metadata = { tabId: 7, origin: 'https://example.test', frameUrl: 'https://example.test/table' };
+
+it('keeps stable collection rows and a 20,000-row cursor with its own projection', () => {
+  const store = new TableStore();
+  const id = store.createCollection(7, metadata.origin);
+  const rows = Array.from({ length: 20_000 }, (_, i) => ({ key: 'k' + i, values: { text: 'row ' + i, date: '2026-12-12' } }));
+  expect(store.append(id, rows)).toEqual({ added: 20_000, limited: false });
+  expect(store.append(id, rows).added).toBe(0);
+  expect(store.append(id, [{ key: 'extra', values: {} }]).added).toBe(0);
+  const first = store.query(id, { columns: ['_row'], after: '2026-12-11' }, 1);
+  expect(first).toMatchObject({ rows: [{ _row: 1 }], matched: 20_000 });
+  expect(store.page(first.cursor!, 1, ['text'])).toMatchObject({ rows: [{ text: 'row 1' }], remaining: 19_998 });
+  expect(store.page(first.cursor!, 1).rows).toEqual([{ _row: 3 }]);
+  expect(store.query(id, { rows: [3], before: '2026-12-13', columns: ['_row'] }).rows).toEqual([{ _row: 3 }]);
+});
+
+it('expires unused collections separately from tables and caps their number and row size', () => {
+  let now = 0;
+  const store = new TableStore({ now: () => now, maxTables: 1 });
+  const table = put(store, ['text'], [['hi']]);
+  const ids = Array.from({ length: 5 }, () => store.createCollection(7, metadata.origin));
+  expect(() => store.createCollection(8, metadata.origin)).toThrow('COLLECT_LIMIT');
+  expect(store.describe(table).rowCount).toBe(1);
+  expect(store.append(ids[0]!, [{ key: 'large', values: { text: 'a'.repeat(8192) } }])).toEqual({ added: 0, limited: true });
+  now += 60 * 60_000;
+  store.describe(ids[0]!);
+  now += 60 * 60_000;
+  expect(store.hasCollection(ids[0]!)).toBe(true);
+  expect(store.hasCollection(ids[1]!)).toBe(false);
+  expect(() => store.describe(table)).toThrow('SNAPSHOT_UNKNOWN');
+});
+
+it('reserves collection slots before opening background tabs', async () => {
+  const store = new TableStore();
+  for (let i = 0; i < 4; i++) store.createCollection(i, metadata.origin);
+  const jobs = new CollectJobs(store);
+  let openedTab = 8;
+  const call = vi.fn<CallExtension>(async (action) => {
+    if (action === 'permissions.get') return { ok: true, result: { level: 'no_ask' } };
+    if (action === 'tabs.open') return { ok: true, result: { id: openedTab++, url: metadata.origin } };
+    return { ok: true, result: { endOfList: true } };
+  });
+  const args = { url: metadata.origin, wait: 0 };
+  const replies = await Promise.all([jobs.run(args, () => ({ call })), jobs.run(args, () => ({ call }))]);
+  expect(replies).toContainEqual(expect.objectContaining({ error: 'COLLECT_LIMIT' }));
+  expect(call.mock.calls.filter(([action]) => action === 'tabs.open')).toHaveLength(1);
+});
+
+// Found by the tester on 2026-12-17: a "Load more" page on another path was ignored, a requested id vanished
+// without a word and a finished job still pointed at the scroll container.
+it('follows every call that matches, says which requested fields stay in the daemon and points to the query', async () => {
+  const jobs = new CollectJobs(new TableStore());
+  const page = (n: number) => JSON.stringify({ items: [1, 2, 3].map(i => ({ id: `a${(n - 1) * 3 + i}`, titulo: `t${(n - 1) * 3 + i}` })) });
+  const call = vi.fn<CallExtension>(async (action, _args, _timeout, options) => {
+    if (action === 'permissions.get') return { ok: true, result: { level: 'no_ask' } };
+    if (action === 'tabs.open') return { ok: true, result: { id: 9, url: metadata.origin } };
+    for (const n of [1, 2]) options?.onChunk?.({ url: `${metadata.origin}/datos-api-${n}.json`, status: 200, body: page(n) });
+    return { ok: true, result: { endOfList: true } };
+  });
+  const reply = await jobs.run({ url: metadata.origin, match: 'datos-api', items: { fields: { id: 'id', titulo: 'titulo' } }, until: { count: 6 }, wait: 5 },
+    () => ({ call }));
+  expect(reply).toMatchObject({ status: 'done', endReason: 'count', items: 6, columns: ['_row', 'titulo'], keptInDaemon: ['id'] });
+  expect((reply as { next?: string }).next).toBe(`browsen_query {"snapshotId":"${(reply as { jobId: string }).jobId}"}`);
+});
+
+// Found by the final tester on 2026-12-17: without match, pages 2..N of /final-datos-N.json were dropped without a word.
+it('follows numbered pages of the first API without match and reports other APIs it ignored', async () => {
+  const jobs = new CollectJobs(new TableStore());
+  const page = (n: number) => JSON.stringify({ items: [1, 2].map(i => ({ id: `p${n}-${i}`, titulo: `t${n}-${i}` })) });
+  const call = vi.fn<CallExtension>(async (action, _args, _timeout, options) => {
+    if (action === 'permissions.get') return { ok: true, result: { level: 'no_ask' } };
+    if (action === 'tabs.open') return { ok: true, result: { id: 9, url: metadata.origin } };
+    for (const n of [1, 2, 3]) options?.onChunk?.({ url: `${metadata.origin}/final-datos-${n}.json`, status: 200, body: page(n) });
+    options?.onChunk?.({ url: `${metadata.origin}/ads.json`, status: 200, body: page(9) });
+    return { ok: true, result: { endOfList: true } };
+  });
+  const reply = await jobs.run({ url: metadata.origin, more: { name: 'Siguiente' }, wait: 5 }, () => ({ call }));
+  expect(reply).toMatchObject({ status: 'done', items: 6, diag: { responses: 3, otherApi: 1 },
+    otherApiHint: expect.stringContaining('match') });
+});
+
+// Found by the tester on 2026-12-17: a list paged only with a "Load more" button ended pointing at the scroll container.
+it('does not call a list paged by its more button stuck when it ends without scrolling', async () => {
+  const jobs = new CollectJobs(new TableStore());
+  const call = vi.fn<CallExtension>(async (action, _args, _timeout, options) => {
+    if (action === 'permissions.get') return { ok: true, result: { level: 'no_ask' } };
+    if (action === 'tabs.open') return { ok: true, result: { id: 9, url: metadata.origin } };
+    options?.onChunk?.({ url: `${metadata.origin}/api`, status: 200, body: JSON.stringify({ items: [{ id: 'a', titulo: 'Uno' }] }) });
+    return { ok: true, result: { endOfList: true } };
+  });
+  const reply = await jobs.run({ url: metadata.origin, more: { name: 'Cargar más' }, wait: 5 }, () => ({ call }));
+  expect(reply).toMatchObject({ status: 'done', endReason: 'end_of_list', next: expect.stringMatching(/^browsen_query/) });
+});
+
+// Found by the final tester on 2026-12-17: a short list that fit on screen ended pointing at browsen_tree.
+it('points a list that never scrolled to its rows and adds the scroll doubt apart', async () => {
+  const jobs = new CollectJobs(new TableStore());
+  const call = vi.fn<CallExtension>(async (action, _args, _timeout, options) => {
+    if (action === 'permissions.get') return { ok: true, result: { level: 'no_ask' } };
+    if (action === 'tabs.open') return { ok: true, result: { id: 9, url: metadata.origin } };
+    options?.onChunk?.({ url: `${metadata.origin}/api`, status: 200, body: JSON.stringify({ items: [{ id: 'a', titulo: 'Uno' }] }) });
+    return { ok: true, result: { endOfList: true } };
+  });
+  const reply = await jobs.run({ url: metadata.origin, wait: 5 }, () => ({ call }));
+  expect(reply).toMatchObject({ status: 'done', next: expect.stringMatching(/^browsen_query/), scrollHint: expect.stringContaining('browsen_tree') });
+});
+
+// Found in the real phase on 2026-12-18: Open Library has no list API, and the job scrolled the whole page for 26 s
+// although the requested rows were already on screen.
+it('ends a page-row collection as soon as it has the requested count', async () => {
+  const jobs = new CollectJobs(new TableStore());
+  let aborted = false;
+  const call = vi.fn<CallExtension>(async (action, _args, _timeout, options) => {
+    if (action === 'permissions.get') return { ok: true, result: { level: 'no_ask' } };
+    if (action === 'tabs.open') return { ok: true, result: { id: 40, url: metadata.origin } };
+    options?.onChunk?.({ dom: ['Uno', 'Dos', 'Tres'].map(text => ({ key: '/works/' + text, text })) });
+    aborted = !!options?.signal?.aborted;
+    if (!aborted) await new Promise<void>(resolve => {
+      const timer = setTimeout(resolve, 4000);
+      options?.signal?.addEventListener('abort', () => { aborted = true; clearTimeout(timer); resolve(); });
+    });
+    return { ok: true, result: { endOfList: false, rounds: 1 } };
+  });
+  const started = Date.now();
+  const reply = await jobs.run({ url: metadata.origin, until: { count: 2 }, wait: 10 }, () => ({ call }));
+  expect(reply).toMatchObject({ status: 'done', endReason: 'count', items: 2 });
+  expect(aborted).toBe(true);
+  expect(Date.now() - started).toBeLessThan(2000);
+});
+
+// Found by the tester on 2026-12-17: at five collections nothing let the agent free one.
+it('frees a finished collection on stop so a new one fits under the limit', async () => {
+  const jobs = new CollectJobs(new TableStore());
+  let tab = 30;
+  const call = vi.fn<CallExtension>(async (action, _args, _timeout, options) => {
+    if (action === 'permissions.get') return { ok: true, result: { level: 'no_ask' } };
+    if (action === 'tabs.open') return { ok: true, result: { id: tab++, url: metadata.origin } };
+    options?.onChunk?.({ url: `${metadata.origin}/api`, status: 200, body: JSON.stringify({ items: [{ id: 'a', titulo: 'Uno' }] }) });
+    return { ok: true, result: { endOfList: true } };
+  });
+  const start = () => jobs.run({ url: metadata.origin, wait: 5 }, () => ({ call })) as Promise<Record<string, unknown>>;
+  const first = await start();
+  for (let i = 0; i < 4; i++) expect(await start()).toMatchObject({ status: 'done' });
+  const full = await start() as { collections?: { jobId: string }[] };
+  expect(full).toMatchObject({ error: 'COLLECT_LIMIT', next: expect.stringContaining('stop: true') });
+  // Found in the real phase on 2026-12-18: a session that lost its jobIds needs the list to free one.
+  expect(full.collections).toHaveLength(5);
+  expect(full.collections).toContainEqual({ jobId: first.jobId, status: 'done', origin: metadata.origin, items: 1 });
+  expect(await jobs.run({ jobId: String(first.jobId), stop: true }, () => ({ call }))).toEqual({ jobId: first.jobId, status: 'released' });
+  expect(await start()).toMatchObject({ status: 'done' });
+});
+
+it('keeps DOM rows whose key is their own text readable, while emails stay hidden', () => {
+  const store = new TableStore();
+  const id = store.createCollection(7, metadata.origin);
+  const texts = ['A1 - Elemento uno (10 EUR) 2026-01-05', 'Manzana', 'Pedido de ana@example.test'];
+  store.append(id, texts.map(text => ({ key: text, values: { text, date: null } })));
+  expect(store.query(id, {}, 10).rows.map(row => row.text)).toEqual([texts[0], texts[1], 'Pedido de [REDACTED]']);
+});
+
+it('keeps public slug keys inside links and text, but still hides keys with digits', () => {
+  // Found in the real phase on 2026-12-18: crates.io rows came back as https://[REDACTED].rs.
+  const store = new TableStore();
+  const id = store.createCollection(7, metadata.origin);
+  store.append(id, [
+    { key: 'serde', values: { id: 'serde', name: 'serde', homepage: 'https://serde.rs', repository: 'https://github.com/serde-rs/serde', description: 'Paquete serde' } },
+    { key: 'gitlab-runner', values: { url: 'https://gitlab.com/gitlab-org/gitlab-runner', text: 'gitlab-runner docs' } },
+    // Found in the real phase on 2026-12-19: crates.io base64 has digits, but its name shows the same word.
+    { key: 'base64', values: { id: 'base64', name: 'base64', documentation: 'https://docs.rs/base64', description: 'encodes and decodes base64 as bytes' } },
+    // An id field alone does not make the key visible.
+    { key: 'OL1234W', values: { id: 'OL1234W', url: 'https://openlibrary.org/works/OL1234W', text: 'Obra OL1234W' } },
+  ]);
+  expect(store.query(id, {}, 10).rows).toEqual([
+    expect.objectContaining({ name: 'serde', homepage: 'https://serde.rs', repository: 'https://github.com/serde-rs/serde', description: 'Paquete serde' }),
+    expect.objectContaining({ url: 'https://gitlab.com/gitlab-org/gitlab-runner', text: 'gitlab-runner docs' }),
+    expect.objectContaining({ name: 'base64', documentation: 'https://docs.rs/base64', description: 'encodes and decodes base64 as bytes' }),
+    expect.objectContaining({ url: 'https://openlibrary.org/works/[REDACTED]', text: 'Obra [REDACTED]' }),
+  ]);
+});
+
+it('exports only the redacted projection and keeps raw keys inside the daemon', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'browsen-collection-'));
+  vi.stubEnv('BROWSEN_DATA_DIR', dir);
+  try {
+    const store = new TableStore();
+    const id = store.createCollection(7, metadata.origin);
+    const key = '1823456789012345678';
+    const text = `id=${key} Bearer fake-bearer cookie: fake-cookie\nx-csrf-token: fake-csrf`;
+    store.append(id, [{ key, values: { text, date: '2026-12-12', id: key } }]);
+    expect(store.collectionRow(id, 1)?.key).toBe(key);
+    const view = store.query(id, {}, 1);
+    expect(view.rows[0]).toMatchObject({ _row: 1, text: expect.stringContaining('[REDACTED]') });
+    const { file, rows, bytes } = await store.export(id, 'jsonl', { columns: ['_row', 'text'] });
+    const output = await readFile(file, 'utf8');
+    expect(rows).toBe(1);
+    expect(bytes).toBe(Buffer.byteLength(output));
+    expect(JSON.parse(output.split('\n')[0]!)).toEqual({ _meta: { untrusted: true, origin: metadata.origin, columns: ['_row', 'text'] } });
+    for (const secret of [key, 'fake-bearer', 'fake-cookie', 'fake-csrf']) {
+      expect(output + JSON.stringify(view)).not.toContain(secret);
+    }
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it('omits a private item key from column names and text', () => {
+  const store = new TableStore();
+  const id = store.createCollection(7, metadata.origin);
+  const key = 'q7mc3';
+  store.append(id, [{ key, values: { [`${key}.label`]: 'Open', text: `Item ${key} is ready.` } }]);
+  expect(store.collectionRow(id, 1)?.key).toBe(key);
+  expect(JSON.stringify([store.describe(id), store.query(id, {}, 1)])).not.toContain(key);
+});
 
 function put(store: TableStore, headers: string[], rows: string[][]) {
   return store.put({ ...metadata, headers, rows }).snapshotId;

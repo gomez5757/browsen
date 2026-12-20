@@ -9,3 +9,16 @@ build/
 *.local
 .DS_Store
 coverage/
+.benchmarks/
+
+# Local working files of the maintainer, never published
+memoria/
+subidas/
+tests-hidden/
+.claude/
+.agents/
+.wt/
+PLAN.md
+AGENTS.md
+CLAUDE.md
+docs/revision-extension-2026-12-03.md

@@ -159,6 +159,19 @@ test('token-bench --offline --json passes quality gate and reports catalog overh
   assert.equal(report.qualityGate.passed, true);
   assert.ok(report.headline.catalogInteractiveTokens > 0);
   assert.ok(report.headline.catalogReadTokens > 0);
-  assert.equal(report.catalogs.strict_read.toolCount, 15);
-  assert.equal(report.catalogs.interactive.toolCount, 26);
+  // Pin both authority boundaries from 50324da, including the names behind each count.
+  const { listTools } = await import('../../packages/cli-mcp/dist/tools.js');
+  const read = [
+    'tabs', 'spaces', 'tree', 'read', 'timings', 'accessibility', 'screenshot', 'diagnostics',
+    'snapshot', 'state_peek', 'extract_table', 'extract_fields', 'query', 'page_cursor',
+    'reconcile_preview', 'wait_settled',
+  ];
+  const interactive = [
+    ...read, 'webmcp', 'storage', 'collect', 'open', 'run', 'network', 'space_close', 'tab_close',
+    'act', 'batch_act', 'fetch_in_session', 'handover', 'download_watch', 'upload_local', 'recipe_run',
+  ];
+  for (const [mode, names] of Object.entries({ strict_read: read, interactive })) {
+    assert.equal(report.catalogs[mode].toolCount, names.length);
+    assert.deepEqual(listTools(mode).map(tool => tool.name).sort(), names.map(name => 'browsen_' + name).sort());
+  }
 });

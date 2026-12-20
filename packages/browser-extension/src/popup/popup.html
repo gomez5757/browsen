@@ -12,20 +12,28 @@
     <h1>Browsen</h1>
     <p id="status" role="status"></p>
     <p id="activity" role="status" hidden></p>
+    <section id="approvals" aria-labelledby="approvals-heading" hidden>
+      <h2 id="approvals-heading"></h2>
+      <ul id="approvals-list"></ul>
+    </section>
     <button id="panic" class="panic" type="button">Stop now</button>
     <button id="resume" type="button" hidden>Resume</button>
     <label id="permissions" hidden>
       <span id="permission-label"></span>
       <select id="permission-level"></select>
     </label>
-    <section id="offer" hidden>
-      <p></p>
-      <button type="button" id="grant"></button>
+    <label id="viewer-access" hidden>
+      <span id="viewer-access-label"></span>
+      <select id="viewer-access-level"></select>
+    </label>
+    <section id="site-permissions" aria-labelledby="site-permissions-heading" hidden>
+      <h2 id="site-permissions-heading"></h2>
+      <ul id="site-permissions-list"></ul>
     </section>
-    <section id="handover" hidden>
-      <p></p>
-      <button type="button" id="continue"></button>
-    </section>
+    <label id="profile" hidden>
+      <span id="profile-label"></span>
+      <input id="profile-name" maxlength="40" autocomplete="off" spellcheck="false">
+    </label>
     <section id="spaces" aria-labelledby="spaces-heading" hidden>
       <h2 id="spaces-heading"></h2>
       <ul id="spaces-list"></ul>
@@ -34,19 +42,8 @@
     <p id="feedback" role="status"></p>
     <dl id="shortcuts">
       <dt id="panic-label"></dt><dd id="panic-key"><kbd></kbd></dd>
-      <dt id="pin-label"></dt><dd id="pin-key"><kbd></kbd></dd>
     </dl>
   </main>
-  <dialog id="approval" aria-labelledby="approval-title">
-    <h2 id="approval-title"></h2>
-    <dl id="details"></dl>
-    <p id="approval-feedback" role="alert"></p>
-    <div class="buttons">
-      <button type="button" id="deny" autofocus></button>
-      <button type="button" id="approve"></button>
-    </div>
-    <button type="button" id="modal-panic" class="panic">Stop now</button>
-  </dialog>
   <dialog id="close-space" aria-labelledby="close-space-title" aria-describedby="close-space-details">
     <h2 id="close-space-title"></h2>
     <p id="close-space-details"></p>

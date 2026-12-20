@@ -5,6 +5,27 @@ import { redactSensitive } from './patterns.js';
 // Secrets the daemon itself captured, read or generated. They stay redacted in every later
 // reply and log line of this daemon process. Very short values would wreck unrelated text.
 const sessionSecretValues = new Set<string>();
+const scopedValues = new Set<ReadonlySet<string>>();
+
+export function trackScopedSecrets(values: ReadonlySet<string>): () => void {
+  if (scopedValues.size >= 64) throw new Error('RECIPE_SECRET_SCOPE_LIMIT');
+  // A value under 4 characters, such as a row number "1", would wreck every address and title it happens to appear in
+  // (found by the final tester on 2026-12-18), and says next to nothing about anyone.
+  const kept = [...values].filter(value => value.length >= 4);
+  const forms = new Set(kept);
+  for (const value of kept) {
+    try {
+      const encoded = encodeURIComponent(value);
+      forms.add(encoded);
+      forms.add(encoded.replaceAll('%20', '+'));
+    } catch { /* An unpaired surrogate has no URI encoding. */ }
+  }
+  forms.delete('');
+  scopedValues.add(forms);
+  return () => { scopedValues.delete(forms); };
+}
+
+export function scopedSecrets(): string[] { return [...scopedValues].flatMap(values => [...values]); }
 
 export function registerSessionSecret(value: string): void {
   if (value.length >= 4 && sessionSecretValues.size < 10_000) sessionSecretValues.add(value);
@@ -16,9 +37,7 @@ export function sessionSecrets(): readonly string[] {
 
 /** Replaces only the registered session secrets, leaving every other value as it is. */
 export function redactSessionSecrets(text: string): string {
-  let out = text;
-  for (const secret of sessionSecretValues) out = out.replaceAll(secret, '[REDACTED]');
-  return out;
+  return redactSensitive(text, () => '[REDACTED]', sessionSecrets(), scopedSecrets(), false);
 }
 
 export interface PiiDestination {

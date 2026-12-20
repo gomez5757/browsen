@@ -65,3 +65,45 @@ it('omits empty optional fields and keeps raw candidates only on validation fail
     raw: { account: '[REDACTED]', date: 'ayer' },
   });
 });
+
+it('explains a field withheld for its sensitive label instead of dropping it silently', () => {
+  const fields = {
+    cuenta: { label: 'Cuenta destino', type: 'iban' as const },
+    clave: { label: 'Contraseña', type: 'text' as const, required: true },
+    iban: { label: 'IBAN cuenta', type: 'iban' as const },
+    nif: { label: 'NIF titular', type: 'nif' as const },
+    nota: { label: 'Nota', type: 'text' as const },
+  };
+  expect(formatFields(fields, [null, null, null, '', null])).toEqual({ values: {},
+    errors: { cuenta: 'SENSITIVE_LABEL', clave: 'SENSITIVE_LABEL', iban: 'SENSITIVE_LABEL' } });
+});
+
+it('reports SENSITIVE_LABEL for a ref the page withheld, even when not required', () => {
+  expect(formatFields({ destino: { ref: 'e7', type: 'text' as const } }, [0])).toEqual({ values: {}, errors: { destino: 'SENSITIVE_LABEL' } });
+});
+
+// Found by the final tester on 2026-12-18: fields in a frame from another origin came back as MISSING, which says nothing.
+it('says when a field could only be in a frame from another origin, and how to read it', () => {
+  const fields = {
+    byRef: { ref: 'e16', type: 'iban' as const },
+    needed: { label: 'IBAN principal', type: 'iban' as const, required: true },
+    optional: { label: 'Nota', type: 'text' as const },
+  };
+  const result = formatFields(fields, [1, 1, 1]);
+  expect(result).toMatchObject({ values: {}, errors: { byRef: 'CROSS_ORIGIN_FRAME', needed: 'CROSS_ORIGIN_FRAME' } });
+  expect(result.errors).not.toHaveProperty('optional');
+  expect(result.hint).toMatch(/browsen_open/);
+  expect(formatFields(fields, [null, null, null])).not.toHaveProperty('hint');
+});
+
+// Found by the final tester on 2026-12-18: with any foreign frame on the page, a secret label of the page itself
+// came back as CROSS_ORIGIN_FRAME or as nothing, and an optional label in such a frame came back with no hint.
+it('keeps SENSITIVE_LABEL over a foreign frame and hints for optional labels too', () => {
+  const fields = {
+    secret: { label: 'API Secret Key', type: 'text' as const, required: true },
+    quiet: { label: 'Clave secreta webhook', type: 'text' as const },
+  };
+  expect(formatFields(fields, [1, 1])).toEqual({ values: {}, errors: { secret: 'SENSITIVE_LABEL', quiet: 'SENSITIVE_LABEL' } });
+  expect(formatFields({ nota: { label: 'Nota', type: 'text' as const } }, [1]))
+    .toEqual({ values: {}, errors: {}, hint: expect.stringMatching(/browsen_open/) });
+});

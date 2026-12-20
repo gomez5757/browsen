@@ -43,6 +43,7 @@ const recipeSchema = z.strictObject({
   steps: z.array(stepSchema).min(1).max(50),
   expect: expectSchema.optional(),
 });
+export const persistedRecipeSchema = recipeSchema;
 export const recipeUpdateSchema = recipeSchema.pick({ steps: true, expect: true, description: true }).partial()
   .extend({ expect: expectSchema.nullable().optional() })
   .refine(fields => Object.keys(fields).length > 0 && (fields.steps?.every(validUpdatedStep) ?? true));
@@ -129,7 +130,27 @@ const recordedFindSchema = z.strictObject({
   role: z.string().optional(),
   exact: z.boolean().optional(),
   nth: z.int().nonnegative().optional(),
+  within: z.strictObject({ link: z.string().min(1).max(200) }).optional(),
 });
+
+const inlineSchema = recipeSchema.pick({ url: true, steps: true, expect: true });
+export const parameterPattern = /\{\{([^{}]*)\}\}/g;
+export const safeUrlValue = /^(?!\.{1,2}$)[A-Za-z0-9_.~-]{1,128}$/;
+
+export function inlineRecipe(input: unknown, id: string): Recipe {
+  const parsed = inlineSchema.safeParse(input);
+  if (!parsed.success) throw new Error('RECIPE_INVALID');
+  const params = new Set<string>();
+  substitute(parsed.data, value => {
+    for (const match of value.matchAll(parameterPattern)) params.add(match[1]!);
+    return value;
+  });
+  return validate({ ...parsed.data, id, params: Object.fromEntries([...params].map(name => [name, { type: 'string' }])) });
+}
+
+export function recipeOrigin(recipe: Recipe): string {
+  return httpOrigin(recipe.url, 'url');
+}
 
 export function toStoredRecipe(
   draft: RecordedRecipeDraft,
@@ -231,8 +252,9 @@ export class RecipeStore {
     return recipe;
   }
 
-  materialize(recipe: Recipe, values: Record<string, unknown>): {
+  materialize(recipe: Recipe, values: Record<string, unknown>, safeUrls = false): {
     url: string; origin: string; steps: StoredRecipe['steps']; secrets: string[]; expect: Recipe['expect'];
+    substitutions?: Set<string>; privateUrl?: boolean;
   } {
     const valid = validate(recipe);
     const params = new Map<string, string>();
@@ -252,15 +274,27 @@ export class RecipeStore {
       params.set(name, text);
       if (param.secret) secrets.push(text);
     }
-    const replace = (value: string) => value.replace(/\{\{([^{}]*)\}\}/g, (_match, name: string) => {
+    const substitutions = new Set<string>();
+    let privateUrl = false;
+    const replace = (value: string, urlField = false) => value.replace(parameterPattern, (_match, name: string) => {
       const text = params.get(name);
       if (text === undefined) throw invalid('unknown parameter placeholder');
+      if (safeUrls && urlField && !safeUrlValue.test(text)) throw new Error('ITEM_VALUE_UNSAFE');
+      if (safeUrls && text) {
+        substitutions.add(text);
+        privateUrl ||= urlField;
+      }
       return text;
     });
-    const url = replace(valid.url);
+    const url = replace(valid.url, true);
     const origin = httpOrigin(url, 'url');
+    if (safeUrls && origin !== recipeOrigin(valid)) throw new Error('RECIPE_ORIGIN_MISMATCH');
     const steps = valid.steps.map(({ do: action, ...fields }) => {
       const step = substituteFields(fields, replace);
+      if (safeUrls && action === 'goto' && typeof fields.url === 'string') {
+        step.url = replace(fields.url, true);
+        if (httpOrigin(step.url, 'url') !== origin) throw new Error('RECIPE_ORIGIN_MISMATCH');
+      }
       if (action === 'check' && typeof fields.checked === 'string' && fields.checked.startsWith('{{')) {
         if (step.checked !== 'true' && step.checked !== 'false') {
           throw new Error(`RECIPE_PARAM_INVALID: ${fields.checked.slice(2, -2)}`);
@@ -272,7 +306,7 @@ export class RecipeStore {
     checkGotoOrigins(steps, origin);
     const expect = valid.expect && expectSchema.parse(Object.fromEntries(
       Object.entries(valid.expect).flatMap(([key, value]) => value === undefined ? [] : [[key, replace(value)]])));
-    return { url, origin, steps, secrets, expect };
+    return { url, origin, steps, secrets, expect, ...(safeUrls && { substitutions, privateUrl }) };
   }
 
   readonly #edits = new Map<string, Promise<unknown>>();

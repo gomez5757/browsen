@@ -1,31 +1,51 @@
 import { spawn } from 'node:child_process';
-import { mkdir, open, rm } from 'node:fs/promises';
+import { mkdir, open, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-/** Frames sent by the extension: base64 JPEG and its capture time in seconds. */
+interface Chapter { t: number; title: string }
+
+/** Frames are base64 JPEGs with capture timestamps. Chapter times are relative to the first frame. */
 export interface RawRecording {
   frames: [string, number][];
   end: number;
   cut?: boolean;
+  chapters?: Chapter[];
 }
 export interface SavedRecording {
   file: string;
   seconds: number;
   frames: number;
+  chapters: number;
+  chaptersFile: string;
   truncated?: true;
 }
 
 const FPS = 10;
 const MAX_OUTPUT_FRAMES = FPS * 60 * 15;
+const MAX_CHAPTERS = 50;
+const MAX_CHAPTER_TITLE = 128;
 
 export function parseRecording(value: unknown): RawRecording | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
-  const { frames, end, cut } = value as Record<string, unknown>;
+  const { frames, end, cut, chapters } = value as Record<string, unknown>;
   if (!Array.isArray(frames) || typeof end !== 'number' || !Number.isFinite(end)) return undefined;
   const valid = frames.every(frame => Array.isArray(frame) && frame.length === 2 &&
     typeof frame[0] === 'string' && typeof frame[1] === 'number' && Number.isFinite(frame[1]));
-  return valid ? { frames: frames as [string, number][], end, ...(cut === true ? { cut } : {}) } : undefined;
+  if (!valid) return undefined;
+  const marks: Chapter[] = [];
+  if (chapters !== undefined) {
+    if (!Array.isArray(chapters) || chapters.length > MAX_CHAPTERS) return undefined;
+    for (const chapter of chapters) {
+      if (!chapter || typeof chapter !== 'object' || Array.isArray(chapter)) return undefined;
+      const { t, title } = chapter as Record<string, unknown>;
+      if (typeof t !== 'number' || !Number.isFinite(t) || t < (marks.at(-1)?.t ?? 0) ||
+          typeof title !== 'string' || title.length > MAX_CHAPTER_TITLE || !title.trim()) return undefined;
+      marks.push({ t, title });
+    }
+  }
+  return { frames: frames as [string, number][], end, ...(cut === true ? { cut } : {}),
+    ...(chapters !== undefined ? { chapters: marks } : {}) };
 }
 
 /** Width and height from the first start-of-frame marker of a JPEG. */
@@ -127,6 +147,13 @@ function run(command: string, args: string[], signal?: AbortSignal): Promise<boo
   });
 }
 
+function vttTime(ms: number): string {
+  const seconds = Math.floor(ms / 1000);
+  const clock = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+    .map(part => String(part).padStart(2, '0')).join(':');
+  return clock + '.' + String(ms % 1000).padStart(3, '0');
+}
+
 /**
  * Saves the frames as a video in the user's Browsen folder. With ffmpeg on the PATH (or in
  * BROWSEN_FFMPEG) the result is an MP4; otherwise it is a Motion JPEG AVI.
@@ -160,12 +187,41 @@ export async function saveRecording(recording: RawRecording, options: {
   const height = size.height - (size.height % 2);
   const ffmpeg = options.ffmpeg ?? process.env.BROWSEN_FFMPEG ?? 'ffmpeg';
   const mp4 = `${base}.mp4`;
-  const converted = await run(ffmpeg, ['-y', '-loglevel', 'error', '-i', avi, '-vf', `scale=${width}:${height}`,
-    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', mp4], options.signal);
+  const chaptersFile = `${base}.chapters.vtt`;
+  const seconds = order.length / FPS;
+  const duration = Math.round(seconds * 1000);
+  const chapters = recording.chapters ?? [];
+  let previous = -1;
+  // Keep each step seekable even when marks share a timestamp or the video hits its duration limit.
+  const starts = chapters.map(({ t }, index) =>
+    previous = Math.min(duration - chapters.length + index, Math.max(previous + 1, Math.round(t * 1000))));
+  const cues = chapters.map(({ title }, index) => ({
+    start: starts[index]!, end: starts[index + 1] ?? duration, title: title.replace(/[\u0000-\u001f\u007f]+/g, ' '),
+  }));
+  const vtt = cues.map(({ start, end, title }) =>
+    `${vttTime(start)} --> ${vttTime(end)}\n${title.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}\n\n`);
+  const metadata = `${base}.ffmetadata`;
+  const inputs = cues.length ? ['-f', 'ffmetadata', '-i', metadata, '-map_chapters', '1'] : [];
+  let converted: boolean;
+  try {
+    await writeFile(chaptersFile, 'WEBVTT\n\n' + vtt.join(''));
+    if (cues.length) {
+      const entries = cues.map(({ start, end, title }) =>
+        `[CHAPTER]\nTIMEBASE=1/1000\nSTART=${start}\nEND=${end}\ntitle=${title.replace(/[\\=;#]/g, '\\$&')}\n`);
+      await writeFile(metadata, ';FFMETADATA1\n' + entries.join(''));
+    }
+    converted = await run(ffmpeg, ['-y', '-loglevel', 'error', '-i', avi, ...inputs, '-vf', `scale=${width}:${height}`,
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', mp4], options.signal);
+  } catch (error) {
+    await Promise.all([avi, mp4, chaptersFile].map(path => rm(path, { force: true })));
+    throw error;
+  } finally {
+    if (cues.length) await rm(metadata, { force: true });
+  }
   if (converted) await rm(avi, { force: true });
   else await rm(mp4, { force: true });
   return {
-    file: converted ? mp4 : avi, seconds: Math.round(order.length / FPS * 10) / 10, frames: kept.length,
+    file: converted ? mp4 : avi, seconds, frames: kept.length, chapters: cues.length, chaptersFile,
     ...(recording.cut ? { truncated: true as const } : {}),
   };
 }

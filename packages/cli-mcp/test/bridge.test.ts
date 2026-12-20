@@ -79,6 +79,38 @@ afterEach(() => {
 });
 
 describe('bridge connection pool', () => {
+  it.each([
+    ['browsen_collect', 'c_0123456789'],
+    ['browsen_recipe_run', '3f46cbb5-d5f5-4b61-84b5-ade5cc2f898a'],
+  ] as const)('keeps a %s wait open past the default bridge timeout', async (name, jobId) => {
+    const peer = fakePeer();
+    connectBridge.mockResolvedValueOnce(peer);
+    const pending = bridge.requestBridge({ type: 'cli:tool', name,
+      arguments: { jobId, wait: 540 }, mode: 'interactive' });
+    await peer.sent(2);
+    await vi.advanceTimersByTimeAsync(540_000);
+    peer.reply(1, { status: 'done' });
+    await expect(pending).resolves.toEqual({ status: 'done' });
+  });
+  it('sends BROWSEN_PROFILE with tool and exec requests only', async () => {
+    vi.stubEnv('BROWSEN_PROFILE', '  Browser 2 ');
+    try {
+      const peer = fakePeer();
+      connectBridge.mockResolvedValueOnce(peer);
+      const tool = bridge.requestBridge({ type: 'cli:tool', name: 'browsen_tabs', arguments: {}, mode: 'strict_read' });
+      await peer.sent(2);
+      expect(peer.send.mock.calls[1]?.[0]).toMatchObject({ type: 'cli:tool', profile: 'Browser 2' });
+      peer.reply(1, []);
+      await tool;
+      const state = status();
+      await peer.sent(3);
+      expect(peer.send.mock.calls[2]?.[0]).not.toHaveProperty('profile');
+      peer.reply(2, {});
+      await state;
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
   it.each(['strict_read', 'interactive'] as const)('opens a direct bridge in %s and closes it on failure', async mode => {
     const peer = fakePeer();
     connectBridge.mockResolvedValueOnce(peer);

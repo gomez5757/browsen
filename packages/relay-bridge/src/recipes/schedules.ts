@@ -9,11 +9,17 @@ import { atomicWrite, readStateFile } from './storage.js';
 
 const minute = 60_000;
 const timing = z.strictObject({
-  every: z.enum(['once', 'hourly', 'daily', 'weekdays', 'weekly']),
-  at: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
+  every: z.enum(['once', 'hourly', 'daily', 'weekdays', 'weekly', 'monthly', 'cron']),
+  at: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/).optional(),
   weekday: z.int().min(1).max(7).optional(),
   date: z.iso.date().optional(),
+  // Day of the month; a shorter month runs on its last day.
+  day: z.int().min(1).max(31).optional(),
+  // Five fields in local time: minute hour day-of-month month day-of-week.
+  cron: z.string().max(100).optional(),
   missed: z.enum(['skip', 'run']).default('skip'),
+  // Browser notification when a run ends.
+  notify: z.enum(['always', 'errors', 'never']).default('errors'),
 });
 const add = timing.extend({
   action: z.literal('add'), recipeId: z.string(), values: values.optional(),
@@ -41,9 +47,58 @@ type Values = z.output<typeof values>;
 type RunResult = { ok: boolean; error?: string | undefined; jobId?: string };
 export type Batch = { items: z.infer<typeof recipeItems>; onError?: z.infer<typeof itemErrorPolicy> | undefined };
 type Run = (recipeId: string, scheduleId: string, values: Values, approved: boolean, batch?: Batch) => Promise<RunResult>;
+type Notify = (recipeId: string, result: RunResult) => void;
+
+function cronField(text: string, min: number, max: number): number[] | null {
+  const values = new Set<number>();
+  for (const part of text.split(',')) {
+    const match = /^(?:(\*)|(\d+)(?:-(\d+))?)(?:\/(\d+))?$/.exec(part);
+    if (!match) return null;
+    const [, all, start, end, every] = match;
+    const step = every === undefined ? 1 : Number(every);
+    const from = all ? min : Number(start);
+    const to = all || (every !== undefined && end === undefined) ? max : end === undefined ? from : Number(end);
+    if (step < 1 || from < min || to > max || from > to) return null;
+    for (let value = from; value <= to; value += step) values.add(value);
+  }
+  return [...values].sort((a, b) => a - b);
+}
+
+export function parseCron(expression: string) {
+  const fields = expression.trim().split(/\s+/);
+  if (fields.length !== 5) return null;
+  const [minute, hour, day, month, weekday] = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]]
+    .map(([min, max], index) => cronField(fields[index]!, min!, max!));
+  if (!minute || !hour || !day || !month || !weekday) return null;
+  // 7 is Sunday too. With both day fields restricted, either one matches, as in cron.
+  return { minute, hour, day, month, weekday: weekday.map(value => value % 7), anyDay: fields[2] === '*', anyWeekday: fields[4] === '*' };
+}
+
+function nextCron(expression: string, after: number): number | null {
+  const cron = parseCron(expression);
+  if (!cron) return null;
+  const start = new Date(after);
+  // Four years and a day reach every 29 February.
+  for (let offset = 0; offset <= 1462; offset++) {
+    const date = new Date(start.getFullYear(), start.getMonth(), start.getDate() + offset, 12);
+    const y = date.getFullYear(), m = date.getMonth(), d = date.getDate();
+    if (!cron.month.includes(m + 1)) continue;
+    const byDay = cron.day.includes(d), byWeekday = cron.weekday.includes(date.getDay());
+    if (!(cron.anyDay ? byWeekday : cron.anyWeekday ? byDay : byDay || byWeekday)) continue;
+    for (const hour of cron.hour) {
+      for (const minute of cron.minute) {
+        const due = new Date(y, m, d, hour, minute);
+        // Skip a time that the spring DST change leaves out.
+        if (due.getHours() === hour && due.getTime() > after) return due.getTime();
+      }
+    }
+  }
+  return null;
+}
 
 /** Search in local calendar units so DST cannot shift a recurring wall-clock time. */
-export function nextDue({ every, at, weekday, date }: Timing, after: number): number | null {
+export function nextDue({ every, at = '00:00', weekday, date, day: monthDay, cron }: Omit<Timing, 'notify'>, after: number): number | null {
+  if (every === 'cron') return cron ? nextCron(cron, after) : null;
   const [hour = 0, minutes = 0] = at.split(':').map(Number);
   if (every === 'once') {
     if (!date) return null;
@@ -58,6 +113,14 @@ export function nextDue({ every, at, weekday, date }: Timing, after: number): nu
       const due = new Date(y, m, d, local.getHours() + offset, minutes);
       // Skip a missing spring hour. The Date constructor chooses the first repeated hour.
       if (due.getHours() === nominal.getUTCHours() && due.getTime() > after) return due.getTime();
+    }
+    return null;
+  }
+  if (every === 'monthly') {
+    for (let offset = 0; offset <= 12; offset++) {
+      const last = new Date(y, m + offset + 1, 0).getDate();
+      const due = new Date(y, m + offset, Math.min(monthDay ?? 1, last), hour, minutes).getTime();
+      if (due > after) return due;
     }
     return null;
   }
@@ -122,9 +185,13 @@ export class RecipeSchedules {
     this.#update(entry, { last });
   }
 
-  async manage(args: unknown, signal?: AbortSignal, approve?: (recipeId: string) => Promise<boolean>) {
+  /** `approve` gets a short summary of when and with what the recipe would run, and throws when the user refuses. */
+  async manage(args: unknown, signal?: AbortSignal, approve?: (recipeId: string, summary: string) => Promise<boolean>) {
     const parsed = command.safeParse(args);
-    if (!parsed.success) throw new Error('INVALID_SCHEDULE');
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      throw new Error(`INVALID_SCHEDULE: ${issue?.path.join('.') || 'arguments'}: ${issue?.message ?? 'invalid'}`.slice(0, 200));
+    }
     const input = parsed.data;
     if (input.action === 'list') return { schedules: this.#read().map(publicEntry) };
     if (input.action === 'remove') {
@@ -135,9 +202,17 @@ export class RecipeSchedules {
       return { removed: true };
     }
     const { action: _action, recipeId, values: supplied, items, onError, ...when } = input;
-    if ((items && supplied) || (!items && onError)) throw new Error('INVALID_SCHEDULE');
-    if ((when.every === 'once') !== (when.date !== undefined) ||
-        (when.every === 'weekly') !== (when.weekday !== undefined)) throw new Error('INVALID_SCHEDULE');
+    // Found by the tester on 2026-12-17: a bare INVALID_SCHEDULE did not say which field was wrong.
+    const pair = (every: string, field: string, given: boolean) => when.every === every ? !given && `every:"${every}" needs ${field}`
+      : given && `${field} only goes with every:"${every}"`;
+    const problem = items && supplied ? 'values and items cannot go together' : !items && onError ? 'onError only goes with items'
+      : pair('once', 'date', when.date !== undefined) || pair('weekly', 'weekday', when.weekday !== undefined)
+      || pair('monthly', 'day', when.day !== undefined) || pair('cron', 'cron', when.cron !== undefined)
+      || (when.every === 'cron' ? when.at !== undefined && 'every:"cron" takes the time inside cron, not at'
+        : when.at === undefined && `every:"${when.every}" needs at (HH:MM)`)
+      || (when.cron !== undefined && !parseCron(when.cron)
+        && 'cron needs five fields (minute 0-59, hour 0-23, day 1-31, month 1-12, weekday 0-7) with *, lists, ranges or steps');
+    if (problem) throw new Error(`INVALID_SCHEDULE: ${problem}`);
     const recipe = await this.recipes.load(recipeId);
     if (signal?.aborted) throw new Error('CANCELLED');
     const params = Object.entries(recipe.params ?? {});
@@ -145,10 +220,11 @@ export class RecipeSchedules {
       .map(([name]) => [name, row[name]!])));
     for (const row of rows) this.recipes.materialize(recipe, row);
     const dueAt = nextDue(when, Date.now());
-    if (dueAt === null) throw new Error('SCHEDULE_IN_PAST');
+    if (dueAt === null) throw new Error(when.every === 'cron' ? 'SCHEDULE_NEVER_DUE' : 'SCHEDULE_IN_PAST');
     const schedule: Entry = { ...when, recipeId, scheduleId: randomUUID(), dueAt, approved: false, ...(onError && { onError }) };
-    if (params.some(([name, param]) => (param.secret || /password|passwd|contrase|secret|token|api[_-]?key/i.test(name)) &&
-        rows.some(row => Object.hasOwn(row, name)))) {
+    const secret = new Set(params.filter(([name, param]) => param.secret || /password|passwd|contrase|secret|token|api[_-]?key/i.test(name))
+      .map(([name]) => name));
+    if ([...secret].some(name => rows.some(row => Object.hasOwn(row, name)))) {
       const plaintext = Buffer.from(JSON.stringify(items ? rows : rows[0]));
       try {
         const protectedData = this.codec().protect(plaintext).toString('base64');
@@ -161,7 +237,12 @@ export class RecipeSchedules {
       }
     } else if (items) schedule.items = rows;
     else schedule.values = rows[0];
-    schedule.approved = await approve?.(recipeId) ?? false;
+    // Found by the final tester on 2026-12-18: two prompts for the same recipe looked the same, so the user could not tell
+    // which schedule they approved. Secret values never reach the prompt.
+    const summary = [when.every, when.date, when.weekday, when.day, when.at, when.cron].filter(part => part !== undefined).join(' ');
+    const given = items ? [`items=${rows.length}`] : Object.entries(rows[0] ?? {})
+      .map(([name, value]) => `${name}=${secret.has(name) ? '***' : String(value).slice(0, 40)}`);
+    schedule.approved = await approve?.(recipeId, [summary, ...given].join(' · ').slice(0, 200)) ?? false;
     if (schedule.approved) schedule.approvedRecipe = fingerprint(recipe);
     if (signal?.aborted) throw new Error('CANCELLED');
     this.#save([...this.#read(), schedule]);
@@ -186,7 +267,7 @@ export class RecipeSchedules {
     }
   }
 
-  async tick(available: boolean, run: Run): Promise<void> {
+  async tick(available: boolean, run: Run, notify?: Notify): Promise<void> {
     const now = Date.now();
     await Promise.all(this.#read().map(async entry => {
       const { scheduleId, dueAt } = entry;
@@ -209,7 +290,7 @@ export class RecipeSchedules {
           this.#update(entry, { dueAt: nextDue(entry, now) });
           return true;
         },
-      }, () => {});
+      });
       if (decision === 'skip') {
         const error = offline ? 'NO_EXTENSION_CONNECTED' : 'SCHEDULE_MISSED';
         this.#record(entry, { ok: false, error }, 'Skipped occurrence.');
@@ -228,6 +309,10 @@ export class RecipeSchedules {
         }
         this.#record(entry, result, result.ok ? 'Recipe completed.'
           : result.error === 'HANDOVER_REQUIRED' ? 'User action requested.' : 'Recipe did not complete.');
+        // A run that needs the user already showed its own notification.
+        if (entry.notify === 'always' || (entry.notify === 'errors' && !result.ok && result.error !== 'HANDOVER_REQUIRED')) {
+          notify?.(entry.recipeId, result);
+        }
       } finally {
         this.#running.delete(scheduleId);
       }

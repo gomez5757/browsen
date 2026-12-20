@@ -1,133 +1,212 @@
 {
-  "permissionLabel": {"message":"Izin"},
-  "permissionLevel_read_only": {"message":"Hanya baca"},
-  "permissionLevel_ask_all": {"message":"Tanya untuk semua"},
-  "permissionLevel_ask_sensitive": {"message":"Tanya untuk langkah sensitif"},
-  "permissionLevel_no_ask": {"message":"Jangan tanya"},
-  "permissionTitle": {"message":"Izinkan tindakan ini?"},
-  "permissionAllow": {"message":"Izinkan"},
-  "permissionCancel": {"message":"Batal"},
-  "permissionRequest": {"message":"Agen ingin $one$$two$ di situs $three$.","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
-  "permissionSchedule": {"message":"Izinkan resep “$one$” berjalan sendiri, termasuk langkah sensitifnya?","placeholders":{"one":{"content":"$1"}}},
-  "permissionAction_click": {"message":"mengklik"},
-  "permissionAction_fill": {"message":"mengisi"},
-  "permissionAction_select": {"message":"memilih opsi dari daftar"},
-  "permissionAction_choose": {"message":"memilih opsi"},
-  "permissionAction_check": {"message":"mengubah kotak centang"},
-  "permissionAction_press": {"message":"menekan tombol"},
-  "permissionAction_drag": {"message":"menyeret"},
-  "permissionAction_upload": {"message":"mengunggah file"},
-  "permissionAction_download": {"message":"mengunduh"},
-  "permissionAction_goto": {"message":"membuka halaman"},
-  "permissionAction_back": {"message":"kembali ke halaman sebelumnya"},
-  "permissionAction_forward": {"message":"maju ke halaman berikutnya"},
-  "permissionAction_reload": {"message":"memuat ulang halaman"},
-  "permissionAction_read": {"message":"menyalin kunci"},
-  "logOpen": { "message": "Lihat log" },
-  "logHeading": { "message": "Log aktivitas" },
-  "logDay": { "message": "Hari" },
-  "logReload": { "message": "Segarkan" },
-  "logTime": { "message": "Waktu" },
-  "logSite": { "message": "Situs" },
-  "logSummary": { "message": "Yang dilakukan" },
-  "logOutcome": { "message": "Hasil" },
-  "logPrevious": { "message": "Sebelumnya" },
-  "logNext": { "message": "Berikutnya" },
-  "logLoading": { "message": "Memuat log…" },
-  "logEmpty": { "message": "Tidak ada aktivitas pada hari itu." },
-  "logSuccess": { "message": "Berhasil" },
-  "logBefore": { "message": "Sebelum" },
-  "logAfter": { "message": "Sesudah" },
-  "logUnavailable": { "message": "Log tidak dapat dibuka." },
+  "permissionSite24h": {
+    "message": "Izinkan di situs ini selama 24 jam"
+  },
+  "permissionSiteAlways": {
+    "message": "Selalu izinkan di situs ini"
+  },
+  "permissionSites": {
+    "message": "Situs yang diizinkan"
+  },
+  "permissionPending": {
+    "message": "Izin tertunda"
+  },
+  "permissionSiteNoExpiry": {
+    "message": "Tanpa batas waktu"
+  },
+  "permissionSiteRemove": {
+    "message": "Hapus"
+  },
+  "permissionAction_oauth": {
+    "message": "mengizinkan akses aplikasi"
+  },
+  "permissionAction_sensitive_change": {
+    "message": "mengubah izin atau akses"
+  },
+  "permissionAction_permanent_delete": {
+    "message": "menghapus secara permanen"
+  },
+  "permissionLabel": {
+    "message": "Izin"
+  },
+  "profileLabel": {
+    "message": "Nama profil ini"
+  },
+  "profilePlaceholder": {
+    "message": "mis. Kerja"
+  },
+  "profileSaved": {
+    "message": "Profil disimpan."
+  },
+  "recipeDone": {
+    "message": "Resep terjadwal selesai"
+  },
+  "recipeFailed": {
+    "message": "Resep terjadwal tidak selesai"
+  },
+  "permissionLevel_read_only": {
+    "message": "Hanya baca"
+  },
+  "permissionLevel_ask_all": {
+    "message": "Tanya untuk semua"
+  },
+  "permissionLevel_ask_sensitive": {
+    "message": "Tanya untuk langkah sensitif"
+  },
+  "permissionLevel_no_ask": {
+    "message": "Jangan tanya"
+  },
+  "permissionTitle": {
+    "message": "Izinkan tindakan ini?"
+  },
+  "permissionAllow": {
+    "message": "Izinkan"
+  },
+  "permissionCancel": {
+    "message": "Batal"
+  },
+  "permissionRequest": {
+    "message": "Agen ingin $one$$two$ di situs $three$.",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      },
+      "three": {
+        "content": "$3"
+      }
+    }
+  },
+  "permissionBatch": {
+    "message": "Agen ingin menjalankan kelompok tindakan ini di $one$: $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "permissionMore": {
+    "message": "dan $one$ lainnya",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionSchedule": {
+    "message": "Izinkan resep “$one$” berjalan sendiri, termasuk langkah sensitifnya?",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionAction_click": {
+    "message": "mengklik"
+  },
+  "permissionAction_fill": {
+    "message": "mengisi"
+  },
+  "permissionAction_select": {
+    "message": "memilih opsi dari daftar"
+  },
+  "permissionAction_choose": {
+    "message": "memilih opsi"
+  },
+  "permissionAction_check": {
+    "message": "mengubah kotak centang"
+  },
+  "permissionAction_press": {
+    "message": "menekan tombol"
+  },
+  "permissionAction_drag": {
+    "message": "menyeret"
+  },
+  "permissionAction_upload": {
+    "message": "mengunggah file"
+  },
+  "permissionAction_download": {
+    "message": "mengunduh"
+  },
+  "permissionAction_goto": {
+    "message": "membuka halaman"
+  },
+  "permissionAction_back": {
+    "message": "kembali ke halaman sebelumnya"
+  },
+  "permissionAction_forward": {
+    "message": "maju ke halaman berikutnya"
+  },
+  "permissionAction_reload": {
+    "message": "memuat ulang halaman"
+  },
+  "permissionAction_read": {
+    "message": "menyalin kunci"
+  },
+  "logOpen": {
+    "message": "Lihat log"
+  },
+  "logHeading": {
+    "message": "Log aktivitas"
+  },
+  "logDay": {
+    "message": "Hari"
+  },
+  "logReload": {
+    "message": "Segarkan"
+  },
+  "logTime": {
+    "message": "Waktu"
+  },
+  "logSite": {
+    "message": "Situs"
+  },
+  "logSummary": {
+    "message": "Yang dilakukan"
+  },
+  "logOutcome": {
+    "message": "Hasil"
+  },
+  "logPrevious": {
+    "message": "Sebelumnya"
+  },
+  "logNext": {
+    "message": "Berikutnya"
+  },
+  "logLoading": {
+    "message": "Memuat log…"
+  },
+  "logEmpty": {
+    "message": "Tidak ada aktivitas pada hari itu."
+  },
+  "logSuccess": {
+    "message": "Berhasil"
+  },
+  "logBefore": {
+    "message": "Sebelum"
+  },
+  "logAfter": {
+    "message": "Sesudah"
+  },
+  "logUnavailable": {
+    "message": "Log tidak dapat dibuka."
+  },
   "languageTag": {
     "message": "id"
   },
-  "actionSnapshot": {
-    "message": "Baca halaman"
-  },
-  "actionClick": {
-    "message": "Klik item"
-  },
-  "actionFill": {
-    "message": "Masukkan teks"
-  },
-  "actionFillPii": {
-    "message": "Isi data pribadi"
-  },
-  "actionScroll": {
-    "message": "Gulir halaman"
-  },
-  "actionNavigate": {
-    "message": "Buka alamat"
-  },
-  "actionPayment": {
-    "message": "Lakukan pembayaran"
-  },
-  "actionSend": {
-    "message": "Kirim"
-  },
-  "actionOauth": {
-    "message": "Hubungkan akun"
-  },
-  "actionSensitiveChange": {
-    "message": "Lakukan perubahan sensitif"
-  },
-  "actionNetworkSummary": {
-    "message": "Lihat ringkasan koneksi"
-  },
   "cmdPanicStop": {
     "message": "Hentikan sekarang"
-  },
-  "cmdPinToPrompt": {
-    "message": "Gunakan informasi ini"
-  },
-  "approvalTitle": {
-    "message": "Izinkan tindakan ini?"
-  },
-  "approve": {
-    "message": "Setujui"
-  },
-  "deny": {
-    "message": "Tolak"
-  },
-  "grant": {
-    "message": "Izinkan di tab ini"
-  },
-  "site": {
-    "message": "Situs"
-  },
-  "action": {
-    "message": "Tindakan"
-  },
-  "recipient": {
-    "message": "Penerima"
-  },
-  "change": {
-    "message": "Perubahan"
-  },
-  "address": {
-    "message": "Alamat"
-  },
-  "amount": {
-    "message": "Jumlah"
-  },
-  "statusActive": {
-    "message": "Sesi aktif di tab ini"
-  },
-  "statusRevoked": {
-    "message": "Izin telah dicabut. Persetujuan Anda diperlukan untuk memulai lagi."
   },
   "statusIdle": {
     "message": "Tidak ada sesi di tab ini"
   },
   "statusDisconnected": {
     "message": "Browsen terputus"
-  },
-  "modeReadOnly": {
-    "message": "Hanya baca"
-  },
-  "modeInteractive": {
-    "message": "Bantuan interaktif"
   },
   "shortcutUnassigned": {
     "message": "Belum ada pintasan"
@@ -149,12 +228,6 @@
   },
   "firefoxDescription": {
     "message": "Bagikan ringkasan susunan tab yang dipilih dengan Browsen di komputer Anda."
-  },
-  "handoverInstructions": {
-    "message": "Giliran Anda. Selesaikan langkah ini, lalu klik Lanjutkan."
-  },
-  "handoverContinue": {
-    "message": "Lanjutkan"
   },
   "firefoxIntro": {
     "message": "Kirim jumlah bagian utama, judul, tabel, dan daftar di tab ini serta detail teknis koneksi ke Browsen di komputer Anda."
@@ -179,6 +252,9 @@
   },
   "handoverTitle": {
     "message": "Browsen membutuhkan bantuan Anda"
+  },
+  "handoverUseNotification": {
+    "message": "Jawab di notifikasi Browsen."
   },
   "handoverDone": {
     "message": "Selesai"
@@ -237,5 +313,23 @@
   },
   "firefoxTabUnavailable": {
     "message": "Pilih tab web biasa dan biarkan tab tersebut terbuka saat membagikan ringkasan."
+  },
+  "permissionAction_webmcp": {
+    "message": "menggunakan alat dari situs"
+  },
+  "permissionAction_session_restore": {
+    "message": "memulihkan sesi tersimpan"
+  },
+  "viewerAccessLabel": {
+    "message": "Live viewer"
+  },
+  "viewerAccess_off": {
+    "message": "Off"
+  },
+  "viewerAccess_agent": {
+    "message": "Agent tabs only"
+  },
+  "viewerAccess_all": {
+    "message": "All tabs"
   }
 }

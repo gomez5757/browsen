@@ -1,9 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { copyFile, cp, mkdir, realpath, rm } from 'node:fs/promises';
+import { copyFile, cp, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { rolldown } from 'rolldown';
+import { buildPageScripts } from './page-scripts.mjs';
+import { buildPermissionRulesJson } from './permission-rules.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const output = resolve(root, 'dist/chrome');
@@ -51,4 +53,9 @@ try {
 } finally {
   await bundle.close();
 }
+// Page scripts that only some tools use: minified like the worker and packaged as page/scripts.json, which the
+// worker reads with chrome.runtime.getURL when a tool needs one (see src/mv3/page-scripts.ts).
+await mkdir(resolve(output, 'page'), { recursive: true });
+await writeFile(resolve(output, 'page/scripts.json'), JSON.stringify(await buildPageScripts(root)));
+await writeFile(resolve(output, 'mv3/permissions-rules.json'), JSON.stringify(await buildPermissionRulesJson(root)));
 console.log(`Built ${output}`);

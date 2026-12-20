@@ -8,12 +8,10 @@ import { rolldown } from 'rolldown';
 import { audit, auditArchives, geckoDataCollection, serializedSmoke } from './audit-stores.mjs';
 import { readZip, zip } from './zip.mjs';
 import { writeReleaseFiles } from '../../packages/browser-extension/scripts/package-stores.mjs';
+import { buildPageScripts } from '../../packages/browser-extension/scripts/page-scripts.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const fixtureWorker = Buffer.from(`
-function watchPageShow(binding) {
-  addEventListener('pageshow', event => { if (event.isTrusted && event.persisted) globalThis[binding]('persisted'); });
-}
 function idleSample() {}
 const IDLE_SAMPLE = '"42:1"';
 function collectPageText() {}
@@ -70,19 +68,52 @@ test('ZIP local CRC, sizes and flags must match the central directory', () => {
   }
 });
 
-test('Chrome audits the declared internal worker, including its smoke and 200000-byte limit', async () => {
+test('Chrome audits the declared internal worker, including its smoke and 220000-byte limit', async () => {
   const files = buildFiles();
-  files.set('mv3/service-worker.js', Buffer.alloc(200_001));
+  files.set('mv3/service-worker.js', Buffer.alloc(220_001));
   assert.deepEqual(failed(await audit('chrome', 'fixture', async () => files)), []);
-  const broken = buildFiles(undefined, Buffer.from(fixtureWorker.toString().replace("globalThis[binding]('persisted')", 'missingReference()')));
+  const broken = buildFiles(undefined, Buffer.from(fixtureWorker.toString().replace('function readStateScripts() {', '$& missingReference();')));
   broken.set('mv3/service-worker.js', fixtureWorker);
   assert.equal(resultFor(await audit('chrome', 'fixture', async () => broken), 'Serialized worker smoke')[1], 'FAIL');
-  for (const size of [200_000, 200_001]) {
+  for (const size of [220_000, 220_001]) {
     const padded = Buffer.concat([fixtureWorker, Buffer.alloc(size - fixtureWorker.length, ' ')]);
     const results = await audit('chrome', 'fixture', async () => buildFiles(undefined, padded));
-    assert.equal(resultFor(results, 'Chrome worker size')[1], size === 200_000 ? 'PASS' : 'FAIL');
+    assert.equal(resultFor(results, 'Chrome worker size')[1], size === 220_000 ? 'PASS' : 'FAIL');
     assert.equal(resultFor(results, 'Serialized worker smoke')[1], 'PASS');
   }
+});
+
+test('Chrome worker loads only packaged files and page scripts stay single functions', async () => {
+  const worker = Buffer.from(fixtureWorker.toString().replace(/function readStateScripts\(\) \{.*\n/, '')
+    + 'async function load() { return fetch(chrome.runtime.getURL(`page/scripts.json`)); }\n');
+  const pageScripts = { readStateScripts: "function(){return [{ source: 'next', text: '{}' }]}", other: 'async (a) => a' };
+  const files = buildFiles(undefined, worker);
+  files.set('page/scripts.json', Buffer.from(JSON.stringify(pageScripts)));
+  const results = await audit('chrome', 'fixture', async () => files);
+  assert.deepEqual(failed(results), []);
+  assert.equal(resultFor(results, 'Worker loads only packaged files')[3], 'page/scripts.json');
+  for (const [script, check] of [
+    ["function(){}),fetch('x'),(function(){}", 'Packaged page scripts'],
+    ['function(){};function(){}', 'Packaged page scripts'],
+    ['1', 'Packaged page scripts'],
+    ['function(){ return eval("1") }', 'eval() or new Function()'],
+  ]) {
+    const broken = new Map(files).set('page/scripts.json', Buffer.from(JSON.stringify({ ...pageScripts, other: script })));
+    assert.equal(resultFor(await audit('chrome', 'fixture', async () => broken), check)[1], 'FAIL', script);
+  }
+  for (const content of ['[]', '{"a":1}', 'not json']) {
+    const broken = new Map(files).set('page/scripts.json', Buffer.from(content));
+    assert.equal(resultFor(await audit('chrome', 'fixture', async () => broken), 'Packaged page scripts')[1], 'FAIL', content);
+  }
+  for (const call of ['fetch(url)', 'fetch(`https://example.test/a.json`)', 'fetch(chrome.runtime.getURL(`page/${name}.json`))',
+    'fetch(chrome.runtime.getURL(`page/missing.json`))']) {
+    const broken = new Map(files).set('custom/worker.js', Buffer.concat([worker, Buffer.from(call)]));
+    assert.equal(resultFor(await audit('chrome', 'fixture', async () => broken), 'Worker loads only packaged files')[1], 'FAIL', call);
+  }
+  const missing = new Map(files);
+  missing.delete('page/scripts.json');
+  assert.equal(resultFor(await audit('chrome', 'fixture', async () => missing), 'Worker loads only packaged files')[1], 'FAIL');
+  assert.equal(resultFor(await audit('chrome', 'fixture', async () => missing), 'Serialized worker smoke')[1], 'FAIL');
 });
 
 test('Chrome requires a declared worker that exists inside the extension', async () => {
@@ -210,10 +241,24 @@ test('serialized page code survives Rolldown compression and fails on a missing 
   try {
     const { output } = await bundle.generate({ format: 'esm', comments: false, minify: { compress: true, mangle: false } });
     const worker = output.find(part => part.fileName === 'mv3/service-worker.js').code;
-    assert.deepEqual(serializedSmoke(Buffer.from(worker)), []);
-    const broken = worker.replace(/function watchPageShow\([^)]*\)\s*\{/, '$& missingReference();');
-    assert.match(serializedSmoke(Buffer.from(broken)).join('\n'), /watchPageShow: missingReference/);
+    const pageScripts = await buildPageScripts(extension);
+    assert.deepEqual(serializedSmoke(Buffer.from(worker), pageScripts), []);
+    const broken = worker.replace(/function idleSample\([^)]*\)\s*\{/, '$& missingReference();');
+    assert.match(serializedSmoke(Buffer.from(broken), pageScripts).join('\n'), /IDLE_SAMPLE: missingReference/);
+    const brokenPage = { ...pageScripts, readStateScripts: pageScripts.readStateScripts.replace(/\{/, '$& missingReference();') };
+    assert.match(serializedSmoke(Buffer.from(worker), brokenPage).join('\n'), /readStateScripts: missingReference/);
   } finally {
     await bundle.close();
   }
+});
+
+test('page scripts fail the build when a function leans on shared top-level code', async t => {
+  const { directory } = await temporaryRepository(t);
+  await mkdir(join(directory, 'src/page'), { recursive: true });
+  await writeFile(join(directory, 'tsconfig.build.json'), '{}');
+  const script = join(directory, 'src/page/scripts.ts');
+  await writeFile(script, 'export function alone(a: number) { return a * 2; }\n');
+  assert.deepEqual(Object.keys(await buildPageScripts(directory)), ['alone']);
+  await writeFile(script, 'const shared = (a: number) => a * Math.random();\nexport function leans(a: number) { return shared(a) + shared(a + 1); }\n');
+  await assert.rejects(buildPageScripts(directory), /must not share top-level code/);
 });

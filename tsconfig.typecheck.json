@@ -1,0 +1,12 @@
+{
+  "files": [],
+  "references": [
+    { "path": "./packages/core-protocol/tsconfig.json" },
+    { "path": "./packages/native-host/tsconfig.json" },
+    { "path": "./packages/browser-drivers/tsconfig.json" },
+    { "path": "./packages/relay-bridge/tsconfig.json" },
+    { "path": "./packages/cli-mcp/tsconfig.json" },
+    { "path": "./packages/browser-extension/tsconfig.json" },
+    { "path": "./cloud-relay/tsconfig.json" }
+  ]
+}

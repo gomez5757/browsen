@@ -1,133 +1,212 @@
 {
-  "permissionLabel": {"message":"Behörigheter"},
-  "permissionLevel_read_only": {"message":"Endast läsning"},
-  "permissionLevel_ask_all": {"message":"Fråga för allt"},
-  "permissionLevel_ask_sensitive": {"message":"Fråga vid känsliga steg"},
-  "permissionLevel_no_ask": {"message":"Fråga inte"},
-  "permissionTitle": {"message":"Tillåt den här åtgärden?"},
-  "permissionAllow": {"message":"Tillåt"},
-  "permissionCancel": {"message":"Avbryt"},
-  "permissionRequest": {"message":"Agenten vill $one$$two$ på $three$.","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
-  "permissionSchedule": {"message":"Tillåt att receptet ”$one$” körs av sig självt, inklusive dess känsliga steg?","placeholders":{"one":{"content":"$1"}}},
-  "permissionAction_click": {"message":"klicka"},
-  "permissionAction_fill": {"message":"fylla i"},
-  "permissionAction_select": {"message":"välja ett värde i en lista"},
-  "permissionAction_choose": {"message":"välja ett alternativ"},
-  "permissionAction_check": {"message":"ändra en kryssruta"},
-  "permissionAction_press": {"message":"trycka på en tangent"},
-  "permissionAction_drag": {"message":"dra"},
-  "permissionAction_upload": {"message":"ladda upp en fil"},
-  "permissionAction_download": {"message":"ladda ner"},
-  "permissionAction_goto": {"message":"öppna en sida"},
-  "permissionAction_back": {"message":"gå tillbaka"},
-  "permissionAction_forward": {"message":"gå framåt"},
-  "permissionAction_reload": {"message":"ladda om sidan"},
-  "permissionAction_read": {"message":"kopiera en nyckel"},
-  "logOpen": { "message": "Visa logg" },
-  "logHeading": { "message": "Aktivitetslogg" },
-  "logDay": { "message": "Dag" },
-  "logReload": { "message": "Uppdatera" },
-  "logTime": { "message": "Tid" },
-  "logSite": { "message": "Webbplats" },
-  "logSummary": { "message": "Vad den gjorde" },
-  "logOutcome": { "message": "Resultat" },
-  "logPrevious": { "message": "Föregående" },
-  "logNext": { "message": "Nästa" },
-  "logLoading": { "message": "Läser in loggen…" },
-  "logEmpty": { "message": "Ingen aktivitet den här dagen." },
-  "logSuccess": { "message": "Lyckades" },
-  "logBefore": { "message": "Före" },
-  "logAfter": { "message": "Efter" },
-  "logUnavailable": { "message": "Det gick inte att öppna loggen." },
+  "permissionSite24h": {
+    "message": "Tillåt på den här webbplatsen i 24 timmar"
+  },
+  "permissionSiteAlways": {
+    "message": "Tillåt alltid på den här webbplatsen"
+  },
+  "permissionSites": {
+    "message": "Webbplatser med behörighet"
+  },
+  "permissionPending": {
+    "message": "Väntande behörigheter"
+  },
+  "permissionSiteNoExpiry": {
+    "message": "Upphör aldrig"
+  },
+  "permissionSiteRemove": {
+    "message": "Ta bort"
+  },
+  "permissionAction_oauth": {
+    "message": "ge en app åtkomst"
+  },
+  "permissionAction_sensitive_change": {
+    "message": "ändra behörigheter eller åtkomst"
+  },
+  "permissionAction_permanent_delete": {
+    "message": "radera permanent"
+  },
+  "permissionLabel": {
+    "message": "Behörigheter"
+  },
+  "profileLabel": {
+    "message": "Namn på den här profilen"
+  },
+  "profilePlaceholder": {
+    "message": "t.ex. Jobb"
+  },
+  "profileSaved": {
+    "message": "Profilen har sparats."
+  },
+  "recipeDone": {
+    "message": "Schemalagt recept klart"
+  },
+  "recipeFailed": {
+    "message": "Schemalagt recept blev inte klart"
+  },
+  "permissionLevel_read_only": {
+    "message": "Endast läsning"
+  },
+  "permissionLevel_ask_all": {
+    "message": "Fråga för allt"
+  },
+  "permissionLevel_ask_sensitive": {
+    "message": "Fråga vid känsliga steg"
+  },
+  "permissionLevel_no_ask": {
+    "message": "Fråga inte"
+  },
+  "permissionTitle": {
+    "message": "Tillåt den här åtgärden?"
+  },
+  "permissionAllow": {
+    "message": "Tillåt"
+  },
+  "permissionCancel": {
+    "message": "Avbryt"
+  },
+  "permissionRequest": {
+    "message": "Agenten vill $one$$two$ på $three$.",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      },
+      "three": {
+        "content": "$3"
+      }
+    }
+  },
+  "permissionBatch": {
+    "message": "Agenten vill köra den här gruppen av åtgärder på $one$: $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "permissionMore": {
+    "message": "och $one$ till",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionSchedule": {
+    "message": "Tillåt att receptet ”$one$” körs av sig självt, inklusive dess känsliga steg?",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionAction_click": {
+    "message": "klicka"
+  },
+  "permissionAction_fill": {
+    "message": "fylla i"
+  },
+  "permissionAction_select": {
+    "message": "välja ett värde i en lista"
+  },
+  "permissionAction_choose": {
+    "message": "välja ett alternativ"
+  },
+  "permissionAction_check": {
+    "message": "ändra en kryssruta"
+  },
+  "permissionAction_press": {
+    "message": "trycka på en tangent"
+  },
+  "permissionAction_drag": {
+    "message": "dra"
+  },
+  "permissionAction_upload": {
+    "message": "ladda upp en fil"
+  },
+  "permissionAction_download": {
+    "message": "ladda ner"
+  },
+  "permissionAction_goto": {
+    "message": "öppna en sida"
+  },
+  "permissionAction_back": {
+    "message": "gå tillbaka"
+  },
+  "permissionAction_forward": {
+    "message": "gå framåt"
+  },
+  "permissionAction_reload": {
+    "message": "ladda om sidan"
+  },
+  "permissionAction_read": {
+    "message": "kopiera en nyckel"
+  },
+  "logOpen": {
+    "message": "Visa logg"
+  },
+  "logHeading": {
+    "message": "Aktivitetslogg"
+  },
+  "logDay": {
+    "message": "Dag"
+  },
+  "logReload": {
+    "message": "Uppdatera"
+  },
+  "logTime": {
+    "message": "Tid"
+  },
+  "logSite": {
+    "message": "Webbplats"
+  },
+  "logSummary": {
+    "message": "Vad den gjorde"
+  },
+  "logOutcome": {
+    "message": "Resultat"
+  },
+  "logPrevious": {
+    "message": "Föregående"
+  },
+  "logNext": {
+    "message": "Nästa"
+  },
+  "logLoading": {
+    "message": "Läser in loggen…"
+  },
+  "logEmpty": {
+    "message": "Ingen aktivitet den här dagen."
+  },
+  "logSuccess": {
+    "message": "Lyckades"
+  },
+  "logBefore": {
+    "message": "Före"
+  },
+  "logAfter": {
+    "message": "Efter"
+  },
+  "logUnavailable": {
+    "message": "Det gick inte att öppna loggen."
+  },
   "languageTag": {
     "message": "sv"
   },
-  "actionSnapshot": {
-    "message": "Läs sidan"
-  },
-  "actionClick": {
-    "message": "Klicka på ett objekt"
-  },
-  "actionFill": {
-    "message": "Skriv in text"
-  },
-  "actionFillPii": {
-    "message": "Fyll i personuppgifter"
-  },
-  "actionScroll": {
-    "message": "Rulla på sidan"
-  },
-  "actionNavigate": {
-    "message": "Öppna en adress"
-  },
-  "actionPayment": {
-    "message": "Gör en betalning"
-  },
-  "actionSend": {
-    "message": "Skicka"
-  },
-  "actionOauth": {
-    "message": "Anslut ett konto"
-  },
-  "actionSensitiveChange": {
-    "message": "Gör en känslig ändring"
-  },
-  "actionNetworkSummary": {
-    "message": "Visa en översikt över anslutningarna"
-  },
   "cmdPanicStop": {
     "message": "Stoppa nu"
-  },
-  "cmdPinToPrompt": {
-    "message": "Använd den här uppgiften"
-  },
-  "approvalTitle": {
-    "message": "Tillåta den här åtgärden?"
-  },
-  "approve": {
-    "message": "Godkänn"
-  },
-  "deny": {
-    "message": "Neka"
-  },
-  "grant": {
-    "message": "Tillåt på den här fliken"
-  },
-  "site": {
-    "message": "Webbplats"
-  },
-  "action": {
-    "message": "Åtgärd"
-  },
-  "recipient": {
-    "message": "Mottagare"
-  },
-  "change": {
-    "message": "Ändring"
-  },
-  "address": {
-    "message": "Adress"
-  },
-  "amount": {
-    "message": "Belopp"
-  },
-  "statusActive": {
-    "message": "En session pågår på den här fliken"
-  },
-  "statusRevoked": {
-    "message": "Behörigheten har återkallats. Du måste godkänna att en ny session startas."
   },
   "statusIdle": {
     "message": "Ingen session på den här fliken"
   },
   "statusDisconnected": {
     "message": "Browsen är frånkopplat"
-  },
-  "modeReadOnly": {
-    "message": "Endast läsning"
-  },
-  "modeInteractive": {
-    "message": "Interaktiv hjälp"
   },
   "shortcutUnassigned": {
     "message": "Inget kortkommando har valts"
@@ -149,12 +228,6 @@
   },
   "firefoxDescription": {
     "message": "Dela en översikt över hur den valda fliken är uppbyggd med Browsen på din dator."
-  },
-  "handoverInstructions": {
-    "message": "Nu är det din tur. Slutför steget och klicka på Fortsätt."
-  },
-  "handoverContinue": {
-    "message": "Fortsätt"
   },
   "firefoxIntro": {
     "message": "Skicka antalet huvudavsnitt, rubriker, tabeller och listor på den här fliken samt tekniska anslutningsuppgifter till Browsen på din dator."
@@ -179,6 +252,9 @@
   },
   "handoverTitle": {
     "message": "Browsen behöver din hjälp"
+  },
+  "handoverUseNotification": {
+    "message": "Svara i Browsen-aviseringen."
   },
   "handoverDone": {
     "message": "Klar"
@@ -237,5 +313,23 @@
   },
   "firefoxTabUnavailable": {
     "message": "Välj en vanlig webbflik och låt den vara öppen medan du delar sammanfattningen."
+  },
+  "permissionAction_webmcp": {
+    "message": "använda ett verktyg på webbplatsen"
+  },
+  "permissionAction_session_restore": {
+    "message": "återställa en sparad session"
+  },
+  "viewerAccessLabel": {
+    "message": "Live viewer"
+  },
+  "viewerAccess_off": {
+    "message": "Off"
+  },
+  "viewerAccess_agent": {
+    "message": "Agent tabs only"
+  },
+  "viewerAccess_all": {
+    "message": "All tabs"
   }
 }

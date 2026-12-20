@@ -1,133 +1,212 @@
 {
-  "permissionLabel": {"message":"الأذونات"},
-  "permissionLevel_read_only": {"message":"قراءة فقط"},
-  "permissionLevel_ask_all": {"message":"السؤال عن كل شيء"},
-  "permissionLevel_ask_sensitive": {"message":"السؤال عن الخطوات الحساسة"},
-  "permissionLevel_no_ask": {"message":"عدم السؤال"},
-  "permissionTitle": {"message":"هل تسمح بهذا الإجراء؟"},
-  "permissionAllow": {"message":"سماح"},
-  "permissionCancel": {"message":"إلغاء"},
-  "permissionRequest": {"message":"يريد الوكيل أن $one$$two$ في موقع $three$.","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
-  "permissionSchedule": {"message":"هل تسمح للوصفة «$one$» بأن تعمل وحدها، بما في ذلك خطواتها الحساسة؟","placeholders":{"one":{"content":"$1"}}},
-  "permissionAction_click": {"message":"ينقر"},
-  "permissionAction_fill": {"message":"يملأ"},
-  "permissionAction_select": {"message":"يختار خيارا من قائمة"},
-  "permissionAction_choose": {"message":"يختار خيارا"},
-  "permissionAction_check": {"message":"يغيّر مربع الاختيار"},
-  "permissionAction_press": {"message":"يضغط مفتاحا"},
-  "permissionAction_drag": {"message":"يسحب"},
-  "permissionAction_upload": {"message":"يرفع ملفا"},
-  "permissionAction_download": {"message":"ينزّل"},
-  "permissionAction_goto": {"message":"يفتح صفحة"},
-  "permissionAction_back": {"message":"يعود إلى الصفحة السابقة"},
-  "permissionAction_forward": {"message":"يتقدّم إلى الصفحة التالية"},
-  "permissionAction_reload": {"message":"يعيد تحميل الصفحة"},
-  "permissionAction_read": {"message":"ينسخ مفتاحا"},
-  "logOpen": { "message": "عرض السجل" },
-  "logHeading": { "message": "سجل النشاط" },
-  "logDay": { "message": "اليوم" },
-  "logReload": { "message": "تحديث" },
-  "logTime": { "message": "الوقت" },
-  "logSite": { "message": "الموقع" },
-  "logSummary": { "message": "ما الذي فعله" },
-  "logOutcome": { "message": "النتيجة" },
-  "logPrevious": { "message": "السابق" },
-  "logNext": { "message": "التالي" },
-  "logLoading": { "message": "جارٍ تحميل السجل…" },
-  "logEmpty": { "message": "لا يوجد نشاط في هذا اليوم." },
-  "logSuccess": { "message": "نجاح" },
-  "logBefore": { "message": "قبل" },
-  "logAfter": { "message": "بعد" },
-  "logUnavailable": { "message": "تعذّر فتح السجل." },
+  "permissionSite24h": {
+    "message": "السماح على هذا الموقع لمدة 24 ساعة"
+  },
+  "permissionSiteAlways": {
+    "message": "السماح دائمًا على هذا الموقع"
+  },
+  "permissionSites": {
+    "message": "المواقع المسموح بها"
+  },
+  "permissionPending": {
+    "message": "الأذونات المعلقة"
+  },
+  "permissionSiteNoExpiry": {
+    "message": "بلا تاريخ انتهاء"
+  },
+  "permissionSiteRemove": {
+    "message": "إزالة"
+  },
+  "permissionAction_oauth": {
+    "message": "السماح لتطبيق بالوصول"
+  },
+  "permissionAction_sensitive_change": {
+    "message": "تغيير الأذونات أو صلاحيات الوصول"
+  },
+  "permissionAction_permanent_delete": {
+    "message": "الحذف نهائيًا"
+  },
+  "permissionLabel": {
+    "message": "الأذونات"
+  },
+  "profileLabel": {
+    "message": "اسم هذا الملف الشخصي"
+  },
+  "profilePlaceholder": {
+    "message": "مثال: العمل"
+  },
+  "profileSaved": {
+    "message": "تم حفظ الملف الشخصي."
+  },
+  "recipeDone": {
+    "message": "اكتملت الوصفة المجدولة"
+  },
+  "recipeFailed": {
+    "message": "لم تكتمل الوصفة المجدولة"
+  },
+  "permissionLevel_read_only": {
+    "message": "قراءة فقط"
+  },
+  "permissionLevel_ask_all": {
+    "message": "السؤال عن كل شيء"
+  },
+  "permissionLevel_ask_sensitive": {
+    "message": "السؤال عن الخطوات الحساسة"
+  },
+  "permissionLevel_no_ask": {
+    "message": "عدم السؤال"
+  },
+  "permissionTitle": {
+    "message": "هل تسمح بهذا الإجراء؟"
+  },
+  "permissionAllow": {
+    "message": "سماح"
+  },
+  "permissionCancel": {
+    "message": "إلغاء"
+  },
+  "permissionRequest": {
+    "message": "يريد الوكيل أن $one$$two$ في موقع $three$.",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      },
+      "three": {
+        "content": "$3"
+      }
+    }
+  },
+  "permissionBatch": {
+    "message": "يريد الوكيل تنفيذ هذه المجموعة من الإجراءات على $one$: $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "permissionMore": {
+    "message": "و$one$ أخرى",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionSchedule": {
+    "message": "هل تسمح للوصفة «$one$» بأن تعمل وحدها، بما في ذلك خطواتها الحساسة؟",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionAction_click": {
+    "message": "ينقر"
+  },
+  "permissionAction_fill": {
+    "message": "يملأ"
+  },
+  "permissionAction_select": {
+    "message": "يختار خيارا من قائمة"
+  },
+  "permissionAction_choose": {
+    "message": "يختار خيارا"
+  },
+  "permissionAction_check": {
+    "message": "يغيّر مربع الاختيار"
+  },
+  "permissionAction_press": {
+    "message": "يضغط مفتاحا"
+  },
+  "permissionAction_drag": {
+    "message": "يسحب"
+  },
+  "permissionAction_upload": {
+    "message": "يرفع ملفا"
+  },
+  "permissionAction_download": {
+    "message": "ينزّل"
+  },
+  "permissionAction_goto": {
+    "message": "يفتح صفحة"
+  },
+  "permissionAction_back": {
+    "message": "يعود إلى الصفحة السابقة"
+  },
+  "permissionAction_forward": {
+    "message": "يتقدّم إلى الصفحة التالية"
+  },
+  "permissionAction_reload": {
+    "message": "يعيد تحميل الصفحة"
+  },
+  "permissionAction_read": {
+    "message": "ينسخ مفتاحا"
+  },
+  "logOpen": {
+    "message": "عرض السجل"
+  },
+  "logHeading": {
+    "message": "سجل النشاط"
+  },
+  "logDay": {
+    "message": "اليوم"
+  },
+  "logReload": {
+    "message": "تحديث"
+  },
+  "logTime": {
+    "message": "الوقت"
+  },
+  "logSite": {
+    "message": "الموقع"
+  },
+  "logSummary": {
+    "message": "ما الذي فعله"
+  },
+  "logOutcome": {
+    "message": "النتيجة"
+  },
+  "logPrevious": {
+    "message": "السابق"
+  },
+  "logNext": {
+    "message": "التالي"
+  },
+  "logLoading": {
+    "message": "جارٍ تحميل السجل…"
+  },
+  "logEmpty": {
+    "message": "لا يوجد نشاط في هذا اليوم."
+  },
+  "logSuccess": {
+    "message": "نجاح"
+  },
+  "logBefore": {
+    "message": "قبل"
+  },
+  "logAfter": {
+    "message": "بعد"
+  },
+  "logUnavailable": {
+    "message": "تعذّر فتح السجل."
+  },
   "languageTag": {
     "message": "ar"
   },
-  "actionSnapshot": {
-    "message": "قراءة الصفحة"
-  },
-  "actionClick": {
-    "message": "النقر على عنصر"
-  },
-  "actionFill": {
-    "message": "إدخال نص"
-  },
-  "actionFillPii": {
-    "message": "إدخال البيانات الشخصية"
-  },
-  "actionScroll": {
-    "message": "تمرير الصفحة"
-  },
-  "actionNavigate": {
-    "message": "فتح عنوان"
-  },
-  "actionPayment": {
-    "message": "إجراء عملية دفع"
-  },
-  "actionSend": {
-    "message": "إرسال"
-  },
-  "actionOauth": {
-    "message": "ربط حساب"
-  },
-  "actionSensitiveChange": {
-    "message": "إجراء تغيير حساس"
-  },
-  "actionNetworkSummary": {
-    "message": "عرض ملخّص الاتصالات"
-  },
   "cmdPanicStop": {
     "message": "إيقاف الآن"
-  },
-  "cmdPinToPrompt": {
-    "message": "استخدام هذه المعلومة"
-  },
-  "approvalTitle": {
-    "message": "هل تسمح بهذا الإجراء؟"
-  },
-  "approve": {
-    "message": "موافقة"
-  },
-  "deny": {
-    "message": "رفض"
-  },
-  "grant": {
-    "message": "السماح في علامة التبويب هذه"
-  },
-  "site": {
-    "message": "الموقع"
-  },
-  "action": {
-    "message": "الإجراء"
-  },
-  "recipient": {
-    "message": "المستلم"
-  },
-  "change": {
-    "message": "التغيير"
-  },
-  "address": {
-    "message": "العنوان"
-  },
-  "amount": {
-    "message": "المبلغ"
-  },
-  "statusActive": {
-    "message": "توجد جلسة نشطة في علامة التبويب هذه"
-  },
-  "statusRevoked": {
-    "message": "أُلغي الإذن. يلزم الحصول على موافقتك للبدء من جديد."
   },
   "statusIdle": {
     "message": "لا توجد جلسة في علامة التبويب هذه"
   },
   "statusDisconnected": {
     "message": "انقطع اتصال Browsen"
-  },
-  "modeReadOnly": {
-    "message": "للقراءة فقط"
-  },
-  "modeInteractive": {
-    "message": "مساعدة تفاعلية"
   },
   "shortcutUnassigned": {
     "message": "لم يُعيّن اختصار"
@@ -149,12 +228,6 @@
   },
   "firefoxDescription": {
     "message": "شارك ملخّص بنية علامة التبويب المحددة مع Browsen على جهاز الكمبيوتر."
-  },
-  "handoverInstructions": {
-    "message": "حان دورك. أكمل هذه الخطوة ثم اضغط على «متابعة»."
-  },
-  "handoverContinue": {
-    "message": "متابعة"
   },
   "firefoxIntro": {
     "message": "أرسل إلى Browsen على جهاز الكمبيوتر عدد الأقسام الرئيسية والعناوين والجداول والقوائم في علامة التبويب هذه، بالإضافة إلى التفاصيل التقنية للاتصال."
@@ -179,6 +252,9 @@
   },
   "handoverTitle": {
     "message": "يحتاج Browsen إلى مساعدتك"
+  },
+  "handoverUseNotification": {
+    "message": "أجب من إشعار Browsen."
   },
   "handoverDone": {
     "message": "تم"
@@ -237,5 +313,23 @@
   },
   "firefoxTabUnavailable": {
     "message": "اختر علامة تبويب ويب عادية واتركها مفتوحة أثناء مشاركة الملخص."
+  },
+  "permissionAction_webmcp": {
+    "message": "استخدام أداة من الموقع"
+  },
+  "permissionAction_session_restore": {
+    "message": "استعادة جلسة محفوظة"
+  },
+  "viewerAccessLabel": {
+    "message": "Live viewer"
+  },
+  "viewerAccess_off": {
+    "message": "Off"
+  },
+  "viewerAccess_agent": {
+    "message": "Agent tabs only"
+  },
+  "viewerAccess_all": {
+    "message": "All tabs"
   }
 }

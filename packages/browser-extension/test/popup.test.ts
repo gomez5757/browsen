@@ -1,4 +1,3 @@
-import type { Action } from '@browsen/core-protocol';
 import { readdirSync, readFileSync } from 'node:fs';
 import { afterEach, expect, it, vi } from 'vitest';
 
@@ -96,17 +95,10 @@ class DocumentStub {
       node.hidden = /\bhidden\b/.test(openingTag);
       this.elements.set(id!, node);
     }
-    this.node('offer').append(this.createElement('p'), this.node('grant'));
-    this.node('handover').append(this.createElement('p'), this.node('continue'));
     this.node('spaces').append(this.node('spaces-heading'), this.node('spaces-list'));
     this.node('panic-key').append(this.createElement('kbd'));
-    this.node('pin-key').append(this.createElement('kbd'));
-    for (const id of ['approval', 'close-space']) {
-      const sections = html.match(new RegExp(`<dialog id="${id}"[^>]*>([\\s\\S]*?)</dialog>`));
-      for (const [, child] of sections?.[1]?.matchAll(/\bid="([^"]+)"/g) ?? []) {
-        this.node(id).append(this.node(child!));
-      }
-    }
+    const dialog = html.match(/<dialog id="close-space"[^>]*>([\s\S]*?)<\/dialog>/);
+    for (const [, child] of dialog?.[1]?.matchAll(/\bid="([^"]+)"/g) ?? []) this.node('close-space').append(this.node(child!));
   }
 
   createElement(tag: string): ElementStub {
@@ -124,31 +116,31 @@ class DocumentStub {
   }
 }
 
-type Message = { type: string };
+type Message = { type: string; host?: string; id?: string; answer?: string };
 type Sender = { id?: string; tab?: { id: number } };
 
-const status = (fields: object = {}) => ({ connected: true, revoked: false, shortcuts: {}, ...fields });
+const status = (fields: object = {}) => ({ connected: true, shortcuts: {}, ...fields });
 type StatusResponse = ReturnType<typeof status> | false;
 
-const origin = 'https://example.test';
-const offer = { origin, token: 'offer-1', mode: 'strict_read' };
-const approval = (action: Action, token = 'approval-1') => ({ action, origin, token });
-const element = {
-  ref: '@e1',
-  document: { profileId: 'profile-1', tabId: 1, frameId: 0, documentId: 'document-1', generation: 1 },
-};
 const firstSpace = { space: 'بحث <draft>', count: 2 };
 const spaces = [firstSpace, { space: 'Review', count: 1 }];
 const flush = () => new Promise<void>(resolve => setImmediate(resolve));
 
-async function openPopup(initial = status(), messages: Record<string, string> = {}) {
+async function openPopup(initial = status(), messages: Record<string, string> = {}, storage?: object,
+  grants: { host: string; expiresAt: number | null }[] = [], approvals: { id: string; text: string; origin: string }[] = []) {
   vi.resetModules();
   const document = new DocumentStub();
   let state: StatusResponse = initial;
   const setStatus = (next: StatusResponse) => { state = next; };
   const id = 'browsen-extension';
-  const sendMessage = vi.fn(async (message: Message): Promise<StatusResponse | true> =>
-    message.type === 'browsen:status' ? state : true);
+  const sendMessage = vi.fn(async (message: Message) => {
+    if (message.type === 'browsen:status') return state;
+    if (message.type === 'browsen:site-permissions') return grants;
+    if (message.type === 'browsen:approvals') return approvals;
+    if (message.type === 'browsen:approval-answer') approvals = approvals.filter(item => item.id !== message.id);
+    if (message.type === 'browsen:site-permission-remove') grants = grants.filter(grant => grant.host !== message.host);
+    return true as const;
+  });
   const addListener = vi.fn<(listener: (message: Message | null, sender: Sender) => void) => void>();
   const createTab = vi.fn(async (_args: { url: string }) => {});
   const notify = (message: Message | null = { type: 'browsen:refresh' }, sender: Sender = { id }) =>
@@ -163,6 +155,7 @@ async function openPopup(initial = status(), messages: Record<string, string> = 
   vi.stubGlobal('chrome', {
     runtime: { id, sendMessage, onMessage: { addListener }, getURL: (path: string) => `chrome-extension://${id}/${path}` },
     tabs: { create: createTab },
+    ...(storage && { storage }),
     i18n: { getMessage: (key: string, substitutions?: string[]) =>
       messages[key]?.replace(/\$(\d+)/g, (placeholder, index: string) => substitutions?.[Number(index) - 1] ?? placeholder) ?? '' },
   });
@@ -170,13 +163,71 @@ async function openPopup(initial = status(), messages: Record<string, string> = 
   await flush();
 
   return {
-    document, node: document.node.bind(document), modal: document.node('approval') as DialogStub,
+    document, node: document.node.bind(document),
     id, sendMessage, notify, refresh, setStatus, createTab,
   };
 }
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+it('lists host permissions with their expiry and only removes a host on a trusted click', async () => {
+  const expiry = new Date('2030-01-02T10:00:00Z').valueOf();
+  const { node, sendMessage } = await openPopup(status(), {}, undefined, [
+    { host: 'always.test', expiresAt: null }, { host: 'today.test:8443', expiresAt: expiry },
+  ]);
+  expect(node('site-permissions').hidden).toBe(false);
+  const list = node('site-permissions-list');
+  expect(list.children[0]?.textContent).toContain('always.test · Sin caducidad');
+  expect(list.children[1]?.textContent).toContain('today.test:8443 · ' +
+    new Intl.DateTimeFormat('en', { dateStyle: 'short', timeStyle: 'short' }).format(expiry));
+  const button = list.children[0]!.children[1]!;
+  button.dispatchEvent(new Event('click'));
+  expect(sendMessage).not.toHaveBeenCalledWith({ type: 'browsen:site-permission-remove', host: 'always.test' });
+  const click = new Event('click');
+  Object.defineProperty(click, 'isTrusted', { value: true });
+  button.dispatchEvent(click);
+  await flush();
+  expect(sendMessage).toHaveBeenCalledWith({ type: 'browsen:site-permission-remove', host: 'always.test' });
+  expect(list.children).toHaveLength(1);
+  expect(list.textContent).toContain('today.test:8443');
+});
+
+it('shows pending permission prompts and answers one only on a trusted click', async () => {
+  const { node, sendMessage } = await openPopup(status(), {}, undefined, [], [
+    { id: 'abcdefghijklmnop', text: 'El agente quiere abrir ejemplo.test.', origin: '' },
+  ]);
+  expect(node('approvals').hidden).toBe(false);
+  const list = node('approvals-list');
+  expect(list.children[0]?.textContent).toContain('El agente quiere abrir ejemplo.test.');
+  const allow = list.children[0]!.children[1]!;
+  allow.dispatchEvent(new Event('click'));
+  expect(sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'browsen:approval-answer' }));
+  const click = new Event('click');
+  Object.defineProperty(click, 'isTrusted', { value: true });
+  allow.dispatchEvent(click);
+  await flush();
+  expect(sendMessage).toHaveBeenCalledWith({ type: 'browsen:approval-answer', id: 'abcdefghijklmnop', answer: 'done' });
+  expect(node('approvals').hidden).toBe(true);
+});
+
+it('shows the saved profile name and sends a new one to the worker on a user change', async () => {
+  const storage = { local: { get: vi.fn(async () => ({ profileName: 'Browser 2' })) }, onChanged: { addListener: vi.fn() } };
+  const { node, sendMessage } = await openPopup(status(), {}, storage);
+  const input = node('profile-name') as unknown as ElementStub & { value: string };
+  expect(node('profile').hidden).toBe(false);
+  expect(input.value).toBe('Browser 2');
+  input.value = 'Expertis';
+  input.dispatchEvent(new Event('change'));
+  await flush();
+  expect(sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'browsen:profile' }));
+  const change = new Event('change');
+  Object.defineProperty(change, 'isTrusted', { value: true });
+  input.dispatchEvent(change);
+  await flush();
+  expect(sendMessage).toHaveBeenCalledWith({ type: 'browsen:profile', name: 'Expertis' });
+  expect(node('feedback').textContent).toBe('Perfil guardado.');
 });
 
 it('opens the activity log only when the user clicks its button', async () => {
@@ -194,16 +245,13 @@ it('declares live status, the agent spaces section and semantic keyboard shortcu
   expect(html).toMatch(/<p id="status" role="status"><\/p>\s*<p id="activity" role="status" hidden><\/p>/);
   expect(html).toContain('<p id="feedback" role="status"></p>');
   expect(html).toContain('<section id="spaces" aria-labelledby="spaces-heading" hidden>');
-  for (const id of ['panic-key', 'pin-key']) {
-    expect(html).toContain('<dd id="' + id + '"><kbd></kbd></dd>');
-  }
+  expect(html).toContain('<dd id="panic-key"><kbd></kbd></dd>');
+  expect(html).not.toContain('pin-key');
 });
 
 it.each([
   ['idle', {}, 'No session in this tab'],
-  ['active', { active: { color: '#123456' } }, 'Session active in this tab'],
-  ['panicked', { panicked: true, active: { color: '#123456' } }, 'Stopped. Agents cannot act until you resume.'],
-  ['revoked', { revoked: true }, 'Permission withdrawn. Your approval is needed to start again.'],
+  ['panicked', { panicked: true }, 'Stopped. Agents cannot act until you resume.'],
   ['disconnected', { connected: false }, 'Browsen is disconnected'],
 ] as const)('renders the %s status with a textual label', async (name, fields, label) => {
   const { node, document } = await openPopup(status(fields));
@@ -211,17 +259,11 @@ it.each([
   expect(node('status').dataset.state).toBe(name);
   expect(node('status').textContent).toBe(label);
   expect(node('resume').hidden).toBe(name !== 'panicked');
-  expect(node('panel').style.setProperty).toHaveBeenCalledWith(
-    '--agent', 'active' in fields ? fields.active.color : 'transparent',
-  );
 });
 
 it.each(['rejects', 'returns false'])('clears stale controls when a status request %s', async failure => {
-  const { node, modal, notify, sendMessage } = await openPopup(status({
-    offer, handover: 'handover-1', spaces, runningCount: 2, approval: approval({ kind: 'snapshot' }),
-  }));
-  for (const id of ['offer', 'handover', 'spaces', 'activity']) expect(node(id).hidden).toBe(false);
-  expect(modal.open).toBe(true);
+  const { node, notify, sendMessage } = await openPopup(status({ spaces, runningCount: 2 }));
+  for (const id of ['spaces', 'activity']) expect(node(id).hidden).toBe(false);
 
   if (failure === 'rejects') sendMessage.mockRejectedValueOnce(new Error('Worker unavailable'));
   else sendMessage.mockResolvedValueOnce(false);
@@ -230,11 +272,9 @@ it.each(['rejects', 'returns false'])('clears stale controls when a status reque
 
   expect(node('status').dataset.state).toBe('error');
   expect(node('status').textContent).toBe('Could not check the status');
-  for (const id of ['offer', 'handover', 'spaces', 'activity']) expect(node(id).hidden).toBe(true);
+  for (const id of ['spaces', 'activity']) expect(node(id).hidden).toBe(true);
   expect(node('spaces-list').children).toHaveLength(0);
   expect(node('activity').textContent).toBe('');
-  expect(node('details').children).toHaveLength(0);
-  expect(modal.open).toBe(false);
 });
 
 it.each(['resolves', 'rejects'])('ignores a superseded refresh that %s', async outcome => {
@@ -246,11 +286,11 @@ it.each(['resolves', 'rejects'])('ignores a superseded refresh that %s', async o
       : () => reject(new Error('Old request'));
   }));
   notify();
-  await refresh(status({ active: { color: '#123456' }, spaces }));
+  await refresh(status({ spaces }));
   complete();
   await flush();
 
-  expect(node('status').dataset.state).toBe('active');
+  expect(node('status').dataset.state).toBe('idle');
   expect(node('spaces-list').children).toHaveLength(2);
 });
 
@@ -321,62 +361,6 @@ it.each([
   expect(sendMessage).toHaveBeenLastCalledWith({ type: 'browsen:status' });
 });
 
-it('shows read-only and interactive offers and grants the current token', async () => {
-  const { node, refresh, setStatus, sendMessage } = await openPopup(status({ offer }));
-  const description = node('offer').querySelector('p')!;
-  expect(node('offer').hidden).toBe(false);
-  expect(description.textContent).toBe('Read only · ' + origin);
-  expect(description.children[0]).toMatchObject({ tag: 'bdi', dir: 'ltr', textContent: origin });
-
-  await refresh(status({ offer: { ...offer, mode: 'interactive', token: 'offer-2' } }));
-  expect(description.textContent).toBe('Interactive assistance · ' + origin);
-  expect(description.children[0]?.dir).toBe('ltr');
-  setStatus(status());
-  node('grant').click();
-  await flush();
-
-  expect(sendMessage).toHaveBeenCalledWith({ type: 'browsen:grant', token: 'offer-2' });
-  expect(node('offer').hidden).toBe(true);
-  expect(node('grant').dataset.token).toBe('');
-  expect(description.textContent).toBe('');
-});
-
-it('renders handover instructions and clears the banner after continuing with its token', async () => {
-  const { node, sendMessage, setStatus } = await openPopup(status({ handover: 'handover-1' }));
-  expect(node('handover').hidden).toBe(false);
-  expect(node('handover').querySelector('p')?.textContent).toBe('Your turn: finish this step and click Continue.');
-  expect(node('continue').textContent).toBe('Continue');
-  expect(node('continue').dataset.token).toBe('handover-1');
-  setStatus(status());
-  node('continue').click();
-  await flush();
-
-  expect(sendMessage).toHaveBeenCalledWith({ type: 'browsen:continue', token: 'handover-1' });
-  expect(node('handover').hidden).toBe(true);
-  expect(node('continue').dataset.token).toBe('');
-});
-
-it.each([
-  ['7', 2, '0.07 EUR'],
-  ['-7', 2, '-0.07 EUR'],
-  ['42', 0, '42 EUR'],
-] as const)('formats payment value %s at scale %s and shows the recipient', async (value, scale, formatted) => {
-  const { node, modal } = await openPopup(status({
-    approval: approval({
-      kind: 'payment', element, recipient: 'merchant',
-      amount: { type: 'money', raw: formatted, value, scale, currency: 'EUR' },
-    }),
-  }));
-  expect(modal.open).toBe(true);
-  const details = node('details').children;
-  expect(details.map(detail => detail.textContent)).toEqual([
-    'Site', origin, 'Action', 'Make a payment', 'Recipient', 'merchant', 'Amount', formatted,
-  ]);
-  expect(details[1]?.dir).toBe('ltr');
-  expect(details[5]?.dir).toBe('auto');
-  expect(details[7]?.dir).toBe('ltr');
-});
-
 it('keeps focus and reuses a space row when counts and other spaces change', async () => {
   const { document, node, refresh } = await openPopup(status({ spaces }));
   const list = node('spaces-list');
@@ -390,34 +374,17 @@ it('keeps focus and reuses a space row when counts and other spaces change', asy
   expect(document.activeElement).toBe(button);
 });
 
-it.each([false, true])('reports a failed approval inside the active dialog (rejects: %s)', async rejects => {
-  const { modal, node, sendMessage } = await openPopup(status({ approval: approval({ kind: 'snapshot' }) }));
-  if (rejects) sendMessage.mockRejectedValueOnce(new Error('Worker unavailable'));
-  else sendMessage.mockResolvedValueOnce(false);
-  node('approve').click();
-  await flush();
-  expect(modal.open).toBe(true);
-  expect(modal.children).toContain(node('approval-feedback'));
-  expect(node('approval-feedback').textContent).toContain(rejects ? 'Reopen this popup' : 'Check the current status');
-  expect(node('feedback').textContent).toBe('');
-});
-
-it('localises counts and preserves exact payment precision beyond Number.MAX_SAFE_INTEGER', async () => {
+it('localises counts', async () => {
   const languageTag = 'de';
   const count = 12345;
   const { node } = await openPopup(status({
     spaces: [{ ...firstSpace, count }],
     runningCount: count,
-    approval: approval({
-      kind: 'payment', element, recipient: 'merchant',
-      amount: { type: 'money', raw: '9007199254740993.0700 EUR', value: '90071992547409930700', scale: 4, currency: 'EUR' },
-    }),
   }), { languageTag, closeSpaceLabel: 'Bereich $1 schließen' });
   const [, countLabel, button] = node('spaces-list').children[0]!.children;
   expect(countLabel!.textContent).toBe('12.345');
   expect(node('activity').textContent).toContain('12.345');
   expect(button!.attributes.get('aria-label')).toBe(`Bereich \u2068${firstSpace.space}\u2069 schließen`);
-  expect(node('details').children.at(-1)?.textContent).toBe('9.007.199.254.740.993,0700 EUR');
 });
 
 it('keeps identical message keys and complete substitutions in all 25 locales', () => {
@@ -438,74 +405,13 @@ it('keeps identical message keys and complete substitutions in all 25 locales', 
   }
 });
 
-it('reuses the modal for a new approval, deduplicates a token and closes when approval disappears', async () => {
-  const url = origin + '/next';
-  const { node, modal, refresh } = await openPopup(status({ approval: approval({ kind: 'navigate', url }) }));
-  const details = node('details');
-  const firstRows = details.children;
-  expect(firstRows.map(row => row.textContent)).toEqual(['Site', origin, 'Action', 'Open an address', 'Address', url]);
-  expect(firstRows[5]?.dir).toBe('ltr');
-
-  await refresh(status({ approval: approval({ kind: 'navigate', url }) }));
-  expect(details.children[0]).toBe(firstRows[0]);
-  await refresh(status({ approval: approval({ kind: 'sensitive_change', element, change: 'account' }, 'approval-2') }));
-  expect(modal.showModal).toHaveBeenCalledTimes(1);
-  expect(details.children.slice(-2).map(row => row.textContent)).toEqual(['Change', 'account']);
-
-  await refresh(status());
-  expect(modal.open).toBe(false);
-  expect(modal.close).toHaveBeenCalledTimes(1);
-  expect(details.children).toHaveLength(0);
-});
-
-it('sends one approval decision even if the click handler runs twice', async () => {
-  const { node, sendMessage, refresh, setStatus } = await openPopup();
-  node('approve').click();
-  expect(sendMessage).toHaveBeenCalledTimes(1);
-
-  await refresh(status({ approval: approval({ kind: 'snapshot' }) }));
-  let confirm!: (ok: true) => void;
-  sendMessage.mockReturnValueOnce(new Promise(resolve => { confirm = resolve; }));
-  node('approve').click();
-  expect(node('approve').disabled).toBe(true);
-  expect(node('deny').disabled).toBe(true);
-  node('approve').onclick?.();
-  expect(sendMessage.mock.calls.filter(([message]) => message.type === 'browsen:decision')).toEqual([
-    [{ type: 'browsen:decision', token: 'approval-1', approved: true }],
-  ]);
-
-  setStatus(status());
-  confirm(true);
-  await flush();
-  expect(node('approve').disabled).toBe(false);
-  expect(node('deny').disabled).toBe(false);
-});
-
-it.each(['Deny', 'Cancel'])('rejects an approval from %s', async control => {
-  const { node, modal, sendMessage, setStatus } = await openPopup(status({ approval: approval({ kind: 'snapshot' }) }));
-  setStatus(status());
-  if (control === 'Deny') {
-    node('deny').click();
-  } else {
-    const event = new Event('cancel', { cancelable: true });
-    modal.dispatchEvent(event);
-    expect(event.defaultPrevented).toBe(true);
-  }
-  await flush();
-
-  expect(sendMessage).toHaveBeenCalledWith({ type: 'browsen:decision', token: 'approval-1', approved: false });
-  expect(modal.open).toBe(false);
-});
-
-it('stops sessions from either stop button and resumes Browsen', async () => {
+it('stops sessions from the stop button and resumes Browsen', async () => {
   const { node, sendMessage, setStatus } = await openPopup();
   setStatus(status({ panicked: true }));
-  for (const id of ['panic', 'modal-panic']) {
-    node(id).click();
-    await flush();
-    expect(node('feedback').textContent).toBe('Sessions stopped');
-  }
-  expect(sendMessage.mock.calls.filter(([message]) => message.type === 'browsen:panic')).toHaveLength(2);
+  node('panic').click();
+  await flush();
+  expect(node('feedback').textContent).toBe('Sessions stopped');
+  expect(sendMessage.mock.calls.filter(([message]) => message.type === 'browsen:panic')).toHaveLength(1);
   expect(node('status').dataset.state).toBe('panicked');
   setStatus(status());
   node('resume').click();
@@ -521,13 +427,10 @@ it.each(['ar', 'he'])('sets RTL for %s and isolates shortcuts in LTR keyboard el
   const { document, node, refresh } = await openPopup(status({ shortcuts }), { languageTag });
   expect(document.documentElement).toMatchObject({ dir: 'rtl', lang: languageTag });
   expect(node('panic-key').children[0]).toMatchObject({ tag: 'kbd', dir: 'ltr', textContent: 'Alt+Shift+X' });
-  expect(node('pin-key').children).toHaveLength(0);
-  expect(node('pin-key').textContent).toBe('No shortcut assigned');
 
-  await refresh(status({ shortcuts: { 'pin-to-prompt': 'Alt+Shift+P' } }));
+  await refresh(status({ shortcuts: {} }));
   expect(node('panic-key').children).toHaveLength(0);
   expect(node('panic-key').textContent).toBe('No shortcut assigned');
-  expect(node('pin-key').children[0]).toMatchObject({ tag: 'kbd', dir: 'ltr', textContent: 'Alt+Shift+P' });
 });
 
 it('refreshes only for the extension message sent outside a tab', async () => {
@@ -539,11 +442,11 @@ it('refreshes only for the extension message sent outside a tab', async () => {
   notify({ type: 'another-message' });
   notify(null);
   await flush();
-  expect(sendMessage).toHaveBeenCalledTimes(1);
+  expect(sendMessage.mock.calls.filter(([message]) => message.type === 'browsen:status')).toHaveLength(1);
   expect(node('status').dataset.state).toBe('idle');
 
   notify();
   await flush();
-  expect(sendMessage).toHaveBeenCalledTimes(2);
+  expect(sendMessage.mock.calls.filter(([message]) => message.type === 'browsen:status')).toHaveLength(2);
   expect(node('status').dataset.state).toBe('disconnected');
 });

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import type { Readable, Writable } from 'node:stream';
 import {
   HandshakeRequestSchema, HandshakeResponseSchema, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION,
-} from '@browsen/core-protocol';
+} from '@browsen/core-protocol/handshake';
 import { readFrames, writeFrame } from './native-stdio.js';
 import { connectBridge } from './transport.js';
 import type { TransportOptions } from './transport.js';

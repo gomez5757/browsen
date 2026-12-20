@@ -147,3 +147,12 @@ describe('redactUrl', () => {
     raw => expect(redactUrl(raw)).toBe(raw),
   );
 });
+
+// Found in the real phase on 2026-12-19: RTVE and France 24 news links lost their slug and gave 404.
+it('keeps dated news slugs in links, but still hides token-like segments', () => {
+  for (const url of ['https://www.rtve.es/noticias/20261218/gobierno-aprueba-presupuestos-2027-congreso/17366799.shtml',
+    'https://www.france24.com/es/am%C3%A9rica-latina/20251218-elecciones-chile-2025-segunda-vuelta-resultados']) {
+    expect(redactUrl(url)).toBe(url);
+  }
+  expect(redactUrl('https://site.test/reset/aB3dE5gH7jK9mN1pQ3sT5vX7zA9cE1gI')).toBe('https://site.test/reset/REDACTED');
+});

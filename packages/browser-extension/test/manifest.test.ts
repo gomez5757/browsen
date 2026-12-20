@@ -11,8 +11,9 @@ it('declares an MV3 module worker and only the requested permissions', () => {
   expect(manifest.manifest_version).toBe(3);
   expect(manifest.name).toBe('Browsen');
   expect(manifest.background.type).toBe('module');
+  // webRequest (2026-12-17) only observes requests in flight for idle waits; Chrome shows no install warning for it.
   expect([...manifest.permissions].sort()).toEqual(
-    ['alarms', 'debugger', 'downloads', 'nativeMessaging', 'notifications', 'scripting', 'storage', 'tabGroups', 'tabs', 'webNavigation']);
+    ['alarms', 'debugger', 'downloads', 'nativeMessaging', 'notifications', 'scripting', 'storage', 'tabGroups', 'tabs', 'webNavigation', 'webRequest']);
   // Site access only lets the agent's own tabs drop other extensions' frames (see foreign-frames.ts).
   expect(manifest.host_permissions).toEqual(['http://*/*', 'https://*/*']);
   expect(manifest).not.toHaveProperty('content_scripts');
@@ -22,7 +23,7 @@ it('declares an MV3 module worker and only the requested permissions', () => {
 
 it('uses supported suggested shortcuts and a local external popup script', () => {
   expect(manifest.commands['panic-stop'].suggested_key.default).toBe('Alt+Shift+X');
-  expect(manifest.commands['pin-to-prompt'].suggested_key.default).toBe('Alt+Shift+P');
+  expect(manifest.commands).not.toHaveProperty('pin-to-prompt');
   expect(manifestSource).not.toMatch(/Ctrl\+Shift\+Esc/i);
   expect(manifest.content_security_policy.extension_pages).toBe("script-src 'self'; object-src 'none'");
   const html = readFileSync(new URL('../src/popup/popup.html', import.meta.url), 'utf8');
@@ -37,6 +38,12 @@ it('resolves every manifest entry point locally when the extension has been buil
   for (const file of [manifest.background.service_worker, manifest.action.default_popup, 'popup/popup.js', 'popup/popup.css', ...notices]) {
     expect(existsSync(new URL(file, root)), file).toBe(true);
   }
+});
+
+it('ships the collection action in the Chrome worker within the store budget', () => {
+  const worker = readFileSync(new URL('../dist/chrome/' + manifest.background.service_worker, import.meta.url));
+  expect(worker.length).toBeLessThanOrEqual(220_000);
+  expect(worker.toString('utf8')).toContain('tab.collect');
 });
 
 it('declares only the Firefox summary permissions and data categories', () => {

@@ -1,5 +1,5 @@
 import { runInNewContext } from 'node:vm';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 
 function event() {
   return { addListener: vi.fn() };
@@ -23,6 +23,9 @@ function setUpWorker() {
   });
   return { port, connectNative, savePanic, tabs, attach };
 }
+
+// These tests check the cleanup after each action, so the debugger is let go right away.
+beforeEach(async () => { (await import('../src/mv3/cdp-session.js')).setDebuggerLinger(0); });
 
 afterEach(() => {
   vi.useRealTimers();
@@ -56,6 +59,7 @@ it('persists a panic from the current host and rejects live commands without acc
   vi.useFakeTimers();
   const { port, savePanic, tabs, attach } = setUpWorker();
   await import('../src/mv3/service-worker.js');
+  const revoked = vi.spyOn(await import('../src/mv3/permissions.js'), 'clearBatchApprovals');
   await vi.advanceTimersByTimeAsync(0);
   const receive = port.onMessage.addListener.mock.lastCall![0];
   receive({ ok: true, version: 2, capabilities: { features: [], security: [] } });
@@ -81,6 +85,7 @@ it('persists a panic from the current host and rejects live commands without acc
 
   receive({ type: 'host:panic', connectionId, panicId });
   await vi.advanceTimersByTimeAsync(0);
+  expect(revoked).toHaveBeenCalledOnce();
   const [stopped] = port.postMessage.mock.lastCall!;
   expect(stopped).toMatchObject({ type: 'extension:panic', panicId: expect.any(String) });
   expect(stopped.panicId).not.toBe(panicId);
@@ -194,6 +199,20 @@ function setUpTabs() {
 }
 
 const createContext = () => ({ attachedTabs: new Set<number>() });
+
+// Encargo 2026-12-17: a scheduled recipe tells the user how it ended.
+it('shows a plain notification with the recipe and its error code', async () => {
+  const create = vi.fn(async () => 'id');
+  vi.stubGlobal('chrome', { notifications: { create }, i18n: { getMessage: (key: string) => ({ recipeFailed: 'Sin terminar' })[key] ?? '' } });
+  const { executeLiveAction } = await import('../src/mv3/live-exec.js');
+  await expect(executeLiveAction('notify.recipe', { recipeId: 'informe', ok: false, error: 'RECIPE_STEP_FAILED' }, createContext()))
+    .resolves.toEqual({ shown: true });
+  expect(create).toHaveBeenCalledWith(expect.stringMatching(/^browsen-recipe-/), expect.objectContaining({
+    type: 'basic', title: 'Sin terminar', message: 'informe (RECIPE_STEP_FAILED)', contextMessage: 'Browsen',
+  }));
+  await executeLiveAction('notify.recipe', { recipeId: 'informe', ok: true }, createContext());
+  expect(create).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({ title: 'Receta programada terminada', message: 'informe' }));
+});
 
 describe('tab navigation', () => {
   it('lists tab metadata and redacts sensitive URL parts', async () => {
@@ -494,6 +513,30 @@ function setUpDebugger(evaluate = (_expression: string): unknown => undefined) {
 }
 
 describe('live action dispatch', () => {
+  it('requires approval for a legacy selector click that changes access in no_ask', async () => {
+    const click = vi.fn();
+    const button = {
+      tagName: 'BUTTON', textContent: 'Grant access', click, scrollIntoView: vi.fn(),
+      closest: () => button, getAttribute: () => null,
+    };
+    const document = { querySelector: () => button };
+    const { sendCommand } = setUpDebugger(expression => runInNewContext(expression, { document, location: new URL(home) }));
+    const dispatch = sendCommand.getMockImplementation()!;
+    sendCommand.mockImplementation(async (target, method, params) => method === 'Page.getFrameTree'
+      ? { frameTree: { frame: { id: 'main', url: home, securityOrigin: new URL(home).origin } } }
+      : dispatch(target, method, params));
+    const getPermissionLevel = vi.fn(async () => 'denied');
+    Object.assign(chrome, {
+      notifications: { getPermissionLevel },
+      storage: { local: { get: async () => ({ permissionLevel: 'no_ask' }) } },
+    });
+    const { executeLiveAction } = await import('../src/mv3/live-exec.js');
+    await expect(executeLiveAction('tab.act', { tabId: 7, kind: 'click', selector: '#settings' },
+      { ...createContext(), authorizeTab: async () => {} })).rejects.toThrow('NOTIFICATIONS_BLOCKED');
+    expect(getPermissionLevel).toHaveBeenCalledOnce();
+    expect(click).not.toHaveBeenCalled();
+  });
+
   it('filters listings and authorizes tab access before attaching or updating', async () => {
     const { attach } = setUpDebugger();
     const tabs = [{ id: 7, url: home }, { id: 8, url: home }];
@@ -702,6 +745,17 @@ describe('live action dispatch', () => {
     },
   );
 
+  // Found by the final tester on 2026-12-17: find.within in tab.wait hung for 115 s because queryAXTree never
+  // answers in a background tab without focus emulation. Plain waits still do not pretend focus (test above).
+  it('emulates focus in tab.wait only when a step searches within a link', async () => {
+    const { sendCommand } = setUpDebugger();
+    const { executeLiveAction } = await import('../src/mv3/live-exec.js');
+    await executeLiveAction('tab.wait', { tabId: 7, snapshot: false, steps: [
+      { do: 'wait', find: { role: 'button', name: 'Sumar', within: { link: '/panel-beta' } }, timeoutMs: 1 },
+    ] }, createContext()).catch(() => undefined);
+    expect(sendCommand).toHaveBeenCalledWith(expect.anything(), 'Emulation.setFocusEmulationEnabled', { enabled: true });
+  });
+
   it('finishes a history step on a same-document navigation event', async () => {
     vi.useFakeTimers();
     const { sendCommand, onEvent } = setUpDebugger(expression => expression === 'location.href' ? `${home}#history` : 'complete');
@@ -803,11 +857,92 @@ describe('live action dispatch', () => {
     const paths = ['C:/tmp/report.pdf', '/tmp/report.pdf'];
     await expect(executeLiveAction('tab.set_files', { tabId: 7, ref: 'e1', paths }, ctx))
       .resolves.toMatchObject({ tabId: 7, files: 2, delicate: true, approvedBy: 'user' });
-    expect(files).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ tabId: 7 }), 'e1', paths);
+    expect(files).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ tabId: 7 }), 'e1', paths, false);
 
     const args = { tabId: 7, steps: [{ do: 'snapshot' }] };
     await expect(executeLiveAction('tab.run', args, ctx)).resolves.toEqual({ tabId: 7, ok: true, results: [] });
     expect(run).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ tabId: 7 }), args, undefined);
+  });
+
+  it('drops files on a zone without a ref, by its visible text or by a viewport point', async () => {
+    setUpDebugger();
+    const userIo = await import('../src/mv3/user-io.js');
+    const files = vi.spyOn(userIo, 'setFileInput').mockResolvedValue({ files: 1, dropped: true });
+    const dropAt = vi.spyOn(userIo, 'dropFilesAt').mockResolvedValue({ files: 1, dropped: true });
+    const tree = await import('../src/mv3/page-tree.js');
+    vi.spyOn(tree, 'findElement').mockResolvedValue('e9');
+    vi.spyOn(tree, 'lookupRef').mockReturnValue({ backendNodeId: 9, frameKey: '', frameId: 'F0' });
+    vi.spyOn(tree, 'readFrameOrigin').mockResolvedValue('https://app.test');
+    vi.spyOn(await import('../src/mv3/cdp-session.js'), 'frameTree').mockResolvedValue({ frame: { id: 'F0', url: 'https://app.test/upload' } } as never);
+    const approve = vi.spyOn(await import('../src/mv3/permissions.js'), 'approveAction').mockResolvedValue('user');
+    const { executeLiveAction } = await import('../src/mv3/live-exec.js');
+    const ctx = createContext();
+    const paths = ['C:/tmp/report.pdf'];
+
+    await expect(executeLiveAction('tab.set_files', { tabId: 7, find: { name: 'Suelta aquí' }, paths, drop: true }, ctx))
+      .resolves.toMatchObject({ files: 1, dropped: true, approvedBy: 'user' });
+    expect(files).toHaveBeenCalledWith(expect.objectContaining({ tabId: 7 }), 'e9', paths, true);
+    await expect(executeLiveAction('tab.set_files', { tabId: 7, at: { x: 120, y: 80 }, paths, drop: true }, ctx))
+      .resolves.toMatchObject({ files: 1, dropped: true });
+    expect(dropAt).toHaveBeenCalledWith(expect.objectContaining({ tabId: 7 }), { x: 120, y: 80 }, paths);
+    expect(approve).toHaveBeenLastCalledWith(expect.anything(), 'upload', expect.objectContaining({ url: 'https://app.test/upload', delicate: true }), expect.anything());
+    // A point only aims a drop: a file input needs ref or find.
+    await expect(executeLiveAction('tab.set_files', { tabId: 7, at: { x: 120, y: 80 }, paths }, ctx)).rejects.toThrow('INVALID_DROP_TARGET');
+  });
+
+  // Found by the final tester on 2026-12-18, over several rounds: find could not reach a display:none file input, then it
+  // took the visible label instead of the input, ignored nth, and hid a visible input that shared the name.
+  it('finds a hidden file input by the label browsen_tree lists it with', async () => {
+    setUpDebugger();
+    const userIo = await import('../src/mv3/user-io.js');
+    const files = vi.spyOn(userIo, 'setFileInput').mockResolvedValue({ files: 1 });
+    // e2 is a visible label, e7 a visible file input.
+    vi.spyOn(userIo, 'fileInputError').mockImplementation(async (_tab, ref) => ref === 'e7' ? '' : 'NOT_FILE_INPUT');
+    const tree = await import('../src/mv3/page-tree.js');
+    const find = vi.spyOn(tree, 'findElement').mockResolvedValue('e2');
+    const page = (text: string) => ({ url: '', title: '', frames: 1, truncated: false, text });
+    const read = vi.spyOn(tree, 'readPageTree');
+    vi.spyOn(tree, 'lookupRef').mockReturnValue({ backendNodeId: 4, frameKey: '', frameId: 'F0' });
+    vi.spyOn(tree, 'readFrameOrigin').mockResolvedValue('https://app.test');
+    vi.spyOn(await import('../src/mv3/permissions.js'), 'approveAction').mockResolvedValue('user');
+    const { executeLiveAction } = await import('../src/mv3/live-exec.js');
+    const ctx = createContext();
+    const paths = ['C:/tmp/albaran.pdf'];
+    const upload = async (query: object, ref?: string) => {
+      await executeLiveAction('tab.set_files', { tabId: 7, find: query, paths }, ctx);
+      if (ref) expect(files).toHaveBeenLastCalledWith(expect.objectContaining({ tabId: 7 }), ref, paths, false);
+    };
+    const labelled = page('[e2] LabelText "Adjuntar albarán"\n[e4] file input (hidden) "Adjuntar albarán"');
+
+    // The visible label matches find too, but only the input takes files, whole name or part of it.
+    read.mockResolvedValue(labelled);
+    await upload({ name: 'adjuntar albaran' }, 'e4');
+    expect(read).toHaveBeenLastCalledWith(expect.objectContaining({ tabId: 7 }), { filter: 'adjuntar albaran' });
+    await upload({ name: 'albarán' }, 'e4');
+
+    read.mockResolvedValue(page('[e4] file input (hidden) "Duplicado"\n--- frame https://b.test/\n[e9] file input (hidden) "Duplicado"'));
+    await expect(upload({ name: 'Duplicado' })).rejects.toThrow('FIND_AMBIGUOUS');
+    await upload({ name: 'Duplicado', nth: 1 }, 'e9');
+    await expect(upload({ name: 'Duplicado', nth: 2 })).rejects.toThrow('FIND_NO_MATCH');
+
+    // A partial name that fits several says so; exact skips partial names and leaves the choice to find.
+    read.mockResolvedValue(page('[e4] file input (hidden) "Anexo 1"\n[e9] file input (hidden) "Anexo 2"'));
+    await expect(upload({ name: 'Anexo' })).rejects.toThrow('FIND_AMBIGUOUS');
+    await upload({ name: 'Anexo', nth: 1 }, 'e9');
+    await upload({ name: 'Anexo', exact: true }, 'e2');
+    // Words that only match "file input (hidden)" are not a name.
+    await upload({ name: 'input' }, 'e2');
+
+    // A visible file input with the same name is a candidate too, before the hidden one.
+    find.mockResolvedValue('e7');
+    read.mockResolvedValue(page('[e4] file input (hidden) "Comprobante"'));
+    await expect(upload({ name: 'Comprobante' })).rejects.toThrow('FIND_AMBIGUOUS');
+    await upload({ name: 'Comprobante', nth: 0 }, 'e7');
+    await upload({ name: 'Comprobante', nth: 1 }, 'e4');
+
+    find.mockRejectedValue(new Error('FIND_NO_MATCH'));
+    read.mockResolvedValue(page(''));
+    await expect(upload({ name: 'Factura' })).rejects.toThrow('FIND_NO_MATCH');
   });
 
   it('uses the debugger isolated world for tab.snapshot and adds the origin-guard flag', async () => {
@@ -951,7 +1086,9 @@ describe('live action dispatch', () => {
       .resolves.toEqual({ ok: true, submitted: true });
     expect(requestSubmit).toHaveBeenCalledTimes(1);
     const evaluations = sendCommand.mock.calls.filter(([, method]) => method === 'Runtime.evaluate');
-    expect(evaluations.every(([, , params]) => !('contextId' in params!))).toBe(true);
+    // Isolated world: page scripts cannot replace querySelector or click to fake the result.
+    expect(evaluations.length).toBeGreaterThan(0);
+    expect(evaluations.every(([, , params]) => 'contextId' in params!)).toBe(true);
   });
 
   it('reports safe errors for failed sensitive fills, unsupported actions and missing tab IDs', async () => {
@@ -968,6 +1105,19 @@ describe('live action dispatch', () => {
     await expect(executeLiveAction('tab.act', { tabId: 7, kind: 'fill', sensitive: true }, ctx))
       .rejects.toThrow(/^SENSITIVE_FILL_FAILED$/);
     expect(attach).toHaveBeenCalledTimes(1);
+  });
+
+  it('authorizes collection on the requested tab before attaching a debugger', async () => {
+    const { attach } = setUpDebugger(() => ({}));
+    const { executeLiveAction } = await import('../src/mv3/live-exec.js');
+    const authorizeTab = vi.fn().mockRejectedValue(new Error('TAB_NOT_AUTHORIZED'));
+    const ctx = { ...createContext(), authorizeTab };
+    const args = { tabId: 7, expectedOrigin: 'https://list.test' };
+    await expect(executeLiveAction('tab.collect', args, ctx)).rejects.toThrow('TAB_NOT_AUTHORIZED');
+    expect(authorizeTab).toHaveBeenLastCalledWith(7, 'read');
+    await expect(executeLiveAction('tab.collect', { ...args, fresh: true }, ctx)).rejects.toThrow('TAB_NOT_AUTHORIZED');
+    expect(authorizeTab).toHaveBeenLastCalledWith(7, 'write');
+    expect(attach).not.toHaveBeenCalled();
   });
 
   it('reports missing elements and forms from the page action scripts', async () => {

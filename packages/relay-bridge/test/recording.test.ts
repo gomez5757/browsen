@@ -1,8 +1,20 @@
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { EventEmitter } from 'node:events';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { jpegSize, parseRecording, saveRecording, toFixedRate, writeAvi } from '../src/io/recording.js';
+
+const fakeFfmpeg = vi.hoisted(() => vi.fn<(args: string[]) => Promise<void>>());
+vi.mock('node:child_process', async importOriginal => {
+  const actual = await importOriginal<typeof import('node:child_process')>();
+  return { ...actual, spawn: (command: string, args: string[], options: object) => {
+    if (command !== 'ffmpeg-test') return actual.spawn(command, args, options);
+    const child = new EventEmitter();
+    void fakeFfmpeg(args).then(() => child.emit('close', 0), () => child.emit('close', 1));
+    return child;
+  } };
+});
 
 /** Smallest byte sequence the code treats as a JPEG: SOI, an APP0 segment and SOF0 with the size. */
 function jpeg(width: number, height: number, fill = 0): Buffer {
@@ -26,6 +38,17 @@ it('accepts only well-formed recordings', () => {
   expect(parseRecording({ frames: [['abc', 1.5]], end: 2, cut: true })).toMatchObject({ cut: true });
   for (const bad of [null, [], { frames: [['abc']], end: 2 }, { frames: [[1, 2]], end: 2 }, { frames: [], end: 'x' }]) {
     expect(parseRecording(bad)).toBeUndefined();
+  }
+});
+
+it('validates chapter count, title length and ordered finite times', () => {
+  const recording = { frames: [['abc', 10]], end: 12 };
+  const marks = Array.from({ length: 50 }, () => ({ t: 0.25, title: 'x'.repeat(128) }));
+  expect(parseRecording({ ...recording, chapters: marks })).toEqual({ ...recording, chapters: marks });
+  for (const chapters of [null, {}, [...marks, marks[0]], [{ t: 0, title: 'x'.repeat(129) }],
+    [{ t: -1, title: 'negative' }], [{ t: Infinity, title: 'infinite' }], [{ t: 0, title: ' ' }],
+    [{ t: 1, title: 'first' }, { t: 0, title: 'out of order' }]]) {
+    expect(parseRecording({ ...recording, chapters })).toBeUndefined();
   }
 });
 
@@ -67,9 +90,34 @@ it('saves an AVI when no converter is available and drops data that is not JPEG'
   const saved = await saveRecording({ frames, end: 101, cut: true }, {
     dir, ffmpeg: join(dir, 'missing-ffmpeg.exe'), now: new Date(2026, 11, 7, 9, 5, 3),
   });
-  expect(saved).toEqual({ file: expect.stringMatching(/grabacion-20261207-090503-\w{4}\.avi$/), seconds: 1.5, frames: 2, truncated: true });
-  expect(await readdir(dir)).toHaveLength(1);
+  expect(saved).toEqual({ file: expect.stringMatching(/grabacion-20261207-090503-\w{4}\.avi$/), seconds: 1.5, frames: 2,
+    truncated: true, chapters: 0, chaptersFile: expect.stringMatching(/\.chapters\.vtt$/) });
+  expect(await readdir(dir)).toHaveLength(2);
+  expect(await readFile(saved.chaptersFile, 'utf8')).toBe('WEBVTT\n\n');
   expect((await readFile(saved.file)).toString('latin1', 8, 12)).toBe('AVI ');
+});
+
+it('escapes WebVTT cues and embeds millisecond chapters in MP4 with ffmpeg', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'browsen-rec-'));
+  dirs.push(dir);
+  let metadata = '';
+  fakeFfmpeg.mockImplementationOnce(async args => {
+    metadata = await readFile(args[args.indexOf('ffmetadata') + 2]!, 'utf8');
+    await writeFile(args.at(-1)!, 'fake MP4');
+  });
+  const saved = await saveRecording({
+    frames: [[jpeg(64, 32).toString('base64'), 100]], end: 101,
+    chapters: [{ t: 0.25, title: '1 · <a> & -->\r\n#=;\\' }, { t: 0.25, title: '2 · click «Enviar»' }],
+  }, { dir, ffmpeg: 'ffmpeg-test' });
+  expect(saved).toMatchObject({ file: expect.stringMatching(/\.mp4$/), chapters: 2 });
+  expect(saved.chaptersFile).toBe(saved.file.replace(/\.mp4$/, '.chapters.vtt'));
+  expect(await readFile(saved.chaptersFile, 'utf8')).toBe(
+    'WEBVTT\n\n00:00:00.250 --> 00:00:00.251\n1 · &lt;a&gt; &amp; --&gt; #=;\\\n\n'
+    + '00:00:00.251 --> 00:00:01.000\n2 · click «Enviar»\n\n');
+  expect(fakeFfmpeg).toHaveBeenCalledWith(expect.arrayContaining(['-map_chapters', '1']));
+  expect(metadata).toBe(';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=250\nEND=251\n'
+    + 'title=1 · <a> & --> \\#\\=\\;\\\\\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=251\nEND=1000\ntitle=2 · click «Enviar»\n');
+  expect(await readdir(dir)).toHaveLength(2);
 });
 
 it('refuses a recording without any usable frame', async () => {

@@ -11,6 +11,7 @@ export { LIVE_ACTIONS } from './live-actions.js';
 export type { LiveActionName } from './live-actions.js';
 export type { CapabilitySet, HandshakeResponse } from './handshake.js';
 export type { DocumentRef } from './snapshot.js';
+export type { ViewerAccess, ViewerDialog, ViewerInputEvent, ViewerMouseButton, ViewerTab } from './viewer.js';
 
 export const PROTOCOL_VERSION = 2;
 export const MIN_PROTOCOL_VERSION = PROTOCOL_VERSION - 1;
@@ -224,7 +225,7 @@ const actionParsers = {
   send: object({ kind: literal('send'), element: parseElement, recipient: parseId }),
   oauth: object({ kind: literal('oauth'), element: parseElement, recipient: parseId }),
   sensitive_change: object({ kind: literal('sensitive_change'), element: parseElement, change: parseId }),
-  network_summary: object({ kind: literal('network_summary') }),
+  permanent_delete: object({ kind: literal('permanent_delete'), element: parseElement }),
 } satisfies { [Kind in Action['kind']]: Parser<Extract<Action, { kind: Kind }>> };
 
 function parseAction(input: unknown, issues: ValidationIssue[], path: Path): ParseOutcome<Action> {

@@ -341,3 +341,36 @@ it('lists data calls already made only when requests is true', async () => {
     { url: 'https://app.test/api/old', durationMs: 5 },
   ]);
 });
+
+it('reads the console history Chrome replays, filters it by text and level, and returns only new messages with sinceLastCall', async () => {
+  let history: object[] = [];
+  const { session } = setUp({ command(method, sendEvent) {
+    // Chrome keeps the page's console messages and sends them again when Runtime is enabled.
+    if (method === 'Runtime.enable') for (const event of history) sendEvent('Runtime.consoleAPICalled', event);
+  } });
+  const call = (type: string, value: string, timestamp: number) => ({ type, args: [{ value }], timestamp });
+  history = [call('error', 'Pedido 1 falló', 100), call('log', 'cargado token=abc123', 110), call('info', 'pedido listo', 120)];
+  const read = (options: object) => readPageDiagnostics(session, { listenMs: 0, ...options }).then(result => result.console);
+
+  await expect(read({})).resolves.toEqual([{ level: 'error', text: 'Pedido 1 falló' }]);
+  await expect(read({ allLevels: true, search: 'PEDIDO' })).resolves.toEqual([
+    { level: 'error', text: 'Pedido 1 falló' }, { level: 'info', text: 'pedido listo' },
+  ]);
+  await expect(read({ allLevels: true, search: 'abc123' })).resolves.toEqual([]);
+  // Searches leave the mark alone, and the last plain call showed only the error.
+  await expect(read({ sinceLastCall: true, allLevels: true })).resolves.toEqual([
+    { level: 'log', text: 'cargado token=[REDACTED]' }, { level: 'info', text: 'pedido listo' },
+  ]);
+  history = [...history, call('error', 'Pedido 2 falló', 130), call('warning', 'lento', 140)];
+  await expect(read({ sinceLastCall: true })).resolves.toEqual([
+    { level: 'error', text: 'Pedido 2 falló' }, { level: 'warning', text: 'lento' },
+  ]);
+  history = [...history, call('error', 'A', 150), call('error', 'B', 160)];
+  // A cut list continues after the last message shown.
+  await expect(read({ sinceLastCall: true, limit: 1 })).resolves.toEqual([{ level: 'error', text: 'A' }]);
+  await expect(read({ sinceLastCall: true })).resolves.toEqual([{ level: 'error', text: 'B' }]);
+  // A search that matches nothing must not swallow the messages a later sinceLastCall should show.
+  history = [...history, call('error', 'C', 170)];
+  await expect(read({ sinceLastCall: true, search: 'no-such-text' })).resolves.toEqual([]);
+  await expect(read({ sinceLastCall: true })).resolves.toEqual([{ level: 'error', text: 'C' }]);
+});

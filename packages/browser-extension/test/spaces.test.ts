@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
 
 type Group = { id: number; title?: string; collapsed?: boolean; color?: string };
-type Tab = { id: number; groupId?: number; title?: string; url?: string; active?: boolean };
-type Owned = { groups: number[]; tabs: number[] };
+type Tab = { id: number; groupId?: number; title?: string; url?: string; active?: boolean; windowId?: number };
+type Owned = { groups: number[]; tabs: number[]; popups?: Record<number, { groupId: number; windowId: number }> };
 
 function removedEvent<T>() {
   const listeners = new Set<(value: T) => void>();
@@ -256,6 +256,27 @@ it('rejects closing an active tab in its own group', async () => {
   expect(stored.agentSpaces.tabs).toEqual([2]);
 });
 
+// Chrome focuses the popup window it opens, so an agent popup stays protected only while handed over.
+it.each([[false, true], [true, false]])('closes a focused agent popup unless it is handed over (handover: %s)', async (handover, closes) => {
+  const { tabs, tabsById, groups } = setUp({ groups: [71], tabs: [2, 9], popups: { 9: { groupId: 71, windowId: 5 } } });
+  vi.stubGlobal('chrome', { ...globalThis.chrome, windows: { get: vi.fn(async () => ({ id: 5, focused: true })) } });
+  groups.set(71, { id: 71, title: 'Browsen · informe' });
+  tabsById.set(2, { id: 2, groupId: 71 });
+  tabsById.set(9, { id: 9, groupId: -1, windowId: 5, active: true });
+  const { setHandedOver } = await import('../src/mv3/cdp-session.js');
+  setHandedOver(9, handover);
+  const { closeOwnedTab, closeSpace } = await import('../src/mv3/spaces.js');
+  try {
+    if (closes) await expect(closeOwnedTab(9)).resolves.toEqual({ tabId: 9, closed: true });
+    else await expect(closeOwnedTab(9)).rejects.toThrow(/^TAB_ACTIVE$/);
+    await expect(closeSpace('informe', { protectActive: true })).resolves.toEqual(
+      closes ? { space: 'informe', closed: 1 } : { space: 'informe', closed: 1, skippedActive: 1 });
+  } finally {
+    setHandedOver(9, false);
+  }
+  expect(tabs.remove).toHaveBeenCalledTimes(closes ? 2 : 1);
+});
+
 it('reads the current group after checking ownership in storage', async () => {
   const { tabs, tabsById, session, stored } = setUp({ groups: [71], tabs: [2] });
   tabsById.set(2, { id: 2, groupId: 71 });
@@ -413,4 +434,17 @@ it('ends idle and orphan agent groups but keeps their tabs, and waits while the 
   expect(tabs.remove).not.toHaveBeenCalled();
   expect(stored.agentSpaces).toEqual({ groups: [72, 74], tabs: [3, 6] });
   expect(create).toHaveBeenCalledExactlyOnceWith('browsen-space-idle:74', { delayInMinutes: 10 });
+});
+
+it('retains a private location through idle release and clears it when the tab closes', async () => {
+  const { groups, tabs, tabsById } = setUp({ groups: [71], tabs: [2] });
+  const tab = { id: 2, groupId: 71, url: 'https://app.test/private-row' };
+  tabsById.set(2, tab);
+  groups.set(71, { id: 71, title: 'Browsen · informe' });
+  const { releaseSpaces, protectTabLocation, privateTabIds, tabLocation } = await import('../src/mv3/spaces.js');
+  await protectTabLocation(2);
+  await releaseSpaces(71);
+  expect(tabLocation(tab as chrome.tabs.Tab, await privateTabIds()).url).toBe('https://app.test');
+  await tabs.remove(2);
+  await vi.waitFor(async () => expect(await privateTabIds()).toEqual([]));
 });

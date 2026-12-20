@@ -1,6 +1,6 @@
 {
   "name": "@browsen/native-host",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "MIT",
   "type": "module",
   "exports": {
@@ -15,7 +15,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@browsen/core-protocol": "^0.1.0",
+    "@browsen/core-protocol": "^0.2.0",
     "zod": "^4.0.0"
   }
 }

@@ -1,14 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { lookupRef } from '../src/mv3/page-tree.js';
-import { showHandoverCard } from '../src/mv3/handover-card.js';
-import { handover, HANDOVER_TTL_MS, setFileInput, watchDownload } from '../src/mv3/user-io.js';
-import { askApproval } from '../src/mv3/permissions.js';
+import { showHandoverCard, type SiteChoice } from '../src/mv3/handover-card.js';
+import type { TabSession } from '../src/mv3/cdp-session.js';
+import { answerApproval, handover, HANDOVER_TTL_MS, pendingApprovals, setFileInput, watchDownload } from '../src/mv3/user-io.js';
+import { approveAction, askApproval, listSitePermissions, removeSitePermission } from '../src/mv3/permissions.js';
 
-vi.mock('../src/mv3/page-tree.js', () => ({ lookupRef: vi.fn() }));
+vi.mock('../src/mv3/page-tree.js', () => ({ lookupRef: vi.fn(), stale: () => { throw new Error('REF_STALE'); } }));
 const cardClose = vi.fn(async () => {});
-let cardAction: (action: 'done' | 'cancel') => void = () => {};
+let cardAction: (action: 'done' | 'cancel' | SiteChoice) => void = () => {};
 vi.mock('../src/mv3/handover-card.js', () => ({
-  showHandoverCard: vi.fn(async (_tabId: number, _text: object, onAction: (action: 'done' | 'cancel') => void) => {
+  showHandoverCard: vi.fn(async (_tabId: number, _text: object, onAction: typeof cardAction) => {
     cardAction = onAction;
     return { close: cardClose };
   }),
@@ -32,7 +33,7 @@ function setUp() {
     onButtonClicked: event<[string, number]>(),
     onClosed: event<[string, boolean]>(),
   };
-  const action = { setBadgeText: vi.fn(async () => {}) };
+  const action = { setBadgeText: vi.fn(async () => {}), setBadgeBackgroundColor: vi.fn(async () => {}) };
   const items = new Map<number, chrome.downloads.DownloadItem>();
   const downloads = {
     search: vi.fn(async ({ id }: chrome.downloads.DownloadQuery) =>
@@ -64,6 +65,54 @@ afterEach(() => {
 });
 
 describe('handover', () => {
+  it.each(['site24h', 'siteAlways'] as const)('stores only the exact host for %s and enforces expiry and revocation', async choice => {
+    vi.useFakeTimers();
+    setUp();
+    const values: Record<string, unknown> = {};
+    vi.stubGlobal('chrome', { ...chrome, storage: { local: {
+      get: async (key: string | null) => key === null ? { ...values } : { [key]: values[key] },
+      set: async (items: object) => { Object.assign(values, items); },
+      remove: async (key: string) => { delete values[key]; },
+    } } });
+    const url = 'https://example.test:8443/path';
+    const tab = { tabId: 7, remaining: () => 10_000, check() {} } as TabSession;
+    const info = { url, delicate: true };
+    const prompt = approveAction('ask_all', 'click', info, tab);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(showHandoverCard).toHaveBeenLastCalledWith(7, expect.objectContaining({
+      site24h: 'Permitir en este sitio 24 h', siteAlways: 'Permitir siempre en este sitio',
+      text: expect.stringContaining('example.test:8443'),
+    }), expect.any(Function), undefined, true);
+    cardAction(choice);
+    await expect(prompt).resolves.toBe('user');
+    const day = 86_400_000;
+    await expect(listSitePermissions()).resolves.toEqual([
+      { host: 'example.test:8443', expiresAt: choice === 'site24h' ? Date.now() + day : null },
+    ]);
+    for (const level of ['ask_all', 'ask_sensitive'] as const) {
+      await expect(approveAction(level, 'click', info, tab)).resolves.toBe('site');
+    }
+    await expect(approveAction('read_only', 'click', info, tab)).rejects.toThrow('ACTION_NOT_ALLOWED');
+    await expect(approveAction('no_ask', 'click', info, tab)).resolves.toBe('level');
+    for (const other of [{ ...info, force: true }, { ...info, url: 'https://example.test/path' }]) {
+      const forced = expect(approveAction('ask_all', 'click', other, tab)).rejects.toThrow('APPROVAL_DENIED');
+      await vi.advanceTimersByTimeAsync(0);
+      if ('force' in other) expect(vi.mocked(showHandoverCard).mock.lastCall?.[1]).not.toHaveProperty('siteAlways');
+      cardAction('cancel');
+      await forced;
+    }
+    vi.setSystemTime(Date.now() + day);
+    if (choice === 'siteAlways') await expect(approveAction('ask_all', 'click', info, tab)).resolves.toBe('site');
+    else {
+      await expect(listSitePermissions()).resolves.toEqual([]);
+      const expired = expect(approveAction('ask_all', 'click', info, tab)).rejects.toThrow('APPROVAL_DENIED');
+      await vi.advanceTimersByTimeAsync(0);
+      cardAction('cancel');
+      await expired;
+    }
+    await removeSitePermission('example.test:8443');
+    expect(values).toEqual({});
+  });
   it.each(['APPROVAL_TIMEOUT', 'APPROVAL_DENIED'] as const)('closes the confirmation on %s', async code => {
     vi.useFakeTimers();
     const { notifications, tabs } = setUp();
@@ -99,7 +148,7 @@ describe('handover', () => {
       expect(action.setBadgeText).toHaveBeenLastCalledWith({ text: '!' });
       expect(showHandoverCard).toHaveBeenCalledExactlyOnceWith(7, {
         title: 'Browsen needs your help', text: 'Sign in, then click Done.', agent: expect.stringMatching(/^Agent: x+$/),
-        origin: 'https://example.test', done: 'Done', cancel: 'Cancel',
+        origin: 'https://example.test', done: 'Done', cancel: 'Cancel', blocked: 'Answer in the Browsen notification.',
       }, expect.any(Function), undefined, undefined);
       await notifications.onClosed.emit(id, false);
       await notifications.onButtonClicked.emit('unrelated', 0);
@@ -233,6 +282,21 @@ describe('handover', () => {
     await expect(handover({ handoverId: id, end: true })).rejects.toThrow('HANDOVER_UNKNOWN');
     await notifications.onButtonClicked.emit(promptId, 1);
     await prompt.catch(() => undefined);
+  });
+
+  it('lists permission prompts for the popup and lets the popup answer only those', async () => {
+    setUp();
+    const waiting = await handover({ tabId: 7, reason: 'sign_in', timeoutMs: 0 });
+    const prompt = askApproval({ message: 'El agente quiere abrir ejemplo.test.', timeoutMs: 2000 });
+    await vi.waitFor(() => expect(pendingApprovals()).toHaveLength(1));
+    const [{ id, text, origin }] = pendingApprovals() as [{ id: string; text: string; origin: string }];
+    expect({ text, origin }).toEqual({ text: 'El agente quiere abrir ejemplo.test.', origin: '' });
+    expect(answerApproval(waiting.handoverId, 'done')).toBe(false);
+    expect(answerApproval(id, 'maybe')).toBe(false);
+    expect(answerApproval(id, 'done')).toBe(true);
+    await expect(prompt).resolves.toBeUndefined();
+    expect(pendingApprovals()).toEqual([]);
+    await handover({ handoverId: waiting.handoverId!, end: true });
   });
 
   it('resolves cancelled when the tab is closed or the request is aborted', async () => {
@@ -384,7 +448,10 @@ describe('watchDownload', () => {
     await expect(capture).resolves.toMatchObject({ id: 58 });
     items.set(59, unrelated);
     await expect(watchDownload({ downloadId: 58, onlyAuthorized: true })).resolves.toMatchObject({ id: 58 });
-    await expect(watchDownload({ onlyAuthorized: true })).resolves.toMatchObject({ id: 58 });
+    // Found by the tester on 2026-12-17: a later watch without an ID returned the finished file again.
+    const again = expect(watchDownload({ onlyAuthorized: true, timeoutMs: 1000 })).rejects.toThrow('DOWNLOAD_NOT_FOUND');
+    await vi.advanceTimersByTimeAsync(1000);
+    await again;
   });
 
   it('rejects with DOWNLOAD_NOT_FOUND when no eligible download appears by the deadline', async () => {
@@ -485,9 +552,19 @@ describe('watchDownload since new, blob names, danger and cancel', () => {
 });
 
 describe('setFileInput', () => {
-  function fileInput(nodeName: string, attributes: string[]) {
+  // Runs the real page check against an element built from its tag and attributes, as Chrome would.
+  function fileInput(nodeName: string, attributes: string[], inDisabledFieldset = false) {
     const { sendCommand, tabs, windows } = setUp();
-    sendCommand.mockResolvedValue({ node: { nodeName, attributes } });
+    const attrs = new Map<string, string>();
+    for (let i = 0; i + 1 < attributes.length; i += 2) attrs.set(attributes[i]!.toLowerCase(), attributes[i + 1]!);
+    const element = { tagName: nodeName, type: (attrs.get('type') ?? 'text').toLowerCase(), multiple: attrs.has('multiple'),
+      matches: (selector: string) => selector === ':disabled' && (attrs.has('disabled') || inDisabledFieldset) };
+    sendCommand.mockImplementation(async (_target: unknown, method: string, params?: { functionDeclaration?: string; arguments?: { value: unknown }[] }) => {
+      if (method === 'DOM.resolveNode') return { object: { objectId: 'obj-12' } };
+      if (method !== 'Runtime.callFunctionOn') return {};
+      const check = new Function(`return (${params!.functionDeclaration})`)() as (this: object, ...args: unknown[]) => unknown;
+      return { result: { value: check.apply(element, params!.arguments!.map(arg => arg.value)) } };
+    });
     vi.mocked(lookupRef).mockReturnValue({ frameKey: 'iframe', backendNodeId: 12 });
     const target = { tabId: 7, sessionId: 'S1' };
     const session = { tabId: 7, root: { tabId: 7 }, children: new Map(), target: vi.fn(() => target), check: () => {}, remaining: () => Infinity, inflight: new Map(), networkTracked: false, loading: false };
@@ -500,10 +577,31 @@ describe('setFileInput', () => {
     await expect(setFileInput(session, 'e1', files)).resolves.toEqual({ files: 2 });
     expect(lookupRef).toHaveBeenCalledWith(7, 'e1');
     expect(session.target).toHaveBeenCalledWith('iframe');
-    expect(sendCommand).toHaveBeenNthCalledWith(1, target, 'DOM.describeNode', { backendNodeId: 12 });
-    expect(sendCommand).toHaveBeenNthCalledWith(2, target, 'DOM.setFileInputFiles', { files, backendNodeId: 12 });
+    expect(sendCommand).toHaveBeenNthCalledWith(1, target, 'DOM.resolveNode', { backendNodeId: 12 });
+    expect(sendCommand).toHaveBeenNthCalledWith(3, target, 'DOM.setFileInputFiles', { files, backendNodeId: 12 });
     expect(tabs.update).not.toHaveBeenCalled();
     expect(windows.update).not.toHaveBeenCalled();
+  });
+
+  // Found by the final tester on 2026-12-17: files were attached to a disabled file input.
+  // Found again on 2026-12-17: a file input inside <fieldset disabled> still took files.
+  it.each([[['type', 'file', 'disabled', ''], false], [['type', 'file'], true]])('refuses a disabled file input (%j, in disabled fieldset: %s)', async (attributes, inFieldset) => {
+    const { session, sendCommand } = fileInput('INPUT', attributes, inFieldset);
+    await expect(setFileInput(session, 'e1', ['one.pdf'])).rejects.toThrow(/^NOT_EDITABLE$/);
+    expect(sendCommand).toHaveBeenCalledTimes(2);
+  });
+
+  it('drops files on a drop zone only when asked, at its centre, and never sets them on it', async () => {
+    const { session, target, sendCommand } = fileInput('DIV', []);
+    const original = sendCommand.getMockImplementation()!;
+    sendCommand.mockImplementation(async (t: unknown, method: string, params?: Record<string, unknown>) =>
+      method === 'DOM.getContentQuads' ? { quads: [[10, 20, 110, 20, 110, 80, 10, 80]] } : original(t, method, params as never));
+    await expect(setFileInput(session, 'e1', ['C:/tmp/a.pdf'])).rejects.toThrow(/^NOT_FILE_INPUT$/);
+    await expect(setFileInput(session, 'e1', ['C:/tmp/a.pdf'], true)).resolves.toEqual({ files: 1, dropped: true });
+    const drags = sendCommand.mock.calls.filter(([, method]) => method === 'Input.dispatchDragEvent');
+    expect(drags.map(([t, , params]) => [t, (params as { type: string }).type])).toEqual([[target, 'dragEnter'], [target, 'dragOver'], [target, 'drop']]);
+    expect(drags[2]![2]).toMatchObject({ x: 60, y: 50, data: { items: [], files: ['C:/tmp/a.pdf'], dragOperationsMask: 1 } });
+    expect(sendCommand.mock.calls.some(([, method]) => method === 'DOM.setFileInputFiles')).toBe(false);
   });
 
   it('reports REF_STALE when the input node can no longer be described', async () => {
@@ -513,11 +611,11 @@ describe('setFileInput', () => {
     expect(sendCommand).toHaveBeenCalledTimes(1);
   });
 
-  it('checks cancellation after describing the node and before attaching files', async () => {
+  it('checks cancellation after checking the node and before attaching files', async () => {
     const { session, sendCommand } = fileInput('INPUT', ['type', 'file']);
     session.check = () => { throw new Error('CANCELLED'); };
     await expect(setFileInput(session, 'e1', ['one.pdf'])).rejects.toThrow('CANCELLED');
-    expect(sendCommand).toHaveBeenCalledTimes(1);
+    expect(sendCommand).toHaveBeenCalledTimes(2);
   });
 
   it.each([
@@ -527,6 +625,6 @@ describe('setFileInput', () => {
   ] as const)('rejects %s with attributes %j (%s)', async (nodeName, attributes, error) => {
     const { session, sendCommand } = fileInput(nodeName, [...attributes]);
     await expect(setFileInput(session, 'e1', ['one.pdf', 'two.pdf'])).rejects.toThrow(error);
-    expect(sendCommand).toHaveBeenCalledTimes(1);
+    expect(sendCommand).toHaveBeenCalledTimes(2);
   });
 });

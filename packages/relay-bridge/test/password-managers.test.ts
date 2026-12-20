@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import {
-  CredentialVault, detectPasswordManagers, generateTotp, PasswordManagerHub, PiiScrubber, runSilentLoginCascade,
+  CredentialVault, detectPasswordManagers, generateTotp, PasswordManagerHub, PiiScrubber,
 } from '../src/index.js';
-import type { CommandRunner, LoginPage, ProviderId } from '../src/index.js';
+import type { CommandRunner, ProviderId } from '../src/index.js';
 
 const origin = 'https://portal.example.test';
 const sessionId = 'portal-test';
@@ -194,62 +194,4 @@ it('aborta los sondeos de estado y no lanza más comandos tras cancelar', async 
   await rejected;
   expect(runner.mock.calls).toHaveLength(5);
   expect(runner.mock.calls.every(([, args, { signal }]) => args[0] === '--version' && signal.aborted)).toBe(true);
-});
-
-it.each(['inspect', 'submit'])('acota un %s que ignora la cancelación', async operation => {
-  const deadline = new AbortController();
-  const nativeTimeout = AbortSignal.timeout.bind(AbortSignal);
-  const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms =>
-    ms === 20_000 ? deadline.signal : nativeTimeout(ms));
-  const scrubber = new PiiScrubber();
-  const hub = new PasswordManagerHub({ runner: fixture('bitwarden', [bw('test-id')]) });
-  const resolve = vi.spyOn(hub, 'resolve');
-  const form = { kind: 'login_form' as const, origin, documentId: 'login-document', submitOrigin: origin };
-  const hung = new Promise<never>(() => {});
-  const inspect = vi.fn(async () => operation === 'inspect' ? hung : form);
-  const submit = vi.fn<import('../src/index.js').SilentLoginDriver['submit']>(() => hung);
-  try {
-    const login = runSilentLoginCascade({
-      origin, sessionId, scrubber, panicSignal: new AbortController().signal, passwordManagers: hub,
-      isBlocked: () => false, driver: { inspect, submit, observe: () => () => {} },
-    });
-    await expect.poll(() => operation === 'inspect' ? inspect.mock.calls.length : submit.mock.calls.length).toBe(1);
-    deadline.abort();
-    if (operation === 'submit') {
-      const issued = await resolve.mock.results[0]!.value;
-      expect(issued?.status).toBe('ready');
-      if (issued?.status !== 'ready') throw new Error('Expected login references');
-      expect(submit.mock.calls[0]![1]('password', form)).toBeUndefined();
-      expect(scrubber.reinjectOpaqueRef(issued.tokens.password, { sessionId, sourceOrigin: origin, targetField: 'password' }))
-        .toBeUndefined();
-    }
-    expect(await login).toMatchObject({ status: 'handover_required', reason: 'login_failed' });
-  } finally {
-    timeout.mockRestore();
-  }
-});
-
-it('la cascada pide elegir y luego usa las referencias de la cuenta indicada', async () => {
-  const form = { origin, documentId: 'login-document', submitOrigin: origin };
-  let kind: LoginPage['kind'] = 'login_form';
-  const submit = vi.fn<import('../src/index.js').SilentLoginDriver['submit']>(async (target, take) => {
-    if (target.kind === 'login_form') {
-      expect(take('username', target)).toBe(username);
-      expect(take('password', target)).toBe(password);
-      kind = 'totp_form';
-    } else {
-      expect(take('totp', target)).toBe(code);
-      kind = 'authenticated';
-    }
-  });
-  const options = {
-    origin, sessionId, scrubber: new PiiScrubber(), panicSignal: new AbortController().signal,
-    passwordManagers: new PasswordManagerHub({ runner: fixture('bitwarden', accounts) }),
-    isBlocked: () => false,
-    driver: { inspect: async (): Promise<LoginPage> => ({ ...form, kind }), observe: () => () => {}, submit },
-  };
-  expect((await runSilentLoginCascade(options)).status).toBe('account_selection_required');
-  expect(submit).not.toHaveBeenCalled();
-  expect(await runSilentLoginCascade({ ...options, accountHint: 'acme' })).toEqual({ status: 'authenticated' });
-  expect(submit).toHaveBeenCalledTimes(2);
 });

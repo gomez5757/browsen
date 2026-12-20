@@ -1,133 +1,212 @@
 {
-  "permissionLabel": {"message":"Permisiuni"},
-  "permissionLevel_read_only": {"message":"Doar citire"},
-  "permissionLevel_ask_all": {"message":"Întreabă pentru tot"},
-  "permissionLevel_ask_sensitive": {"message":"Întreabă pentru pașii sensibili"},
-  "permissionLevel_no_ask": {"message":"Nu întreba"},
-  "permissionTitle": {"message":"Permiți această acțiune?"},
-  "permissionAllow": {"message":"Permite"},
-  "permissionCancel": {"message":"Anulează"},
-  "permissionRequest": {"message":"Agentul vrea să $one$$two$ pe $three$.","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
-  "permissionSchedule": {"message":"Permiți ca scenariul „$one$” să ruleze singur, inclusiv pașii sensibili?","placeholders":{"one":{"content":"$1"}}},
-  "permissionAction_click": {"message":"facă clic"},
-  "permissionAction_fill": {"message":"completeze"},
-  "permissionAction_select": {"message":"selecteze o opțiune"},
-  "permissionAction_choose": {"message":"aleagă o opțiune"},
-  "permissionAction_check": {"message":"modifice o casetă de bifare"},
-  "permissionAction_press": {"message":"apese o tastă"},
-  "permissionAction_drag": {"message":"tragă"},
-  "permissionAction_upload": {"message":"încarce un fișier"},
-  "permissionAction_download": {"message":"descarce"},
-  "permissionAction_goto": {"message":"deschidă o pagină"},
-  "permissionAction_back": {"message":"meargă înapoi"},
-  "permissionAction_forward": {"message":"meargă înainte"},
-  "permissionAction_reload": {"message":"reîncarce pagina"},
-  "permissionAction_read": {"message":"copieze o cheie"},
-  "logOpen": { "message": "Vezi jurnalul" },
-  "logHeading": { "message": "Jurnalul activității" },
-  "logDay": { "message": "Ziua" },
-  "logReload": { "message": "Reîmprospătează" },
-  "logTime": { "message": "Ora" },
-  "logSite": { "message": "Site" },
-  "logSummary": { "message": "Ce a făcut" },
-  "logOutcome": { "message": "Rezultat" },
-  "logPrevious": { "message": "Anterior" },
-  "logNext": { "message": "Următor" },
-  "logLoading": { "message": "Se încarcă jurnalul…" },
-  "logEmpty": { "message": "Nicio activitate în această zi." },
-  "logSuccess": { "message": "Succes" },
-  "logBefore": { "message": "Înainte" },
-  "logAfter": { "message": "După" },
-  "logUnavailable": { "message": "Jurnalul nu s-a putut deschide." },
+  "permissionSite24h": {
+    "message": "Permite pe acest site timp de 24 de ore"
+  },
+  "permissionSiteAlways": {
+    "message": "Permite întotdeauna pe acest site"
+  },
+  "permissionSites": {
+    "message": "Site-uri autorizate"
+  },
+  "permissionPending": {
+    "message": "Permisiuni în așteptare"
+  },
+  "permissionSiteNoExpiry": {
+    "message": "Fără expirare"
+  },
+  "permissionSiteRemove": {
+    "message": "Elimină"
+  },
+  "permissionAction_oauth": {
+    "message": "autorizeze accesul unei aplicații"
+  },
+  "permissionAction_sensitive_change": {
+    "message": "modifice permisiunile sau accesul"
+  },
+  "permissionAction_permanent_delete": {
+    "message": "șteargă definitiv"
+  },
+  "permissionLabel": {
+    "message": "Permisiuni"
+  },
+  "profileLabel": {
+    "message": "Numele acestui profil"
+  },
+  "profilePlaceholder": {
+    "message": "de ex. Serviciu"
+  },
+  "profileSaved": {
+    "message": "Profil salvat."
+  },
+  "recipeDone": {
+    "message": "Rețeta programată s-a încheiat"
+  },
+  "recipeFailed": {
+    "message": "Rețeta programată nu s-a încheiat"
+  },
+  "permissionLevel_read_only": {
+    "message": "Doar citire"
+  },
+  "permissionLevel_ask_all": {
+    "message": "Întreabă pentru tot"
+  },
+  "permissionLevel_ask_sensitive": {
+    "message": "Întreabă pentru pașii sensibili"
+  },
+  "permissionLevel_no_ask": {
+    "message": "Nu întreba"
+  },
+  "permissionTitle": {
+    "message": "Permiți această acțiune?"
+  },
+  "permissionAllow": {
+    "message": "Permite"
+  },
+  "permissionCancel": {
+    "message": "Anulează"
+  },
+  "permissionRequest": {
+    "message": "Agentul vrea să $one$$two$ pe $three$.",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      },
+      "three": {
+        "content": "$3"
+      }
+    }
+  },
+  "permissionBatch": {
+    "message": "Agentul vrea să execute acest grup de acțiuni pe $one$: $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "permissionMore": {
+    "message": "și încă $one$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionSchedule": {
+    "message": "Permiți ca scenariul „$one$” să ruleze singur, inclusiv pașii sensibili?",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionAction_click": {
+    "message": "facă clic"
+  },
+  "permissionAction_fill": {
+    "message": "completeze"
+  },
+  "permissionAction_select": {
+    "message": "selecteze o opțiune"
+  },
+  "permissionAction_choose": {
+    "message": "aleagă o opțiune"
+  },
+  "permissionAction_check": {
+    "message": "modifice o casetă de bifare"
+  },
+  "permissionAction_press": {
+    "message": "apese o tastă"
+  },
+  "permissionAction_drag": {
+    "message": "tragă"
+  },
+  "permissionAction_upload": {
+    "message": "încarce un fișier"
+  },
+  "permissionAction_download": {
+    "message": "descarce"
+  },
+  "permissionAction_goto": {
+    "message": "deschidă o pagină"
+  },
+  "permissionAction_back": {
+    "message": "meargă înapoi"
+  },
+  "permissionAction_forward": {
+    "message": "meargă înainte"
+  },
+  "permissionAction_reload": {
+    "message": "reîncarce pagina"
+  },
+  "permissionAction_read": {
+    "message": "copieze o cheie"
+  },
+  "logOpen": {
+    "message": "Vezi jurnalul"
+  },
+  "logHeading": {
+    "message": "Jurnalul activității"
+  },
+  "logDay": {
+    "message": "Ziua"
+  },
+  "logReload": {
+    "message": "Reîmprospătează"
+  },
+  "logTime": {
+    "message": "Ora"
+  },
+  "logSite": {
+    "message": "Site"
+  },
+  "logSummary": {
+    "message": "Ce a făcut"
+  },
+  "logOutcome": {
+    "message": "Rezultat"
+  },
+  "logPrevious": {
+    "message": "Anterior"
+  },
+  "logNext": {
+    "message": "Următor"
+  },
+  "logLoading": {
+    "message": "Se încarcă jurnalul…"
+  },
+  "logEmpty": {
+    "message": "Nicio activitate în această zi."
+  },
+  "logSuccess": {
+    "message": "Succes"
+  },
+  "logBefore": {
+    "message": "Înainte"
+  },
+  "logAfter": {
+    "message": "După"
+  },
+  "logUnavailable": {
+    "message": "Jurnalul nu s-a putut deschide."
+  },
   "languageTag": {
     "message": "ro"
   },
-  "actionSnapshot": {
-    "message": "Citește pagina"
-  },
-  "actionClick": {
-    "message": "Dă clic pe un element"
-  },
-  "actionFill": {
-    "message": "Introdu text"
-  },
-  "actionFillPii": {
-    "message": "Completează datele personale"
-  },
-  "actionScroll": {
-    "message": "Derulează pagina"
-  },
-  "actionNavigate": {
-    "message": "Deschide o adresă"
-  },
-  "actionPayment": {
-    "message": "Efectuează o plată"
-  },
-  "actionSend": {
-    "message": "Trimite"
-  },
-  "actionOauth": {
-    "message": "Conectează un cont"
-  },
-  "actionSensitiveChange": {
-    "message": "Fă o modificare sensibilă"
-  },
-  "actionNetworkSummary": {
-    "message": "Vezi un rezumat al conexiunilor"
-  },
   "cmdPanicStop": {
     "message": "Oprește acum"
-  },
-  "cmdPinToPrompt": {
-    "message": "Folosește această informație"
-  },
-  "approvalTitle": {
-    "message": "Permiți această acțiune?"
-  },
-  "approve": {
-    "message": "Aprobă"
-  },
-  "deny": {
-    "message": "Refuză"
-  },
-  "grant": {
-    "message": "Permite în această filă"
-  },
-  "site": {
-    "message": "Site"
-  },
-  "action": {
-    "message": "Acțiune"
-  },
-  "recipient": {
-    "message": "Destinatar"
-  },
-  "change": {
-    "message": "Modificare"
-  },
-  "address": {
-    "message": "Adresă"
-  },
-  "amount": {
-    "message": "Sumă"
-  },
-  "statusActive": {
-    "message": "Sesiune activă în această filă"
-  },
-  "statusRevoked": {
-    "message": "Permisiunea a fost retrasă. E nevoie de acordul tău pentru a începe din nou."
   },
   "statusIdle": {
     "message": "Nicio sesiune în această filă"
   },
   "statusDisconnected": {
     "message": "Browsen este deconectat"
-  },
-  "modeReadOnly": {
-    "message": "Doar citire"
-  },
-  "modeInteractive": {
-    "message": "Asistență interactivă"
   },
   "shortcutUnassigned": {
     "message": "Nicio comandă rapidă atribuită"
@@ -149,12 +228,6 @@
   },
   "firefoxDescription": {
     "message": "Trimite un rezumat al structurii filei selectate către Browsen pe computerul tău."
-  },
-  "handoverInstructions": {
-    "message": "E rândul tău. Termină acest pas și apasă Continuă."
-  },
-  "handoverContinue": {
-    "message": "Continuă"
   },
   "firefoxIntro": {
     "message": "Trimite către Browsen pe computerul tău numărul de secțiuni principale, titluri, tabele și liste din această filă, împreună cu datele tehnice ale conexiunii."
@@ -179,6 +252,9 @@
   },
   "handoverTitle": {
     "message": "Browsen are nevoie de ajutorul tău"
+  },
+  "handoverUseNotification": {
+    "message": "Răspundeți în notificarea Browsen."
   },
   "handoverDone": {
     "message": "Gata"
@@ -237,5 +313,23 @@
   },
   "firefoxTabUnavailable": {
     "message": "Selectează o filă web obișnuită și las-o deschisă în timp ce distribui rezumatul."
+  },
+  "permissionAction_webmcp": {
+    "message": "să folosească un instrument al site-ului"
+  },
+  "permissionAction_session_restore": {
+    "message": "să restaureze o sesiune salvată"
+  },
+  "viewerAccessLabel": {
+    "message": "Live viewer"
+  },
+  "viewerAccess_off": {
+    "message": "Off"
+  },
+  "viewerAccess_agent": {
+    "message": "Agent tabs only"
+  },
+  "viewerAccess_all": {
+    "message": "All tabs"
   }
 }

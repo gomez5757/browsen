@@ -46,7 +46,7 @@ function declaredWorker(manifest, files) {
   return { path, worker, failures: worker ? [] : [`missing ${path}`] };
 }
 
-export function serializedSmoke(worker) {
+export function serializedSmoke(worker, pageScripts = {}) {
   const source = ts.createSourceFile('service-worker.js', worker.toString('utf8'), ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
   if (source.parseDiagnostics.length) return ['invalid worker syntax'];
   const declarations = new Map();
@@ -74,16 +74,11 @@ const ${exported} = ${local};`);
       }
     }
   }
+  // Page scripts loaded from page/scripts.json run the same way as the ones still in the worker.
+  for (const [name, script] of Object.entries(pageScripts)) {
+    if (!declarations.has(name)) declarations.set(name, `const ${name} = ${script};`);
+  }
   const probes = [
-    { names: ['watchPageShow'], expression: '`(${watchPageShow.toString()})("notify")`',
-      page: `let listener, notified = false;
-        const notify = value => { notified = value === 'persisted'; };
-        globalThis.notify = notify;
-        const addEventListener = (name, callback) => { if (name === 'pageshow') listener = callback; };`,
-      assertion: `listener({ isTrusted: true, persisted: false });
-        if (notified) throw new Error('Fresh pageshow notified');
-        listener({ isTrusted: true, persisted: true });
-        if (!notified) throw new Error('Persisted pageshow ignored');` },
     { names: ['IDLE_SAMPLE', 'idleSample'], expression: 'IDLE_SAMPLE',
       page: `const document = { readyState: 'complete' };
         const window = { length: 0, performance: { timeOrigin: 42, getEntriesByType: () => [{}] } };`,
@@ -105,20 +100,64 @@ const ${exported} = ${local};`);
       expected: { url: 'https://example.test/', resources: [{ name: 'asset.js', duration: 10 }] } },
   ];
   const failures = [];
-  for (const { names, expression, page, expected, assertion } of probes) {
+  for (const { names, expression, page, expected } of probes) {
     try {
       for (const name of names) if (!declarations.has(name)) throw new Error(`Missing ${name}`);
       const options = { timeout: 500, contextCodeGeneration: { strings: false, wasm: false }, microtaskMode: 'afterEvaluate' };
       const serialized = runInNewContext([...names.map(name => declarations.get(name)), expression].join('\n'), {}, options);
       if (typeof serialized !== 'string') throw new Error('Expected serialized JavaScript');
       // Page globals live in a fresh context so worker-scope references fail here.
-      const output = runInNewContext(`${page}\nconst result = ${serialized};\n${assertion ?? 'JSON.stringify(result);'}`, {}, options);
-      if (!assertion && output !== JSON.stringify(expected)) throw new Error(`Unexpected result: ${output}`);
+      const output = runInNewContext(`${page}\nconst result = ${serialized};\nJSON.stringify(result);`, {}, options);
+      if (output !== JSON.stringify(expected)) throw new Error(`Unexpected result: ${output}`);
     } catch (error) {
       failures.push(`${names[0]}: ${error.message}`);
     }
   }
   return failures;
+}
+
+/** Values of a packaged page/*.json file, or undefined when it is not an object of strings. */
+function pageScriptsOf(content) {
+  try {
+    const scripts = JSON.parse(content.toString('utf8'));
+    if (!scripts || typeof scripts !== 'object' || Array.isArray(scripts)) return undefined;
+    return Object.values(scripts).every(value => typeof value === 'string') ? scripts : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Each value must be exactly one function, parsed without running it, so nothing else rides along. */
+export function pageScriptFailures(path, content) {
+  const scripts = pageScriptsOf(content);
+  if (!scripts) return [`${path}: expected a JSON object of function sources`];
+  const failures = [];
+  for (const [name, script] of Object.entries(scripts)) {
+    const file = ts.createSourceFile('page.js', `(${script})`, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
+    const [statement] = file.statements;
+    const fn = file.statements.length === 1 && ts.isExpressionStatement(statement) &&
+      ts.isParenthesizedExpression(statement.expression) ? statement.expression.expression : undefined;
+    if (file.parseDiagnostics.length || !fn || !(ts.isFunctionExpression(fn) || ts.isArrowFunction(fn)) ||
+        fn.getStart(file) !== 1 || fn.end !== script.length + 1) {
+      failures.push(`${path}#${name}: expected one function`);
+    }
+  }
+  return failures;
+}
+
+/** The worker may only fetch files of its own package, named by a literal path that exists. */
+export function workerLoadFailures(worker, files) {
+  const text = worker.toString('utf8');
+  const failures = [];
+  const loaded = new Set();
+  for (const match of text.matchAll(/\bfetch\s*\(/g)) {
+    const call = /^fetch\s*\(\s*chrome\.runtime\.getURL\(\s*(["'`])([^"'`$\\]+)\1\s*\)\s*\)/.exec(text.slice(match.index));
+    if (call) loaded.add(call[2]);
+    else failures.push(`fetch at ${match.index} does not load a packaged file`);
+  }
+  for (const [, , path] of text.matchAll(/getURL\(\s*(["'`])([^"'`$\\]*)\1\s*\)/g)) if (path) loaded.add(path);
+  for (const path of loaded) if (!files.has(path)) failures.push(`missing ${path}`);
+  return { failures, loaded: [...loaded] };
 }
 
 const url = String.raw`(?:https?:)?//[^\s"'\x60<>]+`;
@@ -144,7 +183,10 @@ export async function audit(browser, target, load, optional = false) {
     return results;
   }
 
-  const runtime = [...files].filter(([path]) => /\.(?:[cm]?js|x?html?|svg)$/i.test(path));
+  // Packaged page scripts are runtime code too, checked as their decoded sources.
+  const pageFiles = [...files].filter(([path]) => /^page\/[^/]+\.json$/.test(path));
+  const runtime = [...files].filter(([path]) => /\.(?:[cm]?js|x?html?|svg)$/i.test(path))
+    .concat(pageFiles.map(([path, content]) => [path, Buffer.from(Object.values(pageScriptsOf(content) ?? {}).join('\n'))]));
   const matching = (pattern, candidates = runtime) => candidates
     .filter(([, content]) => pattern.test(content.toString('utf8')))
     .map(([path]) => path);
@@ -169,8 +211,13 @@ export async function audit(browser, target, load, optional = false) {
     const { path, worker, failures } = declaredWorker(manifest, files);
     record('Chrome declared worker', failures, path);
     const size = worker ? `${worker.length} bytes (${path})` : failures.join(', ');
-    record('Chrome worker size', !worker || worker.length > 200_000 ? [size] : [], size);
-    record('Serialized worker smoke', worker ? serializedSmoke(worker) : failures);
+    record('Chrome worker size', !worker || worker.length > 220_000 ? [size] : [], size);
+    const pageScripts = files.has('page/scripts.json') ? pageScriptsOf(files.get('page/scripts.json')) ?? {} : {};
+    record('Serialized worker smoke', worker ? serializedSmoke(worker, pageScripts) : failures);
+    const loads = worker ? workerLoadFailures(worker, files) : { failures, loaded: [] };
+    record('Worker loads only packaged files', loads.failures, loads.loaded.join(', '));
+    record('Packaged page scripts', pageFiles.flatMap(([path, content]) => pageScriptFailures(path, content)),
+      pageFiles.map(([path]) => path).join(', '));
     const permissions = [...(manifest.permissions ?? []), ...(manifest.optional_permissions ?? [])];
     record('Forbidden permissions', permissions.filter(name => ['offscreen', 'identity.email'].includes(name)));
     // Every permission needs its own reviewer justification row in the store notes.

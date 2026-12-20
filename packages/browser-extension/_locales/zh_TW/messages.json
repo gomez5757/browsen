@@ -1,133 +1,212 @@
 {
-  "permissionLabel": {"message":"權限"},
-  "permissionLevel_read_only": {"message":"僅讀取"},
-  "permissionLevel_ask_all": {"message":"全部詢問"},
-  "permissionLevel_ask_sensitive": {"message":"敏感步驟才詢問"},
-  "permissionLevel_no_ask": {"message":"不詢問"},
-  "permissionTitle": {"message":"允許此操作嗎？"},
-  "permissionAllow": {"message":"允許"},
-  "permissionCancel": {"message":"取消"},
-  "permissionRequest": {"message":"代理程式想在$three$上$one$$two$。","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
-  "permissionSchedule": {"message":"允許配方「$one$」自動執行，包括其中的敏感步驟嗎？","placeholders":{"one":{"content":"$1"}}},
-  "permissionAction_click": {"message":"點擊"},
-  "permissionAction_fill": {"message":"填寫"},
-  "permissionAction_select": {"message":"選擇一個選項"},
-  "permissionAction_choose": {"message":"選一個選項"},
-  "permissionAction_check": {"message":"變更核取方塊"},
-  "permissionAction_press": {"message":"按下按鍵"},
-  "permissionAction_drag": {"message":"拖曳"},
-  "permissionAction_upload": {"message":"上傳檔案"},
-  "permissionAction_download": {"message":"下載"},
-  "permissionAction_goto": {"message":"開啟頁面"},
-  "permissionAction_back": {"message":"返回"},
-  "permissionAction_forward": {"message":"前進"},
-  "permissionAction_reload": {"message":"重新載入頁面"},
-  "permissionAction_read": {"message":"複製金鑰"},
-  "logOpen": { "message": "查看日誌" },
-  "logHeading": { "message": "活動日誌" },
-  "logDay": { "message": "日期" },
-  "logReload": { "message": "重新整理" },
-  "logTime": { "message": "時間" },
-  "logSite": { "message": "網站" },
-  "logSummary": { "message": "執行內容" },
-  "logOutcome": { "message": "結果" },
-  "logPrevious": { "message": "上一頁" },
-  "logNext": { "message": "下一頁" },
-  "logLoading": { "message": "正在載入日誌…" },
-  "logEmpty": { "message": "這一天沒有活動。" },
-  "logSuccess": { "message": "成功" },
-  "logBefore": { "message": "操作前" },
-  "logAfter": { "message": "操作後" },
-  "logUnavailable": { "message": "無法開啟日誌。" },
+  "permissionSite24h": {
+    "message": "在此網站允許 24 小時"
+  },
+  "permissionSiteAlways": {
+    "message": "一律在此網站允許"
+  },
+  "permissionSites": {
+    "message": "已獲授權的網站"
+  },
+  "permissionPending": {
+    "message": "待處理的權限"
+  },
+  "permissionSiteNoExpiry": {
+    "message": "永不過期"
+  },
+  "permissionSiteRemove": {
+    "message": "移除"
+  },
+  "permissionAction_oauth": {
+    "message": "授權應用程式存取"
+  },
+  "permissionAction_sensitive_change": {
+    "message": "變更權限或存取設定"
+  },
+  "permissionAction_permanent_delete": {
+    "message": "永久刪除"
+  },
+  "permissionLabel": {
+    "message": "權限"
+  },
+  "profileLabel": {
+    "message": "此設定檔的名稱"
+  },
+  "profilePlaceholder": {
+    "message": "例如：工作"
+  },
+  "profileSaved": {
+    "message": "設定檔已儲存。"
+  },
+  "recipeDone": {
+    "message": "排程的配方已完成"
+  },
+  "recipeFailed": {
+    "message": "排程的配方未完成"
+  },
+  "permissionLevel_read_only": {
+    "message": "僅讀取"
+  },
+  "permissionLevel_ask_all": {
+    "message": "全部詢問"
+  },
+  "permissionLevel_ask_sensitive": {
+    "message": "敏感步驟才詢問"
+  },
+  "permissionLevel_no_ask": {
+    "message": "不詢問"
+  },
+  "permissionTitle": {
+    "message": "允許此操作嗎？"
+  },
+  "permissionAllow": {
+    "message": "允許"
+  },
+  "permissionCancel": {
+    "message": "取消"
+  },
+  "permissionRequest": {
+    "message": "代理程式想在$three$上$one$$two$。",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      },
+      "three": {
+        "content": "$3"
+      }
+    }
+  },
+  "permissionBatch": {
+    "message": "代理想在 $one$ 上執行這批操作：$two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "permissionMore": {
+    "message": "以及另外 $one$ 項",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionSchedule": {
+    "message": "允許配方「$one$」自動執行，包括其中的敏感步驟嗎？",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionAction_click": {
+    "message": "點擊"
+  },
+  "permissionAction_fill": {
+    "message": "填寫"
+  },
+  "permissionAction_select": {
+    "message": "選擇一個選項"
+  },
+  "permissionAction_choose": {
+    "message": "選一個選項"
+  },
+  "permissionAction_check": {
+    "message": "變更核取方塊"
+  },
+  "permissionAction_press": {
+    "message": "按下按鍵"
+  },
+  "permissionAction_drag": {
+    "message": "拖曳"
+  },
+  "permissionAction_upload": {
+    "message": "上傳檔案"
+  },
+  "permissionAction_download": {
+    "message": "下載"
+  },
+  "permissionAction_goto": {
+    "message": "開啟頁面"
+  },
+  "permissionAction_back": {
+    "message": "返回"
+  },
+  "permissionAction_forward": {
+    "message": "前進"
+  },
+  "permissionAction_reload": {
+    "message": "重新載入頁面"
+  },
+  "permissionAction_read": {
+    "message": "複製金鑰"
+  },
+  "logOpen": {
+    "message": "查看日誌"
+  },
+  "logHeading": {
+    "message": "活動日誌"
+  },
+  "logDay": {
+    "message": "日期"
+  },
+  "logReload": {
+    "message": "重新整理"
+  },
+  "logTime": {
+    "message": "時間"
+  },
+  "logSite": {
+    "message": "網站"
+  },
+  "logSummary": {
+    "message": "執行內容"
+  },
+  "logOutcome": {
+    "message": "結果"
+  },
+  "logPrevious": {
+    "message": "上一頁"
+  },
+  "logNext": {
+    "message": "下一頁"
+  },
+  "logLoading": {
+    "message": "正在載入日誌…"
+  },
+  "logEmpty": {
+    "message": "這一天沒有活動。"
+  },
+  "logSuccess": {
+    "message": "成功"
+  },
+  "logBefore": {
+    "message": "操作前"
+  },
+  "logAfter": {
+    "message": "操作後"
+  },
+  "logUnavailable": {
+    "message": "無法開啟日誌。"
+  },
   "languageTag": {
     "message": "zh-TW"
   },
-  "actionSnapshot": {
-    "message": "讀取頁面"
-  },
-  "actionClick": {
-    "message": "點選項目"
-  },
-  "actionFill": {
-    "message": "輸入文字"
-  },
-  "actionFillPii": {
-    "message": "填寫個人資料"
-  },
-  "actionScroll": {
-    "message": "捲動頁面"
-  },
-  "actionNavigate": {
-    "message": "開啟網址"
-  },
-  "actionPayment": {
-    "message": "付款"
-  },
-  "actionSend": {
-    "message": "傳送"
-  },
-  "actionOauth": {
-    "message": "連結帳號"
-  },
-  "actionSensitiveChange": {
-    "message": "進行敏感變更"
-  },
-  "actionNetworkSummary": {
-    "message": "查看連線摘要"
-  },
   "cmdPanicStop": {
     "message": "立即停止"
-  },
-  "cmdPinToPrompt": {
-    "message": "使用這項資訊"
-  },
-  "approvalTitle": {
-    "message": "允許這項操作嗎？"
-  },
-  "approve": {
-    "message": "核准"
-  },
-  "deny": {
-    "message": "拒絕"
-  },
-  "grant": {
-    "message": "在此分頁中允許"
-  },
-  "site": {
-    "message": "網站"
-  },
-  "action": {
-    "message": "操作"
-  },
-  "recipient": {
-    "message": "收件人"
-  },
-  "change": {
-    "message": "變更"
-  },
-  "address": {
-    "message": "網址"
-  },
-  "amount": {
-    "message": "金額"
-  },
-  "statusActive": {
-    "message": "此分頁中的工作階段正在進行"
-  },
-  "statusRevoked": {
-    "message": "權限已撤銷。重新開始需要你的許可。"
   },
   "statusIdle": {
     "message": "此分頁沒有工作階段"
   },
   "statusDisconnected": {
     "message": "Browsen 已中斷連線"
-  },
-  "modeReadOnly": {
-    "message": "唯讀"
-  },
-  "modeInteractive": {
-    "message": "互動式協助"
   },
   "shortcutUnassigned": {
     "message": "未設定快速鍵"
@@ -149,12 +228,6 @@
   },
   "firefoxDescription": {
     "message": "將所選分頁的結構摘要分享給電腦上的 Browsen。"
-  },
-  "handoverInstructions": {
-    "message": "輪到你了。完成此步驟後，按一下「繼續」。"
-  },
-  "handoverContinue": {
-    "message": "繼續"
   },
   "firefoxIntro": {
     "message": "將此分頁中的主要區塊、標題、表格和清單的數量，以及連線技術資訊傳送給電腦上的 Browsen。"
@@ -179,6 +252,9 @@
   },
   "handoverTitle": {
     "message": "Browsen 需要你的協助"
+  },
+  "handoverUseNotification": {
+    "message": "請在 Browsen 通知中回覆。"
   },
   "handoverDone": {
     "message": "完成"
@@ -237,5 +313,23 @@
   },
   "firefoxTabUnavailable": {
     "message": "請選擇一般網頁分頁，並在分享摘要時保持開啟。"
+  },
+  "permissionAction_webmcp": {
+    "message": "使用網站提供的工具"
+  },
+  "permissionAction_session_restore": {
+    "message": "還原已儲存的工作階段"
+  },
+  "viewerAccessLabel": {
+    "message": "Live viewer"
+  },
+  "viewerAccess_off": {
+    "message": "Off"
+  },
+  "viewerAccess_agent": {
+    "message": "Agent tabs only"
+  },
+  "viewerAccess_all": {
+    "message": "All tabs"
   }
 }

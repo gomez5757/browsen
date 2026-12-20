@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { ActivityLog, localLogDay } from '../src/activity-log.js';
 import { BitwardenSession, bitwardenEnv, saveBitwardenLogin, type BitwardenRunner } from '../src/auth/bitwarden.js';
-import { registerSessionSecret, redactSessionSecrets } from '../src/pii/scrubber.js';
+import { registerSessionSecret, redactSessionSecrets, trackScopedSecrets } from '../src/pii/scrubber.js';
 import { createDpapiCodec } from '../src/security/dpapi.js';
 import { sanitizeOutput } from '../src/security/log-sanitizer.js';
 import {
@@ -132,7 +132,7 @@ describe('secret runs', () => {
       { do: 'read', ref: 'e1', __daemon: { secret: 'OPENAI_API_KEY -> proyecto\\.env', log: 'Guardar clave OPENAI_API_KEY' } },
       { do: 'fill', ref: 'e2', value: password, __daemon: { password: true, log: 'Rellenar contraseña nueva' } },
       { do: 'fill', ref: 'e3', value: password, __daemon: { password: true, log: 'Repetir contraseña nueva' } },
-      { do: 'fill', ref: 'e4', value: 'sk_test_injected', __daemon: { secret: 'STRIPE_KEY -> ', host: true, log: 'Escribir la clave STRIPE_KEY' } },
+      { do: 'fill', ref: 'e4', value: 'sk_test_injected', __daemon: { secret: 'STRIPE_KEY -> ', host: true, sites: [], log: 'Escribir la clave STRIPE_KEY' } },
     ]);
     expect(prepared.run?.account).toEqual({ step: 1, username: 'ana', password });
     expect(redactSessionSecrets(`x ${password} sk_test_injected`)).toBe('x [REDACTED] [REDACTED]');
@@ -173,6 +173,26 @@ describe('secret runs', () => {
     expect(reply).toMatchObject({ ok: true, results: [{ step: 0, ok: true, secret: { name: 'CAPTURED_KEY', envFile, length: key.length, starts: 'sk-p' } }] });
     expect(JSON.stringify(reply)).not.toContain(key);
     expect(sanitizeOutput(`error near ${key}`)).toBe('error near [REDACTED]');
+  });
+
+  it('remembers the site a .env key was typed on and sends that list with the next use', async () => {
+    upsertEnv(envFile, 'BOUND_KEY', 'bound-value');
+    const fill = { tabId: 1, steps: [{ do: 'fill', ref: 'e1', fromEnv: target('BOUND_KEY', envFile) }] };
+    const first = await prepareSecretRun(fill, home);
+    if (!('run' in first)) throw new Error('not prepared');
+    expect((first.args as { steps: { __daemon: { sites: string[] } }[] }).steps[0]!.__daemon.sites).toEqual([]);
+    const raw = { ok: true, results: [{ step: 0, do: 'fill', ok: true, filled: true, origin: 'https://dashboard.example' }] };
+    const { result } = await finishSecretRun(raw, first.run, { vault: null, bitwarden: bitwardenMock().run });
+    expect(result).toEqual({ ok: true, results: [{ step: 0, do: 'fill', ok: true, filled: true }] });
+    const second = await prepareSecretRun(fill, home);
+    expect((second as { args: { steps: { __daemon: { sites: string[] } }[] } }).args.steps[0]!.__daemon.sites)
+      .toEqual(['https://dashboard.example']);
+    // A failed step teaches nothing.
+    const failed = { ok: false, results: [{ step: 0, do: 'fill', ok: false, error: 'APPROVAL_DENIED', origin: 'https://evil.example' }] };
+    await finishSecretRun(failed, first.run, { vault: null, bitwarden: bitwardenMock().run });
+    const third = await prepareSecretRun(fill, home);
+    expect((third as { args: { steps: { __daemon: { sites: string[] } }[] } }).args.steps[0]!.__daemon.sites)
+      .toEqual(['https://dashboard.example']);
   });
 
   it('reports an empty or multi-line capture and still removes the text', async () => {
@@ -283,5 +303,13 @@ describe('activity log', () => {
   it('does not track values too short to redact safely', () => {
     registerSessionSecret('abc');
     expect(sanitizeOutput('abc')).toBe('abc');
+  });
+
+  // Found by the final tester on 2026-12-18: a batch row value "1" turned every tab address into http://127.0.0.[REDACTED]:47901.
+  it('does not redact batch row values too short to redact safely', () => {
+    const release = trackScopedSecrets(new Set(['1', 'mock-row-value']));
+    try {
+      expect(sanitizeOutput('http://127.0.0.1:47901/status/1 mock-row-value')).toBe('http://127.0.0.1:47901/status/1 [REDACTED]');
+    } finally { release(); }
   });
 });

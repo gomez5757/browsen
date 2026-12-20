@@ -1,350 +1,130 @@
-import { DocumentRefSchema, type LiveActionName } from '@browsen/core-protocol/extension';
-import { checkContext, clampNumber, evaluate, evaluateIsolated, frameTree, isolatedWorld, listTabFrames, pageCall, withTabSession, type LiveExecContext, type TabAuthorizationTarget, type TabSession } from './cdp-session.js';
+import type { LiveActionName } from '@browsen/core-protocol/extension';
+import { parseDocumentRef } from './protocol.js';
+import { all, ch, checkContext, clamp, cTabs, E_CANCEL, E_DEADLINE, E_NOMATCH, E_ORIGIN as E_ORG_CHG, evaluate, evaluateIsolated, fail, frameTree, getTab, hasOwn, isArr, isErr, isFin, isInt, isNum, isRecord, isStr, isolatedWorld, jStr, keys, listTabFrames, max, min, nonEmpty, nop, now, onAbort, pageCall, parseUrl, pr, quiet, stopTimer, tabUrl, timer, toggleListeners, trunc, urlOrigin, uuid, withTabSession, type LiveExecContext, type TabAuthorizationTarget, type TabSession } from './cdp-session.js';
 import { readPageDiagnostics } from './page-diagnostics.js';
+import { withEmulation } from './emulation.js';
 import { collectStateBlocks, extractTables, fetchInSession } from './page-data.js';
 import { extractFields } from './page-fields.js';
 import { readPageArticle } from './page-read.js';
 import { readPageTimings } from './page-timings.js';
+import { auditPageAccessibility, readPerformance } from './page-performance.js';
+import { exportSiteSession, importSiteSession, readSiteStorage, type SiteSession } from './page-storage.js';
+import { callWebmcpTool, listWebmcpTools } from './page-webmcp.js';
 import { captureTabScreenshot, type ScreenshotOptions } from './page-screenshot.js';
-import { lookupRef, readPageTree, type FindQuery } from './page-tree.js';
-import { runSteps } from './run-steps.js';
-import { addToSpace, closeOwnedTab, closeSpace, listSpaces, retryTabEdit, spaceName, spaceTabs, spaceWindowId } from './spaces.js';
-import { handover, HANDOVER_REASONS, setFileInput, watchDownload } from './user-io.js';
+import { pageScript } from './page-scripts.js';
+import { findElement, lookupRef, normalizeName, readFrameOrigin, readPageTree, stale, type FindQuery } from './page-tree.js';
+import { runSteps, tryParseFind } from './run-steps.js';
+import { addToSpace, closeOwnedTab, closeSpace, listSpaces, privateTabIds, protectTabLocation, retryTabEdit, spaceName, spaceTabs, spaceWindowId, tabLocation } from './spaces.js';
+import { dropFilesAt, fileInputError, handover, HANDOVER_REASONS, setFileInput, watchDownload } from './user-io.js';
 import { redactUrl } from './urls.js';
 import { startRecording, stopRecording } from './recipe-recording.js';
-import { approvalImage, approveAction, askApproval, readLevel, requireWrite, scheduleApprovalMessage, updatePermission } from './permissions.js';
-import { readFrameOrigin } from './page-tree.js';
+import { approvalImage, approveAction, approveBatch, approveNavigation, askApproval, batchApproval, classifyAction, ensurePermissionRules, readLevel, requireWrite, scheduleApprovalMessage, updatePermission } from './permissions.js';
+import { collectPage } from './page-collect.js';
 
 export type { LiveExecContext } from './cdp-session.js';
 
 type JsonRecord = Record<string, unknown>;
+const rec = (v: unknown): JsonRecord => isRecord(v) ? v : {};
+const txt = (v: unknown) => isStr(v) ? v : '';
+const HTTP_RE = /^https?:\/\//i;
+const E_STALE = 'STALE_REF', E_ORIGIN = 'INVALID_ORIGIN', E_FIELDS = 'INVALID_FIELDS', E_URL = 'INVALID_URL', E_CHG = 'APPROVAL_TARGET_CHANGED';
+const TMAP: Record<string, string> = { s: 'string', n: 'number', b: 'boolean' };
 
-function asRecord(value: unknown): JsonRecord {
-  return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as JsonRecord : {};
+function pick<T = JsonRecord>(args: JsonRecord, spec: string): T {
+  const out: JsonRecord = {};
+  for (const item of spec.split(',')) {
+    const [k, t] = item.split(':');
+    if (typeof args[k!] === TMAP[t!]) out[k!] = args[k!];
+  }
+  return out as T;
 }
 
-function resolveFindQuery(value: unknown): FindQuery | undefined {
-  const raw = asRecord(value);
-  const roleOnly = raw.name === undefined && typeof raw.role === 'string' && raw.role !== '';
-  if (!roleOnly && (typeof raw.name !== 'string' || !raw.name)) return undefined;
-  return {
-    name: roleOnly ? '' : String(raw.name),
-    ...pickOptions(raw, { role: 'string', exact: 'boolean' }),
-    ...(isSafeInteger(raw.nth) && raw.nth >= 0 ? { nth: raw.nth } : {}),
-  };
-}
+const resolveFindQuery = tryParseFind;
 
-function isSafeInteger(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value);
-}
+const tabIdOf = (args: JsonRecord): number => isInt(args.tabId) && args.tabId >= 0 ? args.tabId : fail('MISSING_TAB_ID');
 
-// No fallback to the active tab: an agent must never act on whatever tab the user is looking at.
-function resolveTabId(args: JsonRecord): number {
-  const { tabId } = args;
-  if (isSafeInteger(tabId) && tabId >= 0) return tabId;
-  throw new Error('MISSING_TAB_ID');
-}
-
-function withTab<T>(id: number, ctx: LiveExecContext, fn: (tab: TabSession) => Promise<T>,
+const withTab = <T>(id: number, ctx: LiveExecContext, fn: (tab: TabSession) => Promise<T>,
   focus = false, access: 'read' | 'write' = 'read', target?: TabAuthorizationTarget,
-): Promise<T> {
-  return withTabSession(id, ctx, fn, { focus, access, ...(target ? { target } : {}) });
-}
-
-function textArg(value: unknown): string {
-  return typeof value === 'string' ? value : '';
-}
-
-type OptionTypes = { string: string; number: number; boolean: boolean };
-type Options<T extends Record<string, keyof OptionTypes>> = { [K in keyof T]?: OptionTypes[T[K]] };
-
-function pickOptions<T extends Record<string, keyof OptionTypes>>(args: JsonRecord, types: T): Options<T> {
-  const opts: JsonRecord = {};
-  for (const [key, type] of Object.entries(types)) {
-    const value = args[key];
-    if (typeof value === type) opts[key] = value;
-  }
-  return opts as Options<T>;
-}
-
-async function readTab(tabId: number): Promise<chrome.tabs.Tab | undefined> {
-  try {
-    return await globalThis.chrome?.tabs?.get?.(tabId);
-  } catch {
-    return undefined;
-  }
-}
+) => withTabSession(id, ctx, fn, { focus, access, ...(target && { target }) });
 
 async function normalWindowId(): Promise<number | undefined> {
-  const windows = globalThis.chrome?.windows;
-  if (!windows) return undefined;
-  try {
-    const focused = await windows.getLastFocused?.({ windowTypes: ['normal'] });
-    if (focused?.id !== undefined && (!focused.type || focused.type === 'normal')) return focused.id;
-  } catch { /* Fall back to any open normal window. */ }
-  try {
-    const all = await windows.getAll?.({ windowTypes: ['normal'] });
-    return all?.find(win => win.id !== undefined)?.id;
-  } catch {
-    return undefined;
-  }
+  const w = ch()?.windows, q = { windowTypes: ['normal'] as ['normal'] };
+  if (!w) return;
+  const f = await quiet(w.getLastFocused?.(q));
+  if (f?.id !== undefined && (!f.type || f.type === 'normal')) return f.id;
+  return (await quiet(w.getAll?.(q)))?.find(x => x.id !== undefined)?.id;
 }
 
 async function waitForTabComplete(
-  tabId: number,
-  ctx?: Pick<LiveExecContext, 'signal' | 'deadline'>,
-  { expectNavigation = false, previousUrl, timeoutMs = 15_000 }: {
-    expectNavigation?: boolean;
-    previousUrl?: string;
-    timeoutMs?: number;
-  } = {},
+  tabId: number, ctx?: Pick<LiveExecContext, 'signal' | 'deadline'>,
+  { expectNavigation = false, previousUrl, timeoutMs = 15_000 }: { expectNavigation?: boolean; previousUrl?: string; timeoutMs?: number } = {},
 ): Promise<chrome.tabs.Tab> {
   if (ctx) checkContext(ctx);
-  const { signal, deadline } = ctx ?? {};
-  const remaining = deadline === undefined ? Infinity : deadline - Date.now();
-  const tabs = globalThis.chrome?.tabs;
-
-  // Listen before reading the status, or a load that finishes in between is missed.
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    let navigationObserved = false;
-    let graceTimer: ReturnType<typeof setTimeout> | undefined;
-    const timer = setTimeout(
-      () => finish(new Error(remaining <= timeoutMs ? 'RUN_DEADLINE' : 'TAB_LOAD_TIMEOUT')),
-      Math.min(timeoutMs, remaining),
-    );
-
-    function finish(result: chrome.tabs.Tab | Error): void {
+  const { signal, deadline } = ctx ?? {}, rem = deadline === undefined ? Infinity : deadline - now(), tabs = ch()?.tabs;
+  return pr((resolve, reject) => {
+    let settled = false, nav = false, grace: ReturnType<typeof setTimeout> | undefined, off: () => void = nop;
+    const t = timer(() => finish(new Error(rem <= timeoutMs ? E_DEADLINE : 'TAB_LOAD_TIMEOUT')), min(timeoutMs, rem));
+    const onRemoved = (id: number) => { if (id === tabId) finish(new Error('TAB_CLOSED')); };
+    const onUpdated = (id: number, info: { status?: string; url?: string }, tab: chrome.tabs.Tab) => {
+      if (id !== tabId) return;
+      if (info.status === 'loading' || (info.url !== undefined && info.url !== previousUrl)) nav = true;
+      if ((info.status ?? tab.status) === 'complete' && (!expectNavigation || nav || tab.url !== previousUrl)) finish(tab);
+    };
+    const pairs: [{ addListener?: Function; removeListener?: Function } | undefined, Function][] = [[tabs?.onUpdated, onUpdated], [tabs?.onRemoved, onRemoved]];
+    const finish = (res: chrome.tabs.Tab | Error) => {
       if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      clearTimeout(graceTimer);
-      tabs?.onUpdated?.removeListener?.(onUpdated);
-      tabs?.onRemoved?.removeListener?.(onRemoved);
-      signal?.removeEventListener('abort', onAbort);
-      try {
-        if (ctx) checkContext(ctx);
-        if (result instanceof Error) throw result;
-        resolve(result);
-      } catch (error) {
-        reject(error);
-      }
-    }
-
-    function onAbort() { finish(new Error('CANCELLED')); }
-    function onRemoved(removedId: number) {
-      if (removedId === tabId) finish(new Error('TAB_CLOSED'));
-    }
-    function onUpdated(updatedId: number, info: { status?: string | undefined; url?: string | undefined }, tab: chrome.tabs.Tab) {
-      if (updatedId !== tabId) return;
-      if (info.status === 'loading' || (info.url !== undefined && info.url !== previousUrl)) navigationObserved = true;
-      if ((info.status ?? tab.status) === 'complete' && (!expectNavigation || navigationObserved || tab.url !== previousUrl)) {
-        finish(tab);
-      }
-    }
-
-    async function readCurrent(afterGrace = false): Promise<void> {
-      const current = await readTab(tabId);
-      // A reload of the same address can start before the listener exists; seeing it loading counts.
-      if (current?.status === 'loading') navigationObserved = true;
-      if (settled || current?.status !== 'complete') return;
-      const unchanged = expectNavigation && current.url === previousUrl;
-      if (!unchanged || (afterGrace && !navigationObserved && !current.pendingUrl)) {
-        finish(current);
-      } else if (!afterGrace) {
-        // Chrome may still report the old page just after tabs.update, or emit no event for a no-op.
-        graceTimer = setTimeout(() => void readCurrent(true), 200);
-      }
-    }
-
-    signal?.addEventListener('abort', onAbort, { once: true });
-    tabs?.onUpdated?.addListener?.(onUpdated);
-    tabs?.onRemoved?.addListener?.(onRemoved);
-    void readCurrent();
+      settled = true; stopTimer(t); stopTimer(grace); toggleListeners(pairs, false); off();
+      try { if (ctx) checkContext(ctx); if (res instanceof Error) throw res; resolve(res); } catch (e) { reject(e); }
+    };
+    const readCur = async (after = false) => {
+      const cur = await getTab(tabId);
+      if (cur?.status === 'loading') nav = true;
+      if (settled || cur?.status !== 'complete') return;
+      if (!expectNavigation || cur.url !== previousUrl || (after && !nav && !cur.pendingUrl)) finish(cur);
+      else if (!after) grace = timer(() => void readCur(true), 200);
+    };
+    off = onAbort(signal, () => finish(new Error(E_CANCEL)));
+    toggleListeners(pairs, true); void readCur();
   });
 }
 
-function collectSnapshot(limit = 1200): Snapshot {
-  const visible = (el: HTMLElement) => {
-    if (el.hidden) return false;
-    const s = getComputedStyle(el);
-    if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity || 1) === 0) return false;
-    const r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0;
-  };
-  const cssSelector = (el: Element) => {
-    if (el.id) return '#' + CSS.escape(el.id);
-    const tag = el.tagName.toLowerCase();
-    const name = el.getAttribute('name');
-    if (name) return tag + '[name="' + name.replaceAll('"', '\\"') + '"]';
-    const type = el.getAttribute('type');
-    return type ? tag + '[type="' + type + '"]' : tag;
-  };
-  const controls = <T extends HTMLElement>(selector: string, limit: number) =>
-    [...document.querySelectorAll<T>(selector)].filter(visible).slice(0, limit);
-  const fields = controls<HTMLInputElement>('input, textarea, select', 40);
-  const loginForms = new Set(fields.filter(el => el.type === 'password' && el.form).map(el => el.form));
-  const inputs = fields.map(el => ({
-    tag: el.tagName.toLowerCase(),
-    type: el.getAttribute('type') || 'text',
-    id: el.id || '',
-    name: el.getAttribute('name') || '',
-    placeholder: el.getAttribute('placeholder') || '',
-    autocomplete: el.getAttribute('autocomplete') || '',
-    selector: cssSelector(el),
-  }));
-  const buttons = controls<HTMLButtonElement>('button, input[type="submit"], input[type="button"], [role="button"]', Infinity)
-    .sort((a, b) => Number(loginForms.has(b.form)) - Number(loginForms.has(a.form))).slice(0, 30).map(el => ({
-      text: (el.textContent || (el as HTMLInputElement).value || el.getAttribute('aria-label') || '').trim().slice(0, 80),
-      selector: cssSelector(el),
-    }));
-  const links = controls<HTMLAnchorElement>('a[href]', 30).map(a => ({
-    text: (a.textContent || '').trim().slice(0, 80),
-    href: a.href.replace(/[?#].*$/, ''),
-  }));
-  const hasLoginForm = inputs.some(i => i.type === 'password');
-  const hasTotpField = inputs.some(i =>
-    i.autocomplete === 'one-time-code' || /otp|totp|2fa|codigo|code|token/i.test(i.name + ' ' + i.id + ' ' + i.placeholder));
-  const hasCaptcha = Boolean(document.querySelector('iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="turnstile"], .g-recaptcha, .h-captcha, .cf-turnstile'));
-  const hasPasskey = Boolean(document.querySelector('[autocomplete*="webauthn"]'));
-  return {
-    url: location.href.replace(/[?#].*$/, ''),
-    title: document.title,
-    textSummary: (document.body?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, limit),
-    inputs,
-    buttons,
-    links,
-    hasLoginForm,
-    hasTotpField,
-    hasCaptcha,
-    hasPasskey,
-  };
-}
-const SNAPSHOT_FN = collectSnapshot.toString();
-
-interface Snapshot {
+export interface Snapshot {
   url: string; title: string; textSummary: string;
   inputs: JsonRecord[]; buttons: JsonRecord[]; links: { text: string; href: string }[];
   hasLoginForm: boolean; hasTotpField: boolean; hasCaptcha: boolean; hasPasskey: boolean;
 }
-
-interface TabAction {
-  kind: 'click' | 'fill' | 'submit';
-  selector: string;
-  text: string;
-  value: string;
-  sensitive: boolean;
-  expectedOrigin?: string;
+export interface TabAction {
+  kind: 'click' | 'fill' | 'submit'; selector: string; text: string; value: string;
+  sensitive: boolean; expectedOrigin?: string; dry?: boolean;
 }
 
-function performTabAction({ kind, selector, text, value, sensitive, expectedOrigin }: TabAction): JsonRecord {
-  if (expectedOrigin !== undefined && location.origin !== expectedOrigin) return { ok: false, error: 'ORIGIN_CHANGED' };
-  const crossOrigin = { ok: false, error: 'CROSS_ORIGIN_FORM_ACTION' };
-  const submitter = (el: Element | null): HTMLButtonElement | HTMLInputElement | undefined => {
-    const control = el?.closest?.('button,input') as HTMLButtonElement | HTMLInputElement | null;
-    return control && (control.type === 'submit' || control.type === 'image') ? control : undefined;
-  };
-  function allowed(form: HTMLFormElement, button?: HTMLButtonElement | HTMLInputElement, origin = expectedOrigin): boolean {
-    if (origin === undefined) return true;
-    try {
-      return [form.getAttribute('action'), button?.getAttribute('formaction')].every(value => {
-        const url = new URL(value || location.href, document.baseURI);
-        return (url.protocol === 'http:' || url.protocol === 'https:') && url.origin === origin;
-      });
-    } catch { return false; }
-  }
-
-  if (kind === 'click') {
-    let el = selector ? document.querySelector<HTMLElement>(selector) : null;
-    if (!el && text) {
-      el = [...document.querySelectorAll<HTMLElement>('button, a, input[type="submit"], input[type="button"], [role="button"]')]
-        .find(node => (node.textContent || (node as HTMLInputElement).value || '').trim().toLowerCase().includes(text.toLowerCase())) || null;
-    }
-    if (!el) return { ok: false, error: 'ELEMENT_NOT_FOUND' };
-    el.scrollIntoView({ block: 'center' });
-    const button = submitter(el);
-    if (button?.form && !allowed(button.form, button)) return crossOrigin;
-    el.click();
-    return { ok: true, tag: el.tagName.toLowerCase(), url: location.href };
-  }
-
-  if (kind === 'fill') {
-    const el = selector ? document.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector) : null;
-    if (!el) return { ok: false, error: 'ELEMENT_NOT_FOUND' };
-    const form = el.form;
-    if (form && (sensitive || el.type === 'password' || expectedOrigin !== undefined)) {
-      const origin = expectedOrigin ?? location.origin;
-      if (!allowed(form, undefined, origin)) return crossOrigin;
-      for (const control of document.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button[formaction],input[formaction]')) {
-        if (control.form === form && submitter(control) && !allowed(form, control, origin)) return crossOrigin;
-      }
-    }
-    el.focus();
-    const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-    const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-    if (setter) setter.call(el, value);
-    else el.value = value;
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-    el.dispatchEvent(new Event('change', { bubbles: true }));
-    return { ok: true, filled: true, sensitive: sensitive || el.type === 'password' };
-  }
-
-  const el = selector ? document.querySelector(selector) : document.activeElement;
-  const button = submitter(el);
-  const form = button?.form ?? (el?.closest ? el.closest('form') : document.querySelector<HTMLFormElement>('form'));
-  if (form) {
-    if (!allowed(form, button)) return crossOrigin;
-    if (typeof form.requestSubmit === 'function') {
-      if (button) form.requestSubmit(button);
-      else form.requestSubmit();
-    }
-    else form.submit();
-  } else if (el) {
-    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-  } else {
-    return { ok: false, error: 'FORM_NOT_FOUND' };
-  }
-  return { ok: true, submitted: true };
-}
-const TAB_ACTION_EXPR = performTabAction.toString();
-
-function addControls(dest: JsonRecord[], source: JsonRecord[], limit: number): void {
-  dest.push(...source.slice(0, limit - dest.length).map(control => ({ ...control, inSubframe: true })));
-}
+const addControls = (dest: JsonRecord[], src: JsonRecord[], limit: number) =>
+  dest.push(...src.slice(0, limit - dest.length).map(c => ({ ...c, inSubframe: true })));
 
 async function snapshotTab(session: TabSession, limit: number, pinned?: Awaited<ReturnType<typeof snapshotFrame>>) {
-  const expression = pageCall(SNAPSHOT_FN, limit);
+  const expr = pageCall(await pageScript(10), 10, limit);
   const readPinned = async ({ target, frame }: NonNullable<typeof pinned>) => {
-    const world = await isolatedWorld(target, frame.id);
-    if (!world) throw new Error('ISOLATED_WORLD_UNAVAILABLE');
+    const world = await isolatedWorld(target, frame.id) || fail('ISOLATED_WORLD_UNAVAILABLE');
     session.check();
-    return evaluate(target, expression, world);
+    return evaluate(target, expr, world);
   };
-  const main = (pinned ? await readPinned(pinned) : await evaluateIsolated(session, expression)) as Snapshot | undefined;
+  const main = (pinned ? await readPinned(pinned) : await evaluateIsolated(session, expr)) as Snapshot | undefined;
   if (!main) return { supportsOriginGuard: true };
   main.textSummary = main.textSummary.slice(0, limit);
   if (!pinned && (!main.textSummary || !(main.inputs.length + main.buttons.length + main.links.length))) {
     const frames = await listTabFrames(session, 12, { order: 'snapshot' });
     session.check();
-    const snapshots = await Promise.all(frames.map(async ({ frame, target }) => {
-      try {
-        const world = await isolatedWorld(target, frame.id);
-        session.check();
-        if (world) return await evaluate(target, expression, world) as Snapshot | undefined;
-      } catch { /* The frame may have navigated or detached. */ }
+    const snaps = await all(frames.map(async ({ frame, target }) => {
+      try { const w = await isolatedWorld(target, frame.id); session.check(); if (w) return await evaluate(target, expr, w) as Snapshot | undefined; } catch { /* detached */ }
     }));
     session.check();
-    for (const child of snapshots) {
-      if (!child) continue;
-      main.title ||= child.title;
-      if (child.textSummary) main.textSummary = [main.textSummary, child.textSummary].filter(Boolean).join(' ').slice(0, limit);
-      addControls(main.inputs, child.inputs, 40);
-      addControls(main.buttons, child.buttons, 30);
-      main.links.push(...child.links.slice(0, 30 - main.links.length));
-      main.hasLoginForm ||= child.hasLoginForm;
-      main.hasTotpField ||= child.hasTotpField;
-      main.hasCaptcha ||= child.hasCaptcha;
-      main.hasPasskey ||= child.hasPasskey;
+    for (const c of snaps) {
+      if (!c) continue;
+      main.title ||= c.title;
+      if (c.textSummary) main.textSummary = (main.textSummary ? main.textSummary + ' ' + c.textSummary : c.textSummary).slice(0, limit);
+      addControls(main.inputs, c.inputs, 40); addControls(main.buttons, c.buttons, 30);
+      main.links.push(...c.links.slice(0, 30 - main.links.length));
+      main.hasLoginForm ||= c.hasLoginForm; main.hasTotpField ||= c.hasTotpField; main.hasCaptcha ||= c.hasCaptcha; main.hasPasskey ||= c.hasPasskey;
     }
   }
   main.url = redactUrl(main.url);
@@ -352,191 +132,179 @@ async function snapshotTab(session: TabSession, limit: number, pinned?: Awaited<
   return { ...main, supportsOriginGuard: true };
 }
 
-function urlOrigin(raw: string): string | undefined {
-  try { return new URL(raw).origin; } catch { return undefined; }
-}
-
-async function snapshotFrame(tab: TabSession, { origin, frameId, documentId }: {
-  origin: string; frameId: number; documentId: string;
-}) {
-  const stale = () => new Error('STALE_REF');
-  const request = chrome.webNavigation?.getFrame?.({ tabId: tab.tabId, frameId });
-  const current = await request?.catch(() => undefined);
-  if ((!current && request !== undefined) || (current && (current.documentId !== documentId ||
-      (current.documentLifecycle !== undefined && current.documentLifecycle !== 'active') ||
-      urlOrigin(current.url) !== origin))) throw stale();
-  const tree = await frameTree(tab.root).catch(() => { throw stale(); });
+async function snapshotFrame(tab: TabSession, { origin, frameId, documentId }: { origin: string; frameId: number; documentId: string }) {
+  const req = chrome.webNavigation?.getFrame?.({ tabId: tab.tabId, frameId }), cur = await quiet(req);
+  if ((!cur && req !== undefined) || (cur && (cur.documentId !== documentId ||
+      (cur.documentLifecycle !== undefined && cur.documentLifecycle !== 'active') || urlOrigin(cur.url) !== origin))) fail(E_STALE);
+  const tree = await frameTree(tab.root).catch(() => fail(E_STALE));
   let match = { target: tab.root, frame: tree.frame, frameKey: '' };
   if (frameId !== 0) {
-    if (!current) throw stale();
-    const frames = await listTabFrames(tab, Infinity, { root: tree });
-    const matches = frames.filter(({ frame }) => frame.id !== tree.frame.id &&
-      frame.url + (frame.urlFragment ?? '') === current.url);
-    if (matches.length !== 1) throw stale();
-    match = matches[0]!;
+    if (!cur) fail(E_STALE);
+    const ms = (await listTabFrames(tab, Infinity, { root: tree })).filter(({ frame: f }) => f.id !== tree.frame.id && f.url + (f.urlFragment ?? '') === cur.url);
+    if (ms.length !== 1) fail(E_STALE);
+    match = ms[0]!;
   }
   if ((match.frame.securityOrigin ?? urlOrigin(match.frame.url)) !== origin ||
-      (current && match.frame.url + (match.frame.urlFragment ?? '') !== current.url)) throw stale();
+      (cur && match.frame.url + (match.frame.urlFragment ?? '') !== cur.url)) fail(E_STALE);
   tab.check();
   return match;
 }
 
-function budgetSnapshot(snapshot: JsonRecord, size: number): JsonRecord {
-  const length = () => JSON.stringify(snapshot).length;
-  if (length() <= size) return snapshot;
-  const summary = textArg(snapshot.textSummary);
-  if ('textSummary' in snapshot) snapshot.textSummary = '';
-  for (const key of ['links', 'buttons', 'inputs']) {
-    const values = snapshot[key];
-    if (Array.isArray(values)) while (values.length && length() > size) values.pop();
+function budgetSnapshot(snap: JsonRecord, size: number): JsonRecord {
+  const len = () => jStr(snap).length;
+  if (len() <= size) return snap;
+  const summary = txt(snap.textSummary);
+  if ('textSummary' in snap) snap.textSummary = '';
+  for (const k of ['links', 'buttons', 'inputs']) { const a = snap[k]; if (isArr(a)) while (a.length && len() > size) a.pop(); }
+  for (const k of 'url,title,links,buttons,inputs,hasPasskey,hasCaptcha,hasTotpField,hasLoginForm,supportsOriginGuard,textSummary'.split(',')) {
+    if (len() <= size) break;
+    delete snap[k];
   }
-  for (const key of ['url', 'title', 'links', 'buttons', 'inputs', 'hasPasskey', 'hasCaptcha',
-    'hasTotpField', 'hasLoginForm', 'supportsOriginGuard', 'textSummary']) {
-    if (length() <= size) break;
-    delete snapshot[key];
+  if ('textSummary' in snap) {
+    let lo = 0, hi = min(summary.length, size);
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; snap.textSummary = summary.slice(0, mid); if (len() <= size) lo = mid; else hi = mid - 1; }
+    snap.textSummary = summary.slice(0, lo);
   }
-  if ('textSummary' in snapshot) {
-    let low = 0;
-    let high = Math.min(summary.length, size);
-    while (low < high) {
-      const middle = Math.ceil((low + high) / 2);
-      snapshot.textSummary = summary.slice(0, middle);
-      if (length() <= size) low = middle;
-      else high = middle - 1;
-    }
-    snapshot.textSummary = summary.slice(0, low);
-  }
-  return snapshot;
+  return snap;
 }
 
 async function captureSnapshot(args: JsonRecord, ctx: LiveExecContext) {
-  const raw = asRecord(args.target);
-  const parsed = DocumentRefSchema.safeParse(raw.document);
-  const size = typeof args.tokenBudget === 'number' && Number.isFinite(args.tokenBudget)
-    ? Math.max(4, Math.trunc(args.tokenBudget) * 4) : undefined;
-  const limit = Math.min(1200, size ?? Infinity);
+  const raw = rec(args.target), docRef = parseDocumentRef(raw.document);
+  const size = isNum(args.tokenBudget) && isFin(args.tokenBudget) ? max(4, trunc(args.tokenBudget) * 4) : undefined;
+  const limit = min(1200, size ?? Infinity);
   const capture = async (tab: TabSession, pinned?: Awaited<ReturnType<typeof snapshotFrame>>) => {
-    let snapshot: JsonRecord;
+    let snap: JsonRecord;
     if (args.scope !== undefined) {
-      const scope = textArg(args.scope);
+      const scope = txt(args.scope);
       let ref: ReturnType<typeof lookupRef>;
-      try { ref = lookupRef(tab.tabId, scope); } catch { throw new Error('REF_STALE'); }
-      if (pinned && (ref.frameKey !== pinned.frameKey || ref.frameId !== pinned.frame.id ||
-          !ref.loaderId || ref.loaderId !== pinned.frame.loaderId)) throw new Error('REF_STALE');
+      try { ref = lookupRef(tab.tabId, scope); } catch { stale(); }
+      if (pinned && (ref.frameKey !== pinned.frameKey || ref.frameId !== pinned.frame.id || !ref.loaderId || ref.loaderId !== pinned.frame.loaderId)) stale();
       const tree = await readPageTree(tab, { scope, maxChars: limit });
-      snapshot = { url: tree.url, title: tree.title, textSummary: tree.text, supportsOriginGuard: true };
-    } else {
-      snapshot = await snapshotTab(tab, limit, pinned);
-    }
-    return size === undefined ? snapshot : budgetSnapshot(snapshot, size);
+      snap = { url: tree.url, title: tree.title, textSummary: tree.text, supportsOriginGuard: true };
+    } else snap = await snapshotTab(tab, limit, pinned);
+    return size === undefined ? snap : budgetSnapshot(snap, size);
   };
-  if (args.target === undefined) {
-    const tabId = resolveTabId(args);
-    return withTab(tabId, ctx, capture);
-  }
+  if (args.target === undefined) return withTab(tabIdOf(args), ctx, capture);
   const { origin } = raw;
-  if (!parsed.success || typeof origin !== 'string' || !/^https?:\/\//.test(origin) || urlOrigin(origin) !== origin ||
-      (args.tabId !== undefined && args.tabId !== parsed.data.tabId)) throw new Error('INVALID_TARGET');
-  const { tabId, frameId, documentId, generation } = parsed.data;
-  const target = { origin, frameId, documentId, generation };
+  if (!docRef || !okOrigin(origin) || (args.tabId !== undefined && args.tabId !== docRef.tabId)) fail('INVALID_TARGET');
+  const { tabId, frameId, documentId, generation } = docRef, target = { origin, frameId, documentId, generation };
   return withTab(tabId, ctx, async tab => {
-    const before = await snapshotFrame(tab, target);
-    const navSeq = tab.navSeq;
-    try {
-      return await capture(tab, before);
-    } finally {
+    const before = await snapshotFrame(tab, target), navSeq = tab.navSeq;
+    try { return await capture(tab, before); } finally {
       const after = await snapshotFrame(tab, target);
       await ctx.authorizeTab?.(tabId, 'read', target);
-      if (navSeq !== tab.navSeq || before.frame.id !== after.frame.id || before.frame.loaderId !== after.frame.loaderId) {
-        throw new Error('STALE_REF');
-      }
+      if (navSeq !== tab.navSeq || before.frame.id !== after.frame.id || before.frame.loaderId !== after.frame.loaderId) fail(E_STALE);
       tab.check();
     }
   }, false, 'read', target);
 }
 
-async function withResult(
-  args: JsonRecord, ctx: LiveExecContext, fn: (tab: TabSession) => Promise<object>,
-  access: 'read' | 'write' = 'read', focus = false, tabId = resolveTabId(args),
-) {
-  return withTab(tabId, ctx, async tab => ({ tabId, ...await fn(tab) }), focus, access);
-}
+const withResult = (args: JsonRecord, ctx: LiveExecContext, fn: (tab: TabSession) => Promise<object>, access: 'read' | 'write' = 'read', focus = false, tabId = tabIdOf(args)) =>
+  withTab(tabId, ctx, async tab => ({ tabId, ...await fn(tab) }), focus, access);
+const withPick = <T>(spec: string, fn: (tab: TabSession, o: T) => Promise<object>) =>
+  (args: JsonRecord, ctx: LiveExecContext) => withResult(args, ctx, tab => fn(tab, pick<T>(args, spec)));
+const okOrigin = (v: unknown): v is string => isStr(v) && HTTP_RE.test(v) && urlOrigin(v) === v;
 
 let reloadTimer: ReturnType<typeof setTimeout> | undefined;
-
-export function cancelPendingReload(): void {
-  clearTimeout(reloadTimer);
-  reloadTimer = undefined;
-}
+export function cancelPendingReload(): void { stopTimer(reloadTimer); reloadTimer = undefined; }
 
 type LiveHandler = (args: JsonRecord, ctx: LiveExecContext) => Promise<unknown>;
-const handlers: Partial<Record<LiveActionName, LiveHandler>> = {
-  async 'permissions.get'() { return { level: await readLevel() }; },
-  async 'permissions.raise'(args) { return { level: await updatePermission(args.level, false) }; },
+
+async function uploadRef(tab: TabSession, find: FindQuery): Promise<string> {
+  const { text } = await readPageTree(tab, { filter: find.name }), wanted = normalizeName(find.name);
+  const hidden = [...text.matchAll(/^\[(e\d+)\] file input \(hidden\)(?: "(.*)")?$/gm)]
+    .map(m => ({ ref: m[1]!, name: normalizeName(m[2] ?? '') }));
+  const whole = hidden.filter(i => i.name === wanted).map(i => i.ref);
+  const part = find.exact ? [] : hidden.filter(i => i.name !== wanted && i.name.includes(wanted)).map(i => i.ref);
+  if (!whole.length && !part.length) return findElement(tab, find);
+  const vis = async (exact: boolean) => {
+    const ref = await findElement(tab, { ...find, exact, nth: 0 }).catch((e: unknown) => {
+      if (isErr(e, E_NOMATCH)) return;
+      throw e;
+    });
+    return ref && await fileInputError(tab, ref) !== 'NOT_FILE_INPUT' ? [ref] : [];
+  };
+  let refs = [...await vis(true), ...whole];
+  if (!refs.length) refs = [...await vis(false), ...part];
+  if (find.nth === undefined && refs.length > 1) fail('FIND_AMBIGUOUS');
+  return refs[find.nth ?? 0] ?? fail(E_NOMATCH);
+}
+
+let handlersCache: Partial<Record<LiveActionName, LiveHandler>> | undefined;
+function getHandlers(): Partial<Record<LiveActionName, LiveHandler>> {
+  return handlersCache ??= {
+  'permissions.get': async () => ({ level: await readLevel() }),
+  'permissions.raise': async args => ({ level: await updatePermission(args.level, false) }),
+  'permissions.batch': (args, ctx) => approveBatch(args, ctx),
   async 'permissions.schedule'(args, ctx) {
     try {
-      await askApproval({ message: scheduleApprovalMessage(textArg(args.recipeId)),
-        timeoutMs: (ctx.deadline ?? Infinity) - Date.now() - 200, signal: ctx.signal });
+      await askApproval({ message: scheduleApprovalMessage(txt(args.recipeId), txt(args.summary)),
+        timeoutMs: (ctx.deadline ?? Infinity) - now() - 200, signal: ctx.signal });
       return { approved: true };
-    } catch { return { approved: false }; }
+    } catch (e) { return { approved: false, ...(isErr(e, 'APPROVAL_DENIED') && { denied: true }) }; }
+  },
+  async 'notify.recipe'(args) {
+    const ok = args.ok === true;
+    await chrome.notifications.create(`browsen-recipe-${uuid()}`, {
+      type: 'basic', iconUrl: '/icons/icon-128.png', contextMessage: 'Browsen',
+      title: chrome.i18n?.getMessage?.(ok ? 'recipeDone' : 'recipeFailed') || (ok ? 'Receta programada terminada' : 'Receta programada sin terminar'),
+      message: (txt(args.recipeId) + (ok ? '' : ` (${txt(args.error)})`)).slice(0, 200),
+    });
+    return { shown: true };
   },
   async 'tabs.list'(_args, ctx) {
-    const queried = await chrome.tabs.query({});
-    const tabs = ctx.filterAllowedTabs ? await ctx.filterAllowedTabs(queried) : queried;
-    return tabs.map(t => ({
-      id: t.id ?? null,
-      windowId: t.windowId ?? null,
-      active: Boolean(t.active),
-      title: t.title ?? '',
-      url: redactUrl(t.url ?? ''),
-    }));
+    const queried = await cTabs().query({});
+    const [tabs, priv] = await all([ctx.filterAllowedTabs ? ctx.filterAllowedTabs(queried) : queried, privateTabIds()]);
+    return tabs.map(t => ({ id: t.id ?? null, windowId: t.windowId ?? null, active: !!t.active, ...tabLocation(t, priv) }));
   },
-
   async 'tabs.open'(args, ctx) {
-    if (ctx.authorizeTab) requireWrite(await readLevel());
-    const url = textArg(args.url);
-    if (!/^https?:\/\//i.test(url) || !URL.canParse(url)) throw new Error('INVALID_URL');
+    const level = ctx.authorizeTab ? await readLevel() : undefined;
+    if (level) requireWrite(level);
+    const url = txt(args.url), target = HTTP_RE.test(url) ? parseUrl(url) : null;
+    if (!target) fail(E_URL);
     ctx.checkSite?.(url);
-    const target = new URL(url);
-    const active = !ctx.authorizeTab && args.active === true;
-    const reuseExisting = args.reuseExisting !== false;
-    // By default the agent works in its own space and never reuses the user's tabs.
-    const space = args.reuseUserTabs === true ? undefined : spaceName(args.space);
-    let tab: chrome.tabs.Tab | undefined;
-    let reused = false;
-    let expectNavigation = false;
-    let previousUrl: string | undefined;
-    const newTabSpace = space ?? (ctx.authorizeTab ? spaceName(args.space) : undefined);
-    if (isSafeInteger(args.tabId)) {
-      await ctx.authorizeTab?.(args.tabId, 'write');
-      previousUrl = (await readTab(args.tabId))?.url;
+    const dm = rec(args.__daemon), batch = level !== undefined && isStr(dm.planId), privUrl = batch && dm.privateUrl === true;
+    const checkNav = async () => {
+      if (batch) { const cur = await readLevel(); if (dm.probe === true) requireWrite(cur); else batchApproval(cur, url, dm); }
+      checkContext(ctx); ctx.checkSite?.(url);
+    };
+    if (level) {
+      const from = isInt(args.tabId) ? (await getTab(args.tabId))?.url : undefined;
+      if (dm.probe !== true || classifyAction(url) === 'oauth') {
+        await approveNavigation(level, url, from, undefined, dm.probe === true || (batch ? batchApproval(level, url, dm) : dm.approval === 'schedule'));
+      }
       checkContext(ctx);
+    }
+    const active = !ctx.authorizeTab && args.active === true, ct = cTabs();
+    const space = args.reuseUserTabs === true ? undefined : spaceName(args.space);
+    const newTabSpace = space ?? (ctx.authorizeTab ? spaceName(args.space) : undefined);
+    let tab: chrome.tabs.Tab | undefined, reused = false, expectNavigation = false, previousUrl: string | undefined;
+    if (isInt(args.tabId)) {
+      await ctx.authorizeTab?.(args.tabId, 'write');
+      previousUrl = (await getTab(args.tabId))?.url;
       expectNavigation = true;
-      ctx.checkSite?.(url);
-      tab = await chrome.tabs.update(args.tabId, { url, active });
+      if (privUrl) await protectTabLocation(args.tabId);
+      await checkNav();
+      tab = await ct.update(args.tabId, { url, active });
     } else {
-      if (reuseExisting) {
-        let openTabs = space ? await spaceTabs(space) : await chrome.tabs.query({});
+      if (args.reuseExisting !== false && !privUrl) {
+        let openTabs = space ? await spaceTabs(space) : await ct.query({});
         if (!space && ctx.filterAllowedTabs) openTabs = await ctx.filterAllowedTabs(openTabs);
+        const hidden = await privateTabIds();
         const existing = openTabs.find(t => {
-          if (t.id === undefined || !t.url || !URL.canParse(t.url)) return false;
-          const current = new URL(t.url);
-          return args.reuseExactUrl === true ? current.href === target.href : current.origin === target.origin;
+          const cur = t.id !== undefined && !hidden.includes(t.id) && t.url ? parseUrl(t.url) : null;
+          return !!cur && (args.reuseExactUrl === true ? cur.href === target.href : cur.origin === target.origin);
         });
         if (existing?.id !== undefined) {
-          // Same site but another page: take the reused tab to the requested address, in the background.
           await ctx.authorizeTab?.(existing.id, 'write');
           checkContext(ctx);
           previousUrl = existing.url;
-          const sameUrl = previousUrl === target.href;
-          // Opening the page it already shows reloads it, so the agent never reads stale data.
-          // reuseExactUrl callers (login, recipes) keep the page as it is.
-          const reload = sameUrl && args.reuseExactUrl !== true;
+          const sameUrl = previousUrl === target.href, reload = sameUrl && args.reuseExactUrl !== true;
           expectNavigation = !sameUrl || reload;
-          const update = { ...(!sameUrl ? { url } : {}), ...(active ? { active: true } : {}) };
-          ctx.checkSite?.(url);
-          tab = Object.keys(update).length ? (await chrome.tabs.update(existing.id, update)) ?? existing : existing;
-          if (reload) await chrome.tabs.reload(existing.id);
+          const upd = { ...(!sameUrl && { url }), ...(active && { active: true }) };
+          await checkNav();
+          tab = keys(upd).length ? (await ct.update(existing.id, upd)) ?? existing : existing;
+          if (reload) await ct.reload(existing.id);
           reused = true;
         }
       }
@@ -544,268 +312,208 @@ const handlers: Partial<Record<LiveActionName, LiveHandler>> = {
         checkContext(ctx);
         const windowId = (space ? await spaceWindowId(space) : undefined) ?? await normalWindowId();
         checkContext(ctx);
-        // Establish ownership before a restricted tab can start following redirects.
-        const startBlank = ctx.guardNewTabs && newTabSpace !== undefined;
-        ctx.checkSite?.(url);
-        tab = await chrome.tabs.create({ url: startBlank ? 'about:blank' : url, active, ...(windowId !== undefined ? { windowId } : {}) });
+        const startBlank = (privUrl || ctx.guardNewTabs) && newTabSpace !== undefined;
+        await checkNav();
+        tab = await ct.create({ url: startBlank ? 'about:blank' : url, active, ...(windowId !== undefined && { windowId }) });
         if (newTabSpace && tab?.id !== undefined) {
-          const tabId = tab.id;
-          ctx.trackTab?.(tabId);
+          const tid = tab.id;
+          ctx.trackTab?.(tid);
           try {
-            await addToSpace(tabId, newTabSpace, tab.windowId ?? windowId);
-            if (startBlank) {
-              checkContext(ctx);
-              ctx.checkSite?.(url);
-              previousUrl = 'about:blank';
-              expectNavigation = true;
-              await chrome.tabs.update(tabId, { url });
-            }
-          } catch (error) {
-            if (chrome.tabs.remove) await retryTabEdit(() => chrome.tabs.remove(tabId)).catch(() => undefined);
-            throw error;
-          }
+            await addToSpace(tid, newTabSpace, tab.windowId ?? windowId);
+            if (privUrl) await protectTabLocation(tid);
+            if (startBlank) { previousUrl = 'about:blank'; expectNavigation = true; await checkNav(); await ct.update(tid, { url }); }
+          } catch (e) { if (ct.remove) await quiet(retryTabEdit(() => ct.remove(tid))); throw e; }
         }
       }
     }
-    if (!tab || tab.id === undefined) throw new Error('TAB_CREATE_FAILED');
-    ctx.trackTab?.(tab.id);
+    if (tab?.id === undefined) fail('TAB_CREATE_FAILED');
     const tabId = tab.id;
+    ctx.trackTab?.(tabId);
     let stillLoading = false;
-    const loaded = await waitForTabComplete(tabId, ctx, {
-      expectNavigation, ...(previousUrl !== undefined ? { previousUrl } : {}),
-    }).catch(async (error: unknown) => {
-      if (!(error instanceof Error) || error.message !== 'TAB_LOAD_TIMEOUT') throw error;
-      // Pages with endless ads or trackers never report "complete". Once the new page is in, it can be read anyway.
-      const current = await readTab(tabId);
-      const arrived = current?.status === 'loading' && !current.pendingUrl && !!current.url && URL.canParse(current.url) &&
-        new URL(current.url).origin === target.origin && (current.url !== previousUrl || previousUrl === target.href);
-      if (!arrived) throw error;
+    const loaded = await waitForTabComplete(tabId, ctx, { expectNavigation, ...(previousUrl !== undefined && { previousUrl }) }).catch(async (e: unknown) => {
+      if (!isErr(e, 'TAB_LOAD_TIMEOUT')) throw e;
+      const cur = await getTab(tabId);
+      if (cur?.status !== 'loading' || cur.pendingUrl || !cur.url || (cur.url === previousUrl && previousUrl !== target.href)) throw e;
       stillLoading = true;
-      return current;
+      return cur;
     });
     if (ctx.guardNewTabs) await ctx.authorizeTab?.(tabId, 'read');
-    if (loaded.url) ctx.checkSite?.(loaded.url);
+    if (loaded.url) { ctx.checkSite?.(loaded.url); if (urlOrigin(loaded.url) !== target.origin) fail(E_ORG_CHG); }
     const resultSpace = reused ? space : newTabSpace;
-    const inSpace = resultSpace && typeof args.tabId !== 'number' ? { space: resultSpace } : {};
-    return { id: loaded.id ?? tabId, url: redactUrl(loaded.url ?? url), title: loaded.title ?? '', active, ...(reused ? { reused } : {}),
-      ...(stillLoading ? { stillLoading } : {}), ...inSpace };
+    return {
+      id: loaded.id ?? tabId, ...tabLocation({ ...loaded, id: tabId, url: loaded.url ?? url }, await privateTabIds()), active,
+      ...(reused ? { reused } : {}), ...(stillLoading ? { stillLoading } : {}), ...(resultSpace && !isNum(args.tabId) ? { space: resultSpace } : {}),
+    };
   },
-
   async 'extension.reload'() {
-    // Reloads the unpacked extension from disk after a build; the reply goes out first.
     cancelPendingReload();
-    reloadTimer = setTimeout(() => {
-      reloadTimer = undefined;
-      chrome.runtime.reload();
-    }, 300);
+    reloadTimer = timer(() => { reloadTimer = undefined; chrome.runtime.reload(); }, 300);
     return { reloading: true };
   },
-
-  async 'spaces.list'() { return listSpaces(); },
-
-  async 'space.close'(args, ctx) { return closeSpace(spaceName(args.space), { protectActive: true, ctx }); },
-
-  async 'tab.close'(args, ctx) { return closeOwnedTab(resolveTabId(args), ctx); },
-
-  async 'tab.tree'(args, ctx) {
-    const tabId = resolveTabId(args);
-    const maxChars = clampNumber(Number(args.maxChars) || 15_000, 500, 100_000);
-    const opts = {
-      maxChars, debug: args.debug === true, diff: args.diff === true,
-      ...pickOptions(args, { interactiveOnly: 'boolean', filter: 'string', scope: 'string' }),
-    };
-    return withResult(args, ctx, tab => readPageTree(tab, opts), 'read', false, tabId);
-  },
-
-  async 'tab.read'(args, ctx) {
-    const opts = pickOptions(args, {
-      maxChars: 'number', scope: 'string', includeLinks: 'boolean', search: 'string',
-    });
-    return withResult(args, ctx, tab => readPageArticle(tab, opts));
-  },
-
-  async 'tab.screenshot'(args, ctx) {
-    const { format, ref } = args;
-    const find = resolveFindQuery(args.find);
+  'spaces.list': () => listSpaces(),
+  'space.close': (args, ctx) => closeSpace(spaceName(args.space), { protectActive: true, ctx }),
+  'tab.close': (args, ctx) => closeOwnedTab(tabIdOf(args), ctx),
+  'tab.tree': (args, ctx) => withResult(args, ctx, tab => readPageTree(tab, {
+    maxChars: clamp(Number(args.maxChars) || 15_000, 500, 100_000, 15_000),
+    debug: args.debug === true, diff: args.diff === true, ...pick<JsonRecord>(args, 'interactiveOnly:b,filter:s,scope:s'),
+  })),
+  'tab.read': withPick('maxChars:n,scope:s,includeLinks:b,search:s', readPageArticle),
+  'tab.screenshot': (args, ctx) => {
+    const { format, ref } = args, find = resolveFindQuery(args.find);
     const opts: ScreenshotOptions = {
       ...(format === 'webp' || format === 'png' || format === 'jpeg' ? { format } : {}),
-      ...pickOptions(args, { quality: 'number', fullPage: 'boolean', maxWidth: 'number' }),
-      ...(typeof ref === 'string' && ref ? { ref } : {}),
-      ...(find ? { find } : {}),
-      ...pickOptions(args, { maskSensitive: 'boolean', annotate: 'boolean' }),
+      ...pick(args, 'quality:n,fullPage:b,maxWidth:n,maskSensitive:b,annotate:b'),
+      ...(nonEmpty(ref) && { ref }), ...(find && { find }),
+      ...(args.region !== undefined && { region: rec(args.region) as unknown as NonNullable<ScreenshotOptions['region']> }),
     };
-    return withResult(args, ctx, tab => captureTabScreenshot(tab, opts), opts.maskSensitive === false ? 'write' : 'read');
+    return withResult(args, ctx, tab => withEmulation(tab, args.emulate, () => captureTabScreenshot(tab, opts)),
+      opts.maskSensitive === false || args.emulate !== undefined ? 'write' : 'read', !!find?.within);
   },
-
-  async 'tab.diagnostics'(args, ctx) {
-    const opts = pickOptions(args, {
-      listenMs: 'number', slowMs: 'number', limit: 'number', includeWarnings: 'boolean', requests: 'boolean',
-    });
-    return withResult(args, ctx, tab => readPageDiagnostics(tab, opts));
+  'tab.diagnostics': withPick('listenMs:n,slowMs:n,limit:n,includeWarnings:b,requests:b,search:s,sinceLastCall:b,allLevels:b', readPageDiagnostics),
+  'tab.timings': (args, ctx) => {
+    const limit = clamp(Number(args.limit) || 10, 1, 50, 10), perf = pick(args, 'vitals:b,metrics:b,traceMs:n,listenMs:n');
+    return withResult(args, ctx, async tab => ({ ...await readPageTimings(tab, limit),
+      ...(keys(perf).length && { performance: await readPerformance(tab, perf) }) }));
   },
-
-  async 'tab.timings'(args, ctx) {
-    const tabId = resolveTabId(args);
-    const limit = clampNumber(Number(args.limit) || 10, 1, 50);
-    return withResult(args, ctx, tab => readPageTimings(tab, limit), 'read', false, tabId);
+  'tab.accessibility': withPick('limit:n', auditPageAccessibility),
+  'tab.webmcp_list': withPick('expectedOrigin:s', listWebmcpTools),
+  'tab.webmcp_call': (args, ctx) => {
+    if (!nonEmpty(args.name)) fail('WEBMCP_TOOL_NOT_FOUND');
+    const call = { name: args.name, input: args.input ?? {}, ...pick(args, 'expectedOrigin:s') };
+    return withResult(args, ctx, tab => callWebmcpTool(tab, call, ctx.authorizeTab));
   },
-
-  async 'tab.tables'(args, ctx) {
-    const opts = pickOptions(args, {
-      ref: 'string', index: 'number', maxRows: 'number',
-    });
-    return withResult(args, ctx, tab => extractTables(tab, opts));
+  'tab.storage': (args, ctx) => withResult(args, ctx, readSiteStorage),
+  'tab.session_export': (args, ctx) => withResult(args, ctx, exportSiteSession, 'write'),
+  'tab.session_import': (args, ctx) => {
+    const s = rec(args.session);
+    if (!isStr(s.origin) || !isArr(s.cookies) || !isArr(s.localStorage) || !isArr(s.sessionStorage)) fail('SESSION_INVALID_FILE');
+    return withResult(args, ctx, tab => importSiteSession(tab, s as unknown as SiteSession), 'write');
   },
-
-  async 'tab.state_blocks'(args, ctx) {
-    const tabId = resolveTabId(args);
-    return withTab(tabId, ctx, collectStateBlocks);
-  },
-  async 'tab.fields'(args, ctx) {
-    const tabId = resolveTabId(args);
-    if (!Array.isArray(args.selectors) || args.selectors.length > 30) throw new Error('INVALID_FIELDS');
-    const selectors = args.selectors.map(value => {
-      const { label, ref } = asRecord(value);
-      if (typeof label === 'string') return { label };
-      if (typeof ref === 'string') return { ref };
-      throw new Error('INVALID_FIELDS');
+  'tab.tables': withPick('ref:s,index:n,maxRows:n', extractTables),
+  'tab.state_blocks': (args, ctx) => withTab(tabIdOf(args), ctx, collectStateBlocks),
+  'tab.fields': (args, ctx) => {
+    const tabId = tabIdOf(args);
+    if (!isArr(args.selectors) || args.selectors.length > 30) fail(E_FIELDS);
+    const selectors = args.selectors.map(v => {
+      const { label, ref } = rec(v);
+      return isStr(label) ? { label } : isStr(ref) ? { ref } : fail(E_FIELDS);
     });
     return withTab(tabId, ctx, tab => extractFields(tab, selectors));
   },
-
-  async 'tab.fetch'(args, ctx) {
-    const tabId = resolveTabId(args);
-    const opts = pickOptions(args, { maxChars: 'number' });
-    if (typeof args.url !== 'string') throw new Error('INVALID_URL');
-    const url = args.url;
-    ctx.checkSite?.(url);
-    return withResult(args, ctx, tab => fetchInSession(tab, url, opts), 'write', false, tabId);
+  'tab.fetch': (args, ctx) => {
+    const tabId = tabIdOf(args);
+    if (!isStr(args.url)) fail(E_URL);
+    ctx.checkSite?.(args.url);
+    return withResult(args, ctx, tab => fetchInSession(tab, args.url as string, pick(args, 'maxChars:n')), 'write', false, tabId);
   },
-
   async 'user.handover'(args, ctx) {
-    const reason = args.reason as Parameters<typeof handover>[0]['reason'];
-    const handoverId = typeof args.handoverId === 'string' ? args.handoverId : undefined;
-    if (args.handoverId !== undefined && !handoverId) throw new Error('HANDOVER_UNKNOWN');
-    if (!handoverId && !HANDOVER_REASONS.includes(reason!)) throw new Error('INVALID_REASON');
-    if (isSafeInteger(args.tabId)) await ctx.authorizeTab?.(args.tabId, 'write');
+    const reason = args.reason as Parameters<typeof handover>[0]['reason'], hid = isStr(args.handoverId) ? args.handoverId : undefined;
+    if (args.handoverId !== undefined && !hid) fail('HANDOVER_UNKNOWN');
+    if (!hid && !HANDOVER_REASONS.includes(reason!)) fail('INVALID_REASON');
+    if (isInt(args.tabId)) await ctx.authorizeTab?.(args.tabId, 'write');
     let point: { backendNodeId: number } | undefined;
-    if (typeof args.ref === 'string' && args.ref) {
-      if (!isSafeInteger(args.tabId)) throw new Error('MISSING_TAB_ID');
-      const { frameKey, backendNodeId } = lookupRef(args.tabId, args.ref);
-      // The card lives in the main document; refs in other frames only get the corner card.
+    if (nonEmpty(args.ref)) {
+      const { frameKey, backendNodeId } = lookupRef(tabIdOf(args), args.ref);
       if (!frameKey) point = { backendNodeId };
     }
     checkContext(ctx);
     return handover({
-      ...(reason ? { reason } : {}), ...(handoverId ? { handoverId } : {}), ...(point ? { point } : {}),
-      ...(isSafeInteger(args.tabId) ? { tabId: args.tabId } : {}),
-      ...(ctx.signal ? { signal: ctx.signal } : {}), ...(handoverId && args.end === true ? { end: true } : {}),
-      ...pickOptions(args, { message: 'string', timeoutMs: 'number' }),
+      ...(reason && { reason }), ...(hid && { handoverId: hid }), ...(point && { point }),
+      ...(isInt(args.tabId) && { tabId: args.tabId }), ...(ctx.signal && { signal: ctx.signal }),
+      ...(hid && args.end === true && { end: true }), ...pick(args, 'message:s,timeoutMs:n'),
     });
   },
-
   async 'download.watch'(args, ctx) {
-    const origin = args.origin;
-    if (origin !== undefined && (typeof origin !== 'string' || !/^https?:\/\//.test(origin) || urlOrigin(origin) !== origin)) {
-      throw new Error('INVALID_ORIGIN');
-    }
-    let allowedOrigin = origin;
+    const { origin } = args;
+    if (origin !== undefined && !okOrigin(origin)) fail(E_ORIGIN);
+    let allowed = origin as string | undefined;
     if (args.tabId !== undefined) {
-      const tabId = resolveTabId(args);
+      const tabId = tabIdOf(args);
       await ctx.authorizeTab?.(tabId, 'read');
-      const tabOrigin = urlOrigin((await readTab(tabId))?.url ?? '');
-      if (!tabOrigin || !/^https?:\/\//.test(tabOrigin) || (origin !== undefined && origin !== tabOrigin)) {
-        throw new Error('INVALID_ORIGIN');
-      }
-      allowedOrigin = tabOrigin;
+      const tabOrigin = urlOrigin((await getTab(tabId))?.url ?? '');
+      if (!okOrigin(tabOrigin) || (origin !== undefined && origin !== tabOrigin)) fail(E_ORIGIN);
+      allowed = tabOrigin;
     }
     checkContext(ctx);
-    const download = await watchDownload({
-      onlyAuthorized: true,
-      ...(allowedOrigin !== undefined ? { origin: allowedOrigin } : {}),
-      ...(ctx.signal ? { signal: ctx.signal } : {}),
-      ...pickOptions(args, { downloadId: 'number', urlContains: 'string', timeoutMs: 'number' }),
+    const dl = await watchDownload({
+      onlyAuthorized: true, ...(allowed !== undefined && { origin: allowed }),
+      ...(ctx.signal && { signal: ctx.signal }), ...pick(args, 'downloadId:n,urlContains:s,timeoutMs:n'),
     });
-    if (allowedOrigin && urlOrigin(download.url) !== allowedOrigin) throw new Error('DOWNLOAD_NOT_AUTHORIZED');
-    return download;
+    if (allowed && urlOrigin(dl.url) !== allowed) fail('DOWNLOAD_NOT_AUTHORIZED');
+    return dl;
   },
-
-  async 'tab.set_files'(args, ctx) {
-    const tabId = resolveTabId(args);
-    const paths = Array.isArray(args.paths) ? args.paths.map(String) : [];
-    if (!paths.length || paths.some(path => !/^(?:[a-zA-Z]:[\\/]|\/)/.test(path) || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(path))) {
-      throw new Error('INVALID_PATHS');
-    }
+  'tab.set_files': (args, ctx) => {
+    const tabId = tabIdOf(args), paths = isArr(args.paths) ? args.paths.map(String) : [];
+    if (!paths.length || paths.some(p => !/^(?:[a-zA-Z]:[\\/]|\/)/.test(p) || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(p))) fail('INVALID_PATHS');
     return withResult(args, ctx, async tab => {
       const level = await readLevel();
       requireWrite(level);
-      const ref = String(args.ref);
-      const { backendNodeId, frameKey, frameId } = lookupRef(tabId, ref);
-      const target = tab.target(frameKey);
-      const url = await readFrameOrigin(target, frameId) ?? '';
-      const approvedBy = await approveAction(level, 'upload', { url, delicate: true,
-        point: target.sessionId ? undefined : { backendNodeId } }, tab);
+      const drop = args.drop === true, find = resolveFindQuery(args.find), at = rec(args.at);
+      const ref = isStr(args.ref) ? args.ref : find ? await (drop ? findElement(tab, find) : uploadRef(tab, find)) : undefined;
+      if (!ref && !(drop && isNum(at.x) && isNum(at.y) && at.x >= 0 && at.y >= 0)) fail('INVALID_DROP_TARGET');
+      const info = ref ? lookupRef(tabId, ref) : undefined, target = info ? tab.target(info.frameKey) : tab.root;
+      const url = info ? await readFrameOrigin(target, info.frameId) ?? '' : (await frameTree(tab.root)).frame.url;
+      const approvedBy = await approveAction(level, 'upload', { url, delicate: true, point: target.sessionId || !info ? undefined : { backendNodeId: info.backendNodeId } }, tab);
       const before = await approvalImage(tab);
-      const result = await setFileInput(tab, ref, paths);
+      const result = ref ? await setFileInput(tab, ref, paths, drop) : await dropFilesAt(tab, { x: Number(at.x), y: Number(at.y) }, paths);
       const after = await approvalImage(tab);
       return { ...result, delicate: true, approvedBy, ...((before || after) && { evidence: { before, after } }) };
     }, 'write', true, tabId);
   },
-
-  async 'tab.wait'(args, ctx) { return withResult(args, ctx, tab => runSteps(tab, { ...args, readOnly: true })); },
-
-  async 'tab.run'(args, ctx) {
-    return withResult(args, ctx, tab => runSteps(tab, args, ctx.sendPdf), 'write', true);
-  },
-
+  'tab.wait': (args, ctx) => withResult(args, ctx, tab => runSteps(tab, { ...args, readOnly: true }), 'read', jStr(args).includes('"within"')),
+  'tab.collect': (args, ctx) => withResult(args, ctx, tab => collectPage(tab, ctx, args), args.fresh || args.more ? 'write' : 'read', true),
+  'tab.run': (args, ctx) => withResult(args, ctx, tab => runSteps(tab, args, ctx.sendPdf), 'write', true),
   async 'tab.recipe_record'(args, ctx) {
-    const tabId = resolveTabId(args);
+    const tabId = tabIdOf(args);
     await ctx.authorizeTab?.(tabId, 'write');
-    if (args.record === 'start') {
-      const { url } = await readTab(tabId) ?? {};
-      return startRecording(tabId, url ?? '', args, ctx);
-    }
-    if (args.record !== 'stop') throw new Error('INVALID_REQUEST');
-    return stopRecording(tabId);
+    return args.record === 'start' ? startRecording(tabId, tabUrl(await getTab(tabId)), args, ctx)
+      : args.record === 'stop' ? stopRecording(tabId) : fail('INVALID_REQUEST');
   },
-
   'tab.snapshot': captureSnapshot,
-
   async 'tab.act'(args, ctx) {
-    const tabId = resolveTabId(args);
-    const { kind } = args;
-    if (kind !== 'click' && kind !== 'fill' && kind !== 'submit') throw new Error('UNSUPPORTED_ACT_KIND');
+    const tabId = tabIdOf(args), { kind } = args;
+    if (kind !== 'click' && kind !== 'fill' && kind !== 'submit') fail('UNSUPPORTED_ACT_KIND');
     const options: TabAction = {
-      kind,
-      selector: textArg(args.selector),
-      text: kind === 'click' ? textArg(args.text) : '',
-      value: kind === 'fill' ? textArg(args.value) : '',
-      sensitive: args.sensitive === true,
-      ...pickOptions(args, { expectedOrigin: 'string' }),
+      ...pick<Partial<TabAction>>(args, 'expectedOrigin:s'), kind, selector: txt(args.selector),
+      text: kind === 'click' ? txt(args.text) : '', value: kind === 'fill' ? txt(args.value) : '', sensitive: args.sensitive === true,
     };
-    const expr = pageCall(TAB_ACTION_EXPR, options);
+    const actScript = await pageScript(11), expr = pageCall(actScript, 11, options);
     const response = await withTab(tabId, ctx, async tab => {
       if (ctx.authorizeTab) {
-        const url = await readFrameOrigin(tab.root) ?? '';
-        await approveAction(await readLevel(), kind === 'submit' ? 'press' : kind, { url, delicate: kind !== 'fill' }, tab);
-        if (await readFrameOrigin(tab.root) !== url) throw new Error('APPROVAL_TARGET_CHANGED');
+        const [url, level] = await all([readFrameOrigin(tab.root).then(u => u ?? ''), readLevel()]);
+        requireWrite(level);
+        const labelExpr = pageCall(actScript, 11, { ...options, dry: true });
+        const inspect = async () => {
+          const [ft, label] = await all([frameTree(tab.root), evaluateIsolated(tab, labelExpr)]);
+          const fullUrl = ft.frame.url ?? url, name = txt(label);
+          return { fullUrl, name, risk: classifyAction(fullUrl, 'button', name) };
+        };
+        const nav = tab.navSeq, target = kind === 'fill' ? undefined : await inspect();
+        await approveAction(level, kind === 'submit' ? 'press' : kind,
+          { url, delicate: kind !== 'fill', kind: target?.risk, force: !!target?.risk }, tab);
+        if (target) {
+          const cur = await inspect();
+          if (tab.navSeq !== nav || cur.fullUrl !== target.fullUrl || cur.name !== target.name) fail(E_CHG);
+        }
+        if (await readFrameOrigin(tab.root) !== url) fail(E_CHG);
       }
       tab.check();
-      return evaluate(tab.root, expr).catch(error => {
-        if (kind === 'fill' && options.sensitive) throw new Error('SENSITIVE_FILL_FAILED');
-        throw error;
-      });
+      return evaluateIsolated(tab, expr).catch(e => { if (kind === 'fill' && options.sensitive) fail('SENSITIVE_FILL_FAILED'); throw e; });
     }, false, 'write');
-    const result = asRecord(response);
-    return kind === 'click' && typeof result.url === 'string' ? { ...result, url: redactUrl(result.url) } : response;
+    const res = rec(response);
+    return kind === 'click' && isStr(res.url) ? { ...res, url: redactUrl(res.url) } : response;
   },
 };
+}
 
 export async function executeLiveAction(action: string, rawArgs: unknown, ctx: LiveExecContext): Promise<unknown> {
   checkContext(ctx);
-  if (!Object.hasOwn(handlers, action)) throw new Error('UNSUPPORTED_ACTION');
-  const args = asRecord(rawArgs);
-  if (ctx.authorizeTab && (['tab.close', 'space.close', 'extension.reload', 'tab.fetch'].includes(action) ||
-      (action === 'tab.screenshot' && args.maskSensitive === false))) requireWrite(await readLevel());
-  return handlers[action as LiveActionName]!(args, ctx);
+  const h = getHandlers();
+  if (!hasOwn(h, action)) fail('UNSUPPORTED_ACTION');
+  await ensurePermissionRules();
+  const args = rec(rawArgs);
+  if (action !== 'tab.close' && isInt(args.tabId) && !isStr(rec(args.__daemon).planId) && (await privateTabIds()).includes(args.tabId)) fail('TAB_PRIVATE_BATCH');
+  if (ctx.authorizeTab && (/^(?:tab\.(?:close|fetch)|space\.close|extension\.reload)$/.test(action) ||
+      (action === 'tab.screenshot' && (args.maskSensitive === false || args.emulate !== undefined)))) requireWrite(await readLevel());
+  return h[action as LiveActionName]!(args, ctx);
 }

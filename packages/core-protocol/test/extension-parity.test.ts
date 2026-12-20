@@ -49,7 +49,7 @@ it('exposes the same protocol constants and types', () => {
   expectTypeOf<extension.DocumentRef>().toEqualTypeOf<protocol.DocumentRef>();
   expectTypeOf<extension.Grant>().toEqualTypeOf<protocol.Grant>();
   expectTypeOf<extension.LiveActionName>().toEqualTypeOf<protocol.LiveActionName>();
-  expect(protocol.BridgeRoleSchema.options).toEqual(['extension', 'cli']);
+  expect(protocol.BridgeRoleSchema.options).toEqual(['extension', 'cli', 'viewer']);
   expect(protocol.ClientMaxModeSchema.options).toEqual(['strict_read', 'interactive']);
 });
 
@@ -156,7 +156,7 @@ describe('ActionRequestSchema', () => {
     { kind: 'send', element, recipient: 'contact' },
     { kind: 'oauth', element, recipient: 'provider' },
     { kind: 'sensitive_change', element, change: 'setting' },
-    { kind: 'network_summary' },
+    { kind: 'permanent_delete', element },
   ] satisfies protocol.Action[];
   const request = (action: unknown) => ({ document, origin, principal, grantId: grant.id, action });
   const click = request({ kind: 'click', element });

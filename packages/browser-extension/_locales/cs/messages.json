@@ -1,133 +1,212 @@
 {
-  "permissionLabel": {"message":"Oprávnění"},
-  "permissionLevel_read_only": {"message":"Jen číst"},
-  "permissionLevel_ask_all": {"message":"Ptát se na všechno"},
-  "permissionLevel_ask_sensitive": {"message":"Ptát se na citlivé kroky"},
-  "permissionLevel_no_ask": {"message":"Neptat se"},
-  "permissionTitle": {"message":"Povolit tuto akci?"},
-  "permissionAllow": {"message":"Povolit"},
-  "permissionCancel": {"message":"Zrušit"},
-  "permissionRequest": {"message":"Agent chce $one$$two$ na $three$.","placeholders":{"one":{"content":"$1"},"two":{"content":"$2"},"three":{"content":"$3"}}},
-  "permissionSchedule": {"message":"Povolit, aby se scénář „$one$“ spouštěl sám, včetně citlivých kroků?","placeholders":{"one":{"content":"$1"}}},
-  "permissionAction_click": {"message":"kliknout"},
-  "permissionAction_fill": {"message":"vyplnit"},
-  "permissionAction_select": {"message":"vybrat možnost"},
-  "permissionAction_choose": {"message":"zvolit možnost"},
-  "permissionAction_check": {"message":"změnit zaškrtávací políčko"},
-  "permissionAction_press": {"message":"stisknout klávesu"},
-  "permissionAction_drag": {"message":"přetáhnout"},
-  "permissionAction_upload": {"message":"nahrát soubor"},
-  "permissionAction_download": {"message":"stáhnout"},
-  "permissionAction_goto": {"message":"otevřít stránku"},
-  "permissionAction_back": {"message":"vrátit se zpět"},
-  "permissionAction_forward": {"message":"jít vpřed"},
-  "permissionAction_reload": {"message":"znovu načíst stránku"},
-  "permissionAction_read": {"message":"zkopírovat klíč"},
-  "logOpen": { "message": "Zobrazit záznam" },
-  "logHeading": { "message": "Záznam aktivity" },
-  "logDay": { "message": "Den" },
-  "logReload": { "message": "Obnovit" },
-  "logTime": { "message": "Čas" },
-  "logSite": { "message": "Web" },
-  "logSummary": { "message": "Co udělal" },
-  "logOutcome": { "message": "Výsledek" },
-  "logPrevious": { "message": "Předchozí" },
-  "logNext": { "message": "Další" },
-  "logLoading": { "message": "Načítání záznamu…" },
-  "logEmpty": { "message": "V tento den nebyla žádná aktivita." },
-  "logSuccess": { "message": "Úspěch" },
-  "logBefore": { "message": "Před" },
-  "logAfter": { "message": "Po" },
-  "logUnavailable": { "message": "Záznam se nepodařilo otevřít." },
+  "permissionSite24h": {
+    "message": "Povolit na tomto webu na 24 hodin"
+  },
+  "permissionSiteAlways": {
+    "message": "Vždy povolit na tomto webu"
+  },
+  "permissionSites": {
+    "message": "Weby s oprávněním"
+  },
+  "permissionPending": {
+    "message": "Čekající oprávnění"
+  },
+  "permissionSiteNoExpiry": {
+    "message": "Bez vypršení platnosti"
+  },
+  "permissionSiteRemove": {
+    "message": "Odebrat"
+  },
+  "permissionAction_oauth": {
+    "message": "povolit aplikaci přístup"
+  },
+  "permissionAction_sensitive_change": {
+    "message": "změnit oprávnění nebo přístup"
+  },
+  "permissionAction_permanent_delete": {
+    "message": "trvale odstranit"
+  },
+  "permissionLabel": {
+    "message": "Oprávnění"
+  },
+  "profileLabel": {
+    "message": "Název tohoto profilu"
+  },
+  "profilePlaceholder": {
+    "message": "např. Práce"
+  },
+  "profileSaved": {
+    "message": "Profil uložen."
+  },
+  "recipeDone": {
+    "message": "Naplánovaný recept dokončen"
+  },
+  "recipeFailed": {
+    "message": "Naplánovaný recept nebyl dokončen"
+  },
+  "permissionLevel_read_only": {
+    "message": "Jen číst"
+  },
+  "permissionLevel_ask_all": {
+    "message": "Ptát se na všechno"
+  },
+  "permissionLevel_ask_sensitive": {
+    "message": "Ptát se na citlivé kroky"
+  },
+  "permissionLevel_no_ask": {
+    "message": "Neptat se"
+  },
+  "permissionTitle": {
+    "message": "Povolit tuto akci?"
+  },
+  "permissionAllow": {
+    "message": "Povolit"
+  },
+  "permissionCancel": {
+    "message": "Zrušit"
+  },
+  "permissionRequest": {
+    "message": "Agent chce $one$$two$ na $three$.",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      },
+      "three": {
+        "content": "$3"
+      }
+    }
+  },
+  "permissionBatch": {
+    "message": "Agent chce na $one$ provést tuto skupinu akcí: $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "permissionMore": {
+    "message": "a dalších $one$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionSchedule": {
+    "message": "Povolit, aby se scénář „$one$“ spouštěl sám, včetně citlivých kroků?",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "permissionAction_click": {
+    "message": "kliknout"
+  },
+  "permissionAction_fill": {
+    "message": "vyplnit"
+  },
+  "permissionAction_select": {
+    "message": "vybrat možnost"
+  },
+  "permissionAction_choose": {
+    "message": "zvolit možnost"
+  },
+  "permissionAction_check": {
+    "message": "změnit zaškrtávací políčko"
+  },
+  "permissionAction_press": {
+    "message": "stisknout klávesu"
+  },
+  "permissionAction_drag": {
+    "message": "přetáhnout"
+  },
+  "permissionAction_upload": {
+    "message": "nahrát soubor"
+  },
+  "permissionAction_download": {
+    "message": "stáhnout"
+  },
+  "permissionAction_goto": {
+    "message": "otevřít stránku"
+  },
+  "permissionAction_back": {
+    "message": "vrátit se zpět"
+  },
+  "permissionAction_forward": {
+    "message": "jít vpřed"
+  },
+  "permissionAction_reload": {
+    "message": "znovu načíst stránku"
+  },
+  "permissionAction_read": {
+    "message": "zkopírovat klíč"
+  },
+  "logOpen": {
+    "message": "Zobrazit záznam"
+  },
+  "logHeading": {
+    "message": "Záznam aktivity"
+  },
+  "logDay": {
+    "message": "Den"
+  },
+  "logReload": {
+    "message": "Obnovit"
+  },
+  "logTime": {
+    "message": "Čas"
+  },
+  "logSite": {
+    "message": "Web"
+  },
+  "logSummary": {
+    "message": "Co udělal"
+  },
+  "logOutcome": {
+    "message": "Výsledek"
+  },
+  "logPrevious": {
+    "message": "Předchozí"
+  },
+  "logNext": {
+    "message": "Další"
+  },
+  "logLoading": {
+    "message": "Načítání záznamu…"
+  },
+  "logEmpty": {
+    "message": "V tento den nebyla žádná aktivita."
+  },
+  "logSuccess": {
+    "message": "Úspěch"
+  },
+  "logBefore": {
+    "message": "Před"
+  },
+  "logAfter": {
+    "message": "Po"
+  },
+  "logUnavailable": {
+    "message": "Záznam se nepodařilo otevřít."
+  },
   "languageTag": {
     "message": "cs"
   },
-  "actionSnapshot": {
-    "message": "Přečíst stránku"
-  },
-  "actionClick": {
-    "message": "Kliknout na prvek"
-  },
-  "actionFill": {
-    "message": "Zadat text"
-  },
-  "actionFillPii": {
-    "message": "Vyplnit osobní údaje"
-  },
-  "actionScroll": {
-    "message": "Posunout stránku"
-  },
-  "actionNavigate": {
-    "message": "Otevřít adresu"
-  },
-  "actionPayment": {
-    "message": "Provést platbu"
-  },
-  "actionSend": {
-    "message": "Odeslat"
-  },
-  "actionOauth": {
-    "message": "Připojit účet"
-  },
-  "actionSensitiveChange": {
-    "message": "Provést citlivou změnu"
-  },
-  "actionNetworkSummary": {
-    "message": "Zobrazit přehled připojení"
-  },
   "cmdPanicStop": {
     "message": "Zastavit hned"
-  },
-  "cmdPinToPrompt": {
-    "message": "Použít tento údaj"
-  },
-  "approvalTitle": {
-    "message": "Povolit tuto akci?"
-  },
-  "approve": {
-    "message": "Schválit"
-  },
-  "deny": {
-    "message": "Zamítnout"
-  },
-  "grant": {
-    "message": "Povolit na této kartě"
-  },
-  "site": {
-    "message": "Web"
-  },
-  "action": {
-    "message": "Akce"
-  },
-  "recipient": {
-    "message": "Příjemce"
-  },
-  "change": {
-    "message": "Změna"
-  },
-  "address": {
-    "message": "Adresa"
-  },
-  "amount": {
-    "message": "Částka"
-  },
-  "statusActive": {
-    "message": "Na této kartě probíhá relace"
-  },
-  "statusRevoked": {
-    "message": "Oprávnění bylo odvoláno. K novému spuštění je nutný váš souhlas."
   },
   "statusIdle": {
     "message": "Na této kartě neprobíhá žádná relace"
   },
   "statusDisconnected": {
     "message": "Browsen je odpojený"
-  },
-  "modeReadOnly": {
-    "message": "Pouze čtení"
-  },
-  "modeInteractive": {
-    "message": "Interaktivní pomoc"
   },
   "shortcutUnassigned": {
     "message": "Klávesová zkratka není nastavena"
@@ -149,12 +228,6 @@
   },
   "firefoxDescription": {
     "message": "Sdílejte přehled struktury vybrané karty s aplikací Browsen v počítači."
-  },
-  "handoverInstructions": {
-    "message": "Teď jste na řadě. Dokončete tento krok a klikněte na Pokračovat."
-  },
-  "handoverContinue": {
-    "message": "Pokračovat"
   },
   "firefoxIntro": {
     "message": "Odešlete do aplikace Browsen v počítači počty hlavních oddílů, nadpisů, tabulek a seznamů na této kartě a technické údaje o připojení."
@@ -179,6 +252,9 @@
   },
   "handoverTitle": {
     "message": "Browsen potřebuje vaši pomoc"
+  },
+  "handoverUseNotification": {
+    "message": "Odpovězte v oznámení Browsen."
   },
   "handoverDone": {
     "message": "Hotovo"
@@ -237,5 +313,23 @@
   },
   "firefoxTabUnavailable": {
     "message": "Vyberte běžnou webovou kartu a nechte ji při sdílení souhrnu otevřenou."
+  },
+  "permissionAction_webmcp": {
+    "message": "použít nástroj webu"
+  },
+  "permissionAction_session_restore": {
+    "message": "obnovit uloženou relaci"
+  },
+  "viewerAccessLabel": {
+    "message": "Live viewer"
+  },
+  "viewerAccess_off": {
+    "message": "Off"
+  },
+  "viewerAccess_agent": {
+    "message": "Agent tabs only"
+  },
+  "viewerAccess_all": {
+    "message": "All tabs"
   }
 }
