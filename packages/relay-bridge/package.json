@@ -1,6 +1,6 @@
 {
   "name": "@browsen/relay-bridge",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "license": "MIT",
   "type": "module",
   "exports": {
@@ -14,8 +14,8 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@browsen/core-protocol": "^0.2.0",
-    "@browsen/native-host": "^0.2.0",
+    "@browsen/core-protocol": "^0.3.0",
+    "@browsen/native-host": "^0.3.0",
     "zod": "^4.0.0"
   }
 }

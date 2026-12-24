@@ -10,7 +10,7 @@ export async function printPdf(tab: TabSession, name: unknown, folder: unknown):
   const { data } = await send<{ data: string }>(tab.root, 'Page.printToPDF', {
     printBackground: true, paperWidth: 210 / 25.4, paperHeight: 297 / 25.4, preferCSSPageSize: true,
   }).catch(e => {
-    if (/print.*(?:not (?:available|supported|found)|wasn't found)/i.test(String(e))) fail('PDF_UNSUPPORTED');
+    if (/print.*(?:not (?:available|supported|found)|wasn't found)/i.test(e as string)) fail('PDF_UNSUPPORTED');
     throw e;
   });
   tab.check();

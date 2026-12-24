@@ -1,3 +1,4 @@
+import { isWeb } from './protocol.js';
 import type { ViewerAccess, ViewerDialog, ViewerInputEvent, ViewerTab } from '@browsen/core-protocol/extension';
 import {
   all, assign, b64Decode, clampNumber, clearViewerHold, cTabs, E_HAND, EM_CLR_DEV, EM_SET_DEV, encUri, floor, getTab, holdForViewer, INP_KEY, INP_MOUSE, INP_TXT, isArr, isNum, isStr, jParse, layoutMetrics, max, min, mp, nop as ignore, now, offDebugger, onDebugger, PG_DLG, PG_LIFE, PG_NAV, PG_SHOT, quiet as q, releaseViewer, round, RT_EVAL, send, sendQ, setFocus, setHandedOver, sleep, stopTimer, tabUrl, timer, toggleListeners, type Target,
@@ -26,12 +27,14 @@ let deps: ViewerDeps | undefined, access: ViewerAccess = 'agent', subscribed = f
 let tabsTimer: ReturnType<typeof setTimeout> | undefined, watch: Watch | undefined;
 let controlTab: number | undefined, controlTimer: ReturnType<typeof setTimeout> | undefined;
 let metaSeq = 0, fitSeq = 0, draining = false, directWs: WebSocket | undefined, directWsKey = '';
+let generation = 0, watchSeq = 0;
+let watchTask = Promise.resolve();
 const pendingInput: { t: number; e: ViewerInputEvent[] }[] = [];
 const isWsOpen = () => !!directWs && directWs.readyState === 1, curW = (id: number) => watch?.id === id ? watch : undefined;
 const emit = (p: Record<string, unknown>) => { deps?.post(p); };
 const emitErr = (code: string, tabId?: number) => emit({ kind: 'error', code, ...(tabId !== undefined && { tabId }) });
 const emitCtrl = (tabId: number, owner: 'none' | 'viewer') => emit({ kind: 'control', tabId, owner });
-const normUrl = (u: string) => { const s = u.trim(); return /^https?:\/\//i.test(s) ? s : 'https://' + s; };
+const normUrl = (u: string) => { const s = u.trim(); return isWeb(s) ? s : 'https://' + s; };
 const autoAck = (on: boolean) => watch && setScreencastAutoAck(watch.id, V_KEY, on);
 const resetWs = () => { directWs = undefined; directWsKey = ''; };
 
@@ -59,8 +62,7 @@ function ensureDirectWs(port?: number, token?: string): void {
       try { m = jParse(ev.data) as Record<string, unknown>; } catch { return; }
       if (m.op === 'ack' || m.op === 'input' || m.op === 'watch') void q(handleHostViewer(m));
     };
-    ws.onerror = () => { if (directWs === ws) autoAck(true); };
-    ws.onclose = () => { if (directWs === ws) { resetWs(); autoAck(true); } };
+    ws.onerror = ws.onclose = () => { if (directWs === ws) void stopViewer(); };
   } catch { resetWs(); }
 }
 
@@ -77,14 +79,18 @@ export async function loadViewerAccess(prefetched?: ViewerAccess): Promise<Viewe
 
 export const getViewerAccess = (): ViewerAccess => access;
 
+/** Stops showing a tab that no longer fits the viewer's access, as when the user takes it from the agent. */
+export async function recheckViewer(id?: number): Promise<void> {
+  if (!id || watch?.id !== id) return;
+  const c = await checkViewable(id);
+  if (isStr(c) && curW(id)) { await unwatch(); emitErr(c, id); }
+}
+
 export async function setViewerAccess(next: unknown, fromPopup: boolean): Promise<boolean> {
   if (!fromPopup || !ACCESS_VALS.includes(next as ViewerAccess)) return false;
   access = next as ViewerAccess;
   await chrome.storage.local.set({ [ACCESS_KEY]: next });
-  if (watch) {
-    const c = await checkViewable(watch.id);
-    if (isStr(c)) { const id = watch.id; await unwatch(); emitErr(c, id); }
-  }
+  await recheckViewer(watch?.id);
   if (subscribed && deps) {
     emit({ kind: 'status', access, level: await deps.getPermissionLevel().catch(() => 'ask_sensitive') });
     scheduleTabsPush();
@@ -102,7 +108,7 @@ export function reapplyViewerViewport(tabId: number): void {
   if (watch?.id === tabId && watch.vo) void q(applyViewerViewport(tabId, watch.vw, watch.vh, watch.d, true));
 }
 
-const urlErr = (url?: string) => !url || !/^https?:\/\//i.test(url) ? E_NV : deps?.isBlocked(url) ? 'SITE_BLOCKED' : undefined;
+const urlErr = (url?: string) => !url || !isWeb(url) ? E_NV : deps?.isBlocked(url) ? 'SITE_BLOCKED' : undefined;
 
 async function checkViewable(tabId: number): Promise<string | { tab: chrome.tabs.Tab; agent: boolean }> {
   if (access === 'off') return E_OFF;
@@ -210,7 +216,7 @@ function releaseControl(tabId?: number): void {
   if (controlTab === undefined || (tabId !== undefined && controlTab !== tabId)) return;
   const released = controlTab;
   controlTab = undefined;
-  setHandedOver(released, false);
+  setHandedOver(released, false, 2);
   void setFocus(released, false);
   emitCtrl(released, 'none');
 }
@@ -221,6 +227,8 @@ function touchControlTimer(): void {
 }
 
 async function unwatch(): Promise<void> {
+  pendingInput.length = 0;
+  fitSeq++;
   const prev = watch;
   watch = undefined;
   setDialogListener(false);
@@ -275,8 +283,11 @@ async function fitContentWidth(tabId: number): Promise<void> {
 }
 
 async function startWatch(tabId: number, msg: Record<string, unknown>): Promise<void> {
+  const seq = watchSeq;
+  const stale = () => seq !== watchSeq;
   ensureDirectWs(isNum(msg.wsPort) ? msg.wsPort : undefined, isStr(msg.wsToken) ? msg.wsToken : undefined);
   const checked = await checkViewable(tabId);
+  if (stale()) return;
   if (isStr(checked)) { if (watch?.id === tabId) await unwatch(); emitErr(checked, tabId); return; }
   const num = (k: string, d: number) => isNum(msg[k]) ? msg[k] : d;
   const cr = (v: number, lo: number, hi: number) => clampNumber(round(v), lo, hi);
@@ -298,30 +309,42 @@ async function startWatch(tabId: number, msg: Record<string, unknown>): Promise<
       if (wantOv && az) await fitContentWidth(tabId);
       else { watch.vw = vw; watch.vh = vh; watch.vo = await applyViewerViewport(tabId, vw, vh, d, wantOv); captureInitialFrame(tabId, q, vw, vh); }
     }
-    if (castCh) {
+    if (castCh && !stale() && curW(tabId)) {
       const prevRel = watch.rel;
       assign(watch, { mw: w, mh: h, q });
-      watch.rel = await acquire();
+      const rel = await acquire();
+      if (stale() || !curW(tabId)) return rel();
+      watch.rel = rel;
       await prevRel?.().catch(ignore);
     }
     return;
   }
 
   await unwatch();
+  if (stale()) return;
   try {
     await holdForViewer(tabId);
+    if (stale()) { if (!curW(tabId)) await releaseViewer(tabId); return; }
     const root: Target = { tabId };
     await all([sendQ(root, PG_LIFE, { state: 'active' }), sendQ(root, 'Page.enable')]);
+    if (stale()) { if (!curW(tabId)) await releaseViewer(tabId); return; }
     watch = { id: tabId, mw: w, mh: h, rw, rh, vw, vh, d, z, az, fv, vo: false, ag: checked.agent, ok: true, q, f, sq: 0, at: 0, dg: null };
     setDialogListener(true);
+    // The user may have taken the tab while this waited for its turn.
+    await recheckViewer(tabId);
+    if (stale() || !curW(tabId)) return;
     if (wantOv && az) await fitContentWidth(tabId);
     else if (wantOv) watch.vo = await applyViewerViewport(tabId, vw, vh, d, true);
-    watch.rel = await acquire();
+    if (stale() || !curW(tabId)) return;
+    const rel = await acquire();
+    if (stale() || !curW(tabId)) return rel();
+    watch.rel = rel;
     await pushMeta(tabId, checked.tab);
+    if (stale() || !curW(tabId)) return;
     scheduleTabsPush();
     emitCtrl(tabId, controlTab === tabId ? V_KEY : 'none');
     if (!(wantOv && az)) captureInitialFrame(tabId, q, vw, vh);
-  } catch { await unwatch(); emitErr(E_ATT, tabId); }
+  } catch { if (!stale()) { await unwatch(); emitErr(E_ATT, tabId); } }
 }
 
 function sendViewerFrameNow(tabId: number, frame: FrameData): void {
@@ -338,7 +361,7 @@ function sendViewerFrameNow(tabId: number, frame: FrameData): void {
     const u16 = (o: number, n: number) => v.setUint16(o, min(65535, round(n)), true);
     p[0] = 1; v.setUint32(4, tabId >>> 0, true); v.setUint32(8, seq >>> 0, true);
     u16(12, w); u16(14, h); u16(16, vw); u16(18, vh); v.setFloat64(20, ts, true);
-    try { directWs.send(p); return; } catch { closeDirectWs(); }
+    try { directWs.send(p); return; } catch { void stopViewer(); return; }
   }
   emit({ kind: 'frame', tabId, seq, data: frame.data, w, h, vw, vh, ts });
 }
@@ -367,18 +390,18 @@ async function handleControl(tabId: number, take: boolean, force: boolean): Prom
   const w = curW(tabId);
   if (!w) return;
   if (!take) { releaseControl(tabId); return; }
-  if (!await ensureWatchViewable(tabId)) return;
+  if (!await ensureWatchViewable(tabId) || w !== watch) return;
   if (w.ag) {
     if (deps?.isTabBusy(tabId)) {
       if (!force) { emitErr('AGENT_BUSY', tabId); return; }
       deps.cancelTab(tabId, E_HAND);
     }
-    setHandedOver(tabId, true);
+    setHandedOver(tabId, true, 2);
   }
   controlTab = tabId;
   touchControlTimer();
   await setFocus(tabId, true);
-  emitCtrl(tabId, V_KEY);
+  if (w === watch && controlTab === tabId) emitCtrl(tabId, V_KEY);
 }
 
 function coalesceEvents(events: ViewerInputEvent[]): ViewerInputEvent[] {
@@ -409,8 +432,9 @@ function enqueueInput(tabId: number, events: ViewerInputEvent[]): void {
 }
 
 async function handleInput(tabId: number, events: ViewerInputEvent[]): Promise<void> {
-  if (!events.length || !await ensureWatchViewable(tabId)) return;
-  if (controlTab !== tabId) { await handleControl(tabId, true, false); if (controlTab !== tabId) return; }
+  const w = curW(tabId);
+  if (!w || !events.length || !await ensureWatchViewable(tabId) || w !== watch) return;
+  if (controlTab !== tabId) { await handleControl(tabId, true, false); if (controlTab !== tabId || w !== watch) return; }
   touchControlTimer();
   const root: Target = { tabId };
   await all(events.map(ev => {
@@ -427,7 +451,9 @@ async function handleInput(tabId: number, events: ViewerInputEvent[]): Promise<v
 const canAccessTab = async (tabId: number) => access !== 'off' && (access !== 'agent' || await isOwnedAgentTab(tabId).catch(() => false));
 
 async function handleNav(tabId: number, op: string, url?: string): Promise<void> {
+  const gen = generation;
   const checked = await checkViewable(tabId);
+  if (gen !== generation) return;
   if (isStr(checked) && op !== 'goto') return emitErr(checked, tabId);
   const m = ({ back: 'goBack', forward: 'goForward', reload: 'reload' } as const)[op];
   if (m) await q(cTabs()[m](tabId));
@@ -436,11 +462,12 @@ async function handleNav(tabId: number, op: string, url?: string): Promise<void>
     const target = normUrl(url), err = urlErr(target);
     if (err) return emitErr(err, tabId);
     if (!await canAccessTab(tabId)) return emitErr(E_OFF, tabId);
-    await q(cTabs().update(tabId, { url: target }));
+    if (gen === generation) await q(cTabs().update(tabId, { url: target }));
   }
 }
 
 async function handleTabOp(op: string, tabId?: number, url?: string): Promise<void> {
+  const gen = generation;
   if (access === 'off') return emitErr(E_OFF, tabId);
   if (op === 'new') {
     if (access !== 'all') return emitErr(E_OFF);
@@ -451,12 +478,15 @@ async function handleTabOp(op: string, tabId?: number, url?: string): Promise<vo
   }
   if (tabId === undefined) return;
   if (!await canAccessTab(tabId)) return emitErr(E_OFF, tabId);
+  if (gen !== generation) return;
   if (op === 'close') { await q(cTabs().remove(tabId)); scheduleTabsPush(); }
   else if (op === 'front') {
     if (watch?.id === tabId && watch.vo) { watch.vo = false; await applyViewerViewport(tabId, 0, 0, 0, false); }
+    if (gen !== generation) return;
     const tab = await q(cTabs().update(tabId, { active: true }));
     if (tab?.windowId !== undefined) {
       const win = await q(chrome.windows.get(tab.windowId));
+      if (gen !== generation) return;
       await q(chrome.windows.update(tab.windowId, { focused: true, ...(win?.state === 'minimized' && { state: 'normal' }) }));
     }
   }
@@ -464,12 +494,18 @@ async function handleTabOp(op: string, tabId?: number, url?: string): Promise<vo
 
 export async function handleHostViewer(msg: Record<string, unknown>): Promise<void> {
   const { op } = msg, tabId = isNum(msg.tabId) ? msg.tabId : undefined, url = isStr(msg.url) ? msg.url : undefined;
+  if (!subscribed && op !== 'subscribe') return;
   switch (op) {
     case 'subscribe': if (!subscribed) { subscribed = true; setTabListeners(true); } return pushTabs();
     case 'stop': return stopViewer();
-    case 'unwatch': return unwatch();
+    case 'unwatch': watchSeq++; closeDirectWs(); return unwatch();
     case 'ack': { const id = tabId ?? watch?.id; if (id !== undefined && watch?.id === id) ackScreencast(id); return; }
-    case 'watch': if (tabId !== undefined) return startWatch(tabId, msg); return;
+    case 'watch': {
+      if (tabId === undefined) return;
+      const seq = watchSeq;
+      watchTask = watchTask.catch(ignore).then(() => seq === watchSeq ? startWatch(tabId, msg) : undefined);
+      return watchTask;
+    }
     case 'control': if (tabId !== undefined) return handleControl(tabId, msg.take === true, msg.force === true); return;
     case 'input': if (tabId !== undefined && isArr(msg.events)) enqueueInput(tabId, msg.events as ViewerInputEvent[]); return;
     case 'nav': if (tabId !== undefined && isStr(msg.navOp)) return handleNav(tabId, msg.navOp, url); return;
@@ -479,6 +515,8 @@ export async function handleHostViewer(msg: Record<string, unknown>): Promise<vo
 }
 
 export async function stopViewer(): Promise<void> {
+  generation++;
+  watchSeq++;
   stopTimer(tabsTimer);
   tabsTimer = undefined;
   closeDirectWs();

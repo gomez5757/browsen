@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ActionRequestSchema, DocumentTargetSchema } from './authority.js';
-import { IdSchema, OriginSchema, TimestampSchema } from './common.js';
+import { IdSchema, OriginSchema, TimestampSchema, ownObject, withOwnFields } from './common.js';
 import { CoverageSchema, ElementRefSchema, TypedValueSchema, sameDocument } from './snapshot.js';
 
 export const ApprovalRequestSchema = ActionRequestSchema.safeExtend({
@@ -88,3 +88,55 @@ export const ReconcileResultSchema = z.strictObject({
   return status === 'inconclusive' || hasDifferences;
 }, 'Reconciliation verdict must be supported by coverage and evidence');
 export type ReconcileResult = z.infer<typeof ReconcileResultSchema>;
+
+const diagnostic = <T extends z.ZodRawShape>(shape: T) => ownObject(z.strictObject(shape));
+const duration = z.number().finite().nonnegative();
+export const EmulateSchema = diagnostic({ width: z.int().min(200).max(4000).optional(), height: z.int().min(200).max(4000).optional(),
+  mobile: z.boolean().optional(), colorScheme: z.enum(['dark', 'light']).optional(), reducedMotion: z.boolean().optional(),
+  cpuRate: z.literal([1, 2, 4, 6]).optional(),
+  network: z.union([z.enum(['offline', 'slow3g', 'fast3g']), diagnostic({
+    latencyMs: duration, downBps: duration, upBps: duration,
+  })]).optional(),
+  geolocation: diagnostic({ latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180), accuracy: z.number().positive().optional() }).optional(),
+});
+export type Emulate = z.infer<typeof EmulateSchema>;
+
+const phase = duration.nullable();
+export const WaterfallSchema = diagnostic({
+  queueMs: phase, dnsMs: phase, connectMs: phase, tlsMs: phase, sendMs: phase,
+  ttfbMs: phase, downloadMs: phase, estimated: z.boolean(), incomplete: z.boolean(),
+});
+export type Waterfall = z.infer<typeof WaterfallSchema>;
+
+const captureId = z.string().regex(/^n_[0-9a-f-]{36}$/);
+export const WaterfallViewSchema = diagnostic({
+  view: z.literal('waterfall'), networkId: captureId.optional(), captureId: captureId.optional(),
+  cursor: z.string().regex(/^n_[0-9a-f-]{36}:\d{1,4}$/).optional(),
+}).refine(v => !!v.networkId !== !!v.captureId);
+
+export type DiagnosticOptions = { memory?: boolean; audit?: boolean; coverage?: boolean };
+export type Profile = Pick<DiagnosticOptions, 'coverage'>;
+
+const bytes = z.int().nonnegative();
+export const MemorySchema = diagnostic({
+  beforeBytes: bytes, afterBytes: bytes, deltaBytes: z.int(),
+}).refine(m => m.afterBytes - m.beforeBytes === m.deltaBytes, 'Invalid heap delta');
+export type Memory = z.infer<typeof MemorySchema>;
+
+const range = diagnostic({ start: bytes, end: bytes }).refine(r => r.start < r.end);
+const sheet = diagnostic({
+  styleSheetId: IdSchema,
+  ranges: withOwnFields(z.array(range).refine(rs => rs.every((r, i) =>
+    i === 0 || rs[i - 1]!.end < r.start), 'Expected sorted, merged ranges')),
+});
+export const CssCoverageSchema = diagnostic({
+  sheets: withOwnFields(z.array(sheet).refine(sheets =>
+    new Set(sheets.map(s => s.styleSheetId)).size === sheets.length, 'Duplicate stylesheet')),
+});
+export type CssCoverage = z.infer<typeof CssCoverageSchema>;
+
+export const AuditSchema = diagnostic({
+  version: z.int().positive(), evidence: withOwnFields(z.array(IdSchema)),
+  confidence: z.number().min(0).max(1),
+});
+export type Audit = z.infer<typeof AuditSchema>;

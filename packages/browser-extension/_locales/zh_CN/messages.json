@@ -1,9 +1,9 @@
 {
   "permissionSite24h": {
-    "message": "在此网站上允许 24 小时"
+    "message": "在此网站上允许所有操作 24 小时，包括付款"
   },
   "permissionSiteAlways": {
-    "message": "始终在此网站上允许"
+    "message": "始终在此网站上允许所有操作，包括付款"
   },
   "permissionSites": {
     "message": "已获授权的网站"
@@ -121,6 +121,15 @@
   "permissionAction_check": {
     "message": "更改复选框"
   },
+  "permissionAction_type": {
+    "message": "输入文字"
+  },
+  "permissionAction_mouse": {
+    "message": "使用鼠标"
+  },
+  "setShortcut": {
+    "message": "设置快捷键"
+  },
   "permissionAction_press": {
     "message": "按下按键"
   },
@@ -129,6 +138,9 @@
   },
   "permissionAction_upload": {
     "message": "上传文件"
+  },
+  "permissionAction_uploads": {
+    "message": "上传多个文件"
   },
   "permissionAction_download": {
     "message": "下载"
@@ -194,7 +206,7 @@
     "message": "操作后"
   },
   "logUnavailable": {
-    "message": "无法打开日志。"
+    "message": "无法打开日志。请在 Browsen 菜单中检查是否已连接，然后刷新。"
   },
   "languageTag": {
     "message": "zh-CN"
@@ -202,14 +214,17 @@
   "cmdPanicStop": {
     "message": "立即停止"
   },
+  "statusWaiting": {
+    "message": "代理正在等待您的回复"
+  },
+  "statusOwn": {
+    "message": "代理正在使用此标签页"
+  },
   "statusIdle": {
     "message": "此标签页中没有会话"
   },
   "statusDisconnected": {
     "message": "Browsen 已断开连接"
-  },
-  "shortcutUnassigned": {
-    "message": "未设置快捷键"
   },
   "statusUnavailable": {
     "message": "无法查看状态"
@@ -321,15 +336,158 @@
     "message": "恢复已保存的会话"
   },
   "viewerAccessLabel": {
-    "message": "Live viewer"
+    "message": "实时查看器"
   },
   "viewerAccess_off": {
-    "message": "Off"
+    "message": "关闭"
   },
   "viewerAccess_agent": {
-    "message": "Agent tabs only"
+    "message": "仅代理的标签页"
   },
   "viewerAccess_all": {
-    "message": "All tabs"
+    "message": "所有标签页"
+  },
+  "statusShared": {
+    "message": "此标签页已与代理共享"
+  },
+  "statusActive": {
+    "message": "已连接 · 正在后台工作"
+  },
+  "shareTab": {
+    "message": "与代理共享此标签页"
+  },
+  "unshareTab": {
+    "message": "停止共享此标签页"
+  },
+  "permissionNoAskWarning": {
+    "message": "注意：代理可以不经询问直接操作。"
+  },
+  "logFailed": {
+    "message": "未完成"
+  },
+  "logDenied": {
+    "message": "权限被拒绝"
+  },
+  "pairTitle": {
+    "message": "Pair this profile with Browsen"
+  },
+  "pairChallenge": {
+    "message": "Code from browsen setup"
+  },
+  "pairConfirm": {
+    "message": "Confirm and show local code"
+  },
+  "pairInvalid": {
+    "message": "That code is not valid. Copy the whole code shown in the terminal."
+  },
+  "updatePending": {
+    "message": "Browsen 已更新。请在扩展程序页面重新加载以使用新版本。"
+  },
+  "logTimeout": {
+    "message": "超时"
+  },
+  "logStopped": {
+    "message": "已停止"
+  },
+  "logDialog": {
+    "message": "页面显示了对话框"
+  },
+  "logNotFound": {
+    "message": "未找到元素"
+  },
+  "logRange": {
+    "message": "仅保留最近 90 天。"
+  },
+  "logMissed": {
+    "message": "未执行：到时间时 Browsen 未运行"
+  },
+  "logDisconnected": {
+    "message": "浏览器未连接"
+  },
+  "logTabCut": {
+    "message": "已从浏览器中断对标签页的控制"
+  },
+  "logNotOwned": {
+    "message": "该标签页已不再属于代理"
+  },
+  "permissionSiteUntil": {
+    "message": "截至 $one$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "goToTab": {
+    "message": "前往标签页"
+  },
+  "permissionHelpRead": {
+    "message": "读取您共享的标签页，不打开也不更改任何内容。"
+  },
+  "permissionHelpAll": {
+    "message": "每次更改页面之前都会询问。"
+  },
+  "permissionHelpSites": {
+    "message": "在已授权的网站上，仅在永久删除或更改访问权限前询问。"
+  },
+  "permissionHelp": {
+    "message": "在发送、付款、删除或发布之前询问。"
+  },
+  "viewerHelp": {
+    "message": "可在其他应用中查看并操作代理的标签页。"
+  },
+  "viewerHelpAll": {
+    "message": "可在其他应用中查看并操作你的所有标签页，而不仅是代理的标签页。"
+  },
+  "pairHelp": {
+    "message": "粘贴 browsen setup 在终端中显示的代码。只需操作一次。"
+  },
+  "disconnectedHelp": {
+    "message": "打开您的代理应用（如 Claude 或 Codex），并在其中使用 Browsen。"
+  },
+  "pairNext": {
+    "message": "返回终端，重新运行 browsen setup 命令，并加上：--resume --code"
+  },
+  "statusTaken": {
+    "message": "代理不再使用此标签页。共享即可交还。"
+  },
+  "logSearch": {
+    "message": "按网站或操作搜索"
+  },
+  "logOlder": {
+    "message": "查看更早的记录"
+  },
+  "logFilterAll": {
+    "message": "全部"
+  },
+  "logFilterDelicate": {
+    "message": "敏感操作"
+  },
+  "logFilterFailed": {
+    "message": "失败"
+  },
+  "logNoMatch": {
+    "message": "没有匹配的记录。"
+  },
+  "logByYou": {
+    "message": "由你允许"
+  },
+  "logBySite": {
+    "message": "依据网站权限"
+  },
+  "logByLevel": {
+    "message": "按你的级别未询问"
+  },
+  "logBySchedule": {
+    "message": "你批准的计划任务"
+  },
+  "moreSettings": {
+    "message": "更多设置"
+  },
+  "copy": {
+    "message": "复制"
+  },
+  "copied": {
+    "message": "已复制。"
   }
 }

@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { readdirSync, statSync, unlinkSync } from 'node:fs';
+import { readdirSync, rmSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { JobRunner, type Reservation } from '../jobs/runner.js';
+import { ReceiptJournal } from '../jobs/receipts.js';
 import { z } from 'zod';
-import { createDpapiCodec, type SecretCodec } from '../security/dpapi.js';
-import { atomicWrite, readStateFile } from './storage.js';
+import { recordCodec, type RecipeCodec, privateDefaults } from './store.js';
+import { atomicWrite, durableAppend, readStateFile } from './storage.js';
 import { originFailure, type Playback } from './playback.js';
 import { persistedRecipeSchema, type Recipe, type RecipeStore } from './store.js';
 
@@ -29,10 +31,12 @@ const jobSchema = z.strictObject({
   done: z.int().nonnegative(), total: z.int().min(1).max(5000), ok: z.int().nonnegative(),
   failed: z.array(failedItem).max(50), attempts: z.int().nonnegative(),
   items: jobItems.optional(), protectedItems: z.string().optional(),
-  inFlight: z.boolean().optional(),
+  inFlight: z.boolean().optional(), dispatchId: z.uuid().optional(),
   recipe: persistedRecipeSchema.optional(), batch: batchOptions.optional(),
   outcomes: z.array(outcomeSchema).max(5000).optional(),
   resumeAt: z.int().optional(), limits: z.int().optional(), reason: z.string().optional(),
+  // Grows with every save, so lines older than the whole file are never applied over it.
+  seq: z.int().optional(),
 });
 type Job = z.infer<typeof jobSchema>;
 type JobOptions = Pick<Job, 'space' | 'browser' | 'snapshot' | 'onError' | 'recipe' | 'batch'>;
@@ -46,7 +50,9 @@ const jobRetentionMs = 7 * 86400_000;
 const publicStatus = ({ status, done, total, ok, failed, attempts, batch, resumeAt, reason }: Job) => ({
   status, done, total, ok, failed, attempts, ...(batch && { etaMin: Math.ceil((total - done) * batch.paceMs / 60_000) }),
   ...(resumeAt && { resumeAt: new Date(resumeAt).toISOString() }), ...(reason && { reason }),
-  ...(batch && status === 'stopped' && { next: 'Resolve the interruption and call browsen_recipe_run with jobId and resume: true.' }),
+  ...(batch && status === 'stopped' && { next: reason === 'APPROVAL_DENIED'
+    ? 'The user refused this batch in the browser. Do not repeat it unless they ask for it.'
+    : 'Resolve the interruption and call browsen_recipe_run with jobId and resume: true.' }),
   ...(reason === 'WAITING_FOR_USER_APPROVAL' && { next: 'The user must approve the batch in the browser notification or tab card; call again with jobId and wait.' }),
 });
 const errorCode = (error?: string) => /^(?:[A-Z][A-Z0-9_]{1,63}|net::ERR_[A-Z_]{1,48})(?::|$)/.exec(error ?? '')?.[0]
@@ -55,17 +61,27 @@ const errorCode = (error?: string) => /^(?:[A-Z][A-Z0-9_]{1,63}|net::ERR_[A-Z_]{
 export class RecipeJobs {
   readonly #active = new Map<string, { job: Job; settled: Promise<void>; notify: Set<() => void> }>();
 
-  constructor(private readonly recipes: RecipeStore, private readonly codec = (): SecretCodec => createDpapiCodec()) {
+  readonly #journal: ReceiptJournal;
+
+  constructor(private readonly recipes: RecipeStore, private readonly codec: RecipeCodec = recipes.codec,
+    private readonly runner = new JobRunner()) {
+    this.#journal = new ReceiptJournal(join(recipes.dir, '.receipts'));
     this.#prune();
+    void this.#journal.prune().catch(() => undefined);
   }
 
   #path(id: string) { return join(this.recipes.dir, `.job-${id}.json`); }
+  #steps(id: string) { return join(this.recipes.dir, `.job-${id}.steps`); }
 
   #prune() {
     const cutoff = Date.now() - jobRetentionMs;
+    let capacity = maxRetainedJobs;
     const state: { path: string; updated: number }[] = [];
     try {
       for (const entry of readdirSync(this.recipes.dir, { withFileTypes: true })) {
+        if (entry.name === '.receipts') capacity--;
+        const left = /^\.job-([0-9a-f-]{36})\.steps$/i.exec(entry.name)?.[1];
+        if (entry.isFile() && left && !this.#active.has(left) && !statSync(this.#path(left), { throwIfNoEntry: false })) rmSync(join(this.recipes.dir, entry.name), { force: true });
         const id = jobFile.exec(entry.name)?.[1];
         if (!entry.isFile() || !id || !z.uuid().safeParse(id).success || this.#active.has(id)) continue;
         const path = join(this.recipes.dir, entry.name);
@@ -75,14 +91,56 @@ export class RecipeJobs {
     } catch { return; }
     state.sort((a, b) => b.updated - a.updated);
     for (const [index, file] of state.entries()) {
-      if (index >= maxRetainedJobs || file.updated < cutoff) {
+      if (index >= capacity || file.updated < cutoff) {
         try { unlinkSync(file.path); } catch { /* Retry cleanup on the next launch or completion. */ }
       }
     }
   }
 
+  /** Notes one element. Found by the tester on 2026-12-24: rewriting the whole job twice for each of 2,000 elements wrote 789 MB. */
+  #note(id: string, job: Job) {
+    job.seq = (job.seq ?? 0) + 1;
+    const { items: _items, protectedItems: _protected, recipe: _recipe, batch: _batch, outcomes, failed, ...state } = job;
+    durableAppend(this.#steps(id), JSON.stringify({ state, outcomes: outcomes?.length, outcome: outcomes?.at(-1), failures: failed.length, failure: failed.at(-1) }) + '\n', 'RECIPE_JOB_STORAGE_FAILED');
+  }
+
+  #replay(id: string, job: Job): Job {
+    for (const line of readStateFile(this.#steps(id), 'RECIPE_JOB_STORAGE_FAILED').split('\n')) {
+      if (!line) continue;
+      let step: { state: Partial<Job>; outcomes?: number; outcome?: NonNullable<Job['outcomes']>[number]; failures: number; failure?: Job['failed'][number] };
+      // A power cut can leave the last line half written: what it said had not begun yet.
+      try { step = JSON.parse(line); } catch { break; }
+      if ((step.state.seq ?? 0) <= (job.seq ?? 0)) continue;
+      const { items, protectedItems, recipe, batch, outcomes, failed } = job;
+      if (outcomes && step.outcomes && step.outcome) outcomes[step.outcomes - 1] = step.outcome;
+      if (step.failure && step.failures > failed.length) failed.push(step.failure);
+      job = { ...(items && { items }), ...(protectedItems && { protectedItems }), ...(recipe && { recipe }), ...(batch && { batch }), ...(outcomes && { outcomes }), failed, ...step.state } as Job;
+    }
+    return jobSchema.parse(job);
+  }
+
   #save(id: string, job: Job) {
-    atomicWrite(this.recipes.dir, this.#path(id), JSON.stringify(job), 'RECIPE_JOB_STORAGE_FAILED');
+    job.seq = (job.seq ?? 0) + 1;
+    const state = job.recipe && privateDefaults(job.recipe) ? { ...job, recipe: undefined } : job;
+    atomicWrite(this.recipes.dir, this.#path(id), JSON.stringify(state), 'RECIPE_JOB_STORAGE_FAILED');
+    rmSync(this.#steps(id), { force: true });
+  }
+
+  #receipt(id: string, job: Job, dispatchId: string) {
+    return this.#journal.prepare({ sessionId: job.space, jobId: id, actionId: dispatchId },
+      { recipeId: job.recipeId, item: job.done });
+  }
+
+  #interrupt(id: string, job: Job) {
+    if (job.inFlight) {
+      if (job.dispatchId) this.#receipt(id, job, job.dispatchId);
+      job.reason = 'EFFECT_UNKNOWN';
+      if (!job.batch?.idempotent) this.#failure(job, job.batch ? 'RECIPE_ITEM_UNCERTAIN' : 'EFFECT_UNKNOWN', null, 0);
+    }
+    delete job.dispatchId;
+    delete job.inFlight;
+    job.status = 'stopped';
+    this.#save(id, job);
   }
 
   #load(id: string): Job {
@@ -92,13 +150,9 @@ export class RecipeJobs {
     const raw = readStateFile(this.#path(id), 'RECIPE_JOB_STORAGE_FAILED');
     if (!raw) throw new Error('RECIPE_JOB_NOT_FOUND');
     let job: Job;
-    try { job = jobSchema.parse(JSON.parse(raw)); } catch { throw new Error('RECIPE_JOB_STORAGE_FAILED'); }
+    try { job = this.#replay(id, jobSchema.parse(JSON.parse(raw))); } catch { throw new Error('RECIPE_JOB_STORAGE_FAILED'); }
     if (job.status === 'running' || job.status === 'waiting') {
-      // After a restart a dispatched write has an unknown outcome. Never replay it automatically.
-      if (job.inFlight && !job.batch?.idempotent) this.#failure(job, 'RECIPE_ITEM_UNCERTAIN', null, 0);
-      delete job.inFlight;
-      job.status = 'stopped';
-      this.#save(id, job);
+      this.#interrupt(id, job);
     }
     return job;
   }
@@ -122,15 +176,18 @@ export class RecipeJobs {
   }
 
   start(recipe: Recipe, items: Items, options: JobOptions, run: Run, signal?: AbortSignal) {
+    if (!items.length || items.length > (options.batch ? 5000 : 500)) throw new Error('INVALID_RECIPE_ITEMS');
     const id = randomUUID();
     const params = Object.entries(recipe.params ?? {});
     const selected = items.map(item => Object.fromEntries(params.filter(([name]) => Object.hasOwn(item, name))
       .map(([name]) => [name, item[name]!])));
     const job: Job = { ...options, recipeId: recipe.id, total: items.length, status: 'running', done: 0, ok: 0, failed: [], attempts: 0, outcomes: [] };
-    if (params.some(([name, param]) => (param.secret || /password|passwd|contrase|secret|token|api[_-]?key/i.test(name)) &&
-        selected.some(item => Object.hasOwn(item, name)))) {
-      const plaintext = Buffer.from(JSON.stringify(selected));
-      try { job.protectedItems = this.codec().protect(plaintext).toString('base64'); }
+    const includeRecipe = job.recipe && privateDefaults(job.recipe);
+    if (includeRecipe || params.some(([name, param]) =>
+        (param.secret || /password|passwd|contrase|secret|token|api[_-]?key/i.test(name)) &&
+        selected.some(row => Object.hasOwn(row, name)))) {
+      const plaintext = Buffer.from(JSON.stringify(includeRecipe ? { items: selected, recipe: job.recipe } : selected));
+      try { job.protectedItems = recordCodec(this.codec).seal(plaintext, `job:${id}`).toString('base64'); }
       catch { throw new Error('SECRET_NOT_PERSISTABLE'); }
       finally { plaintext.fill(0); }
     } else {
@@ -154,8 +211,16 @@ export class RecipeJobs {
     let items = job.items;
     if (job.protectedItems) {
       try {
-        const plaintext = this.codec().unprotect(Buffer.from(job.protectedItems, 'base64'));
-        try { items = jobItems.parse(JSON.parse(plaintext.toString('utf8'))); }
+        const plaintext = recordCodec(this.codec).unseal(Buffer.from(job.protectedItems, 'base64'), `job:${id}`);
+        try {
+          const data: unknown = JSON.parse(plaintext.toString('utf8'));
+          if (Array.isArray(data)) items = jobItems.parse(data);
+          else {
+            const decoded = z.strictObject({ items: jobItems, recipe: persistedRecipeSchema }).parse(data);
+            items = decoded.items;
+            job.recipe = decoded.recipe;
+          }
+        }
         finally { plaintext.fill(0); }
       } catch {
         throw new Error('RECIPE_JOB_SECRET_UNAVAILABLE');
@@ -204,63 +269,92 @@ export class RecipeJobs {
       throw new Error('RECIPE_JOB_LIMIT');
     this.#save(id, job);
     const notify = new Set<() => void>();
-    const wait = (ms: number) => delay(ms, undefined, { signal }).catch(() => undefined);
-    const settled = Promise.resolve().then(async () => {
-      let tabId: number | undefined;
-      const used = new Set<number>();
-      while (job.done < job.total && !signal?.aborted) {
-        while (job.resumeAt && job.resumeAt > Date.now() && !signal?.aborted) {
-          job.status = 'waiting';
-          this.#save(id, job);
-          for (const wake of notify) wake();
-          await wait(Math.min(job.resumeAt - Date.now(), 900_000));
-        }
-        if (signal?.aborted) break;
-        delete job.resumeAt;
-        delete job.reason;
-        job.status = 'running';
-        const result = await run(job, items[job.done]!, tabId, () => {
-          if (!job.inFlight) {
-            job.inFlight = true;
-            this.#save(id, job);
-          }
-        });
-        tabId = result.tabId;
-        if (tabId !== undefined) used.add(tabId);
-        job.attempts += result.attempts;
-        if (result.ok) {
-          if (job.outcomes) job.outcomes[job.done] = { status: 'ok', error: null, attempts: result.attempts };
-          job.done++;
-          job.ok++;
-        } else if (job.batch && result.rateLimit && !signal?.aborted) {
-          if (result.uncertain && !job.batch.idempotent)
-            this.#failure(job, 'RECIPE_ITEM_UNCERTAIN', result.step ?? null, result.attempts);
-        } else if (result.stop || signal?.aborted) {
-          const originError = originFailure.test(result.error ?? '') ? errorCode(result.error) : undefined;
-          if (originError) job.reason = originError;
-          if (result.uncertain && !job.batch?.idempotent) this.#failure(job, originError ?? 'RECIPE_ITEM_UNCERTAIN', result.step ?? null, result.attempts);
-          job.status = 'stopped';
-        } else {
-          this.#failure(job, result.error ?? 'RECIPE_RUN_FAILED', result.step ?? null, result.attempts);
-          if (job.onError === 'stop' || result.error === 'HANDOVER_REQUIRED') job.status = 'stopped';
-        }
-        if (job.batch && result.rateLimit && !signal?.aborted) {
-          const limits = result.rateLimit.status === 429 || !result.ok ? (job.limits ?? 0) + 1 : 0;
-          job.limits = limits;
-          job.reason = 'RATE_LIMIT';
-          if (job.done < job.total) {
-            const now = Date.now();
-            job.resumeAt = Math.max(now + result.rateLimit.retryAfter * 1000, result.rateLimit.reset * 1000);
-            if (job.resumeAt <= now) job.resumeAt = now + Math.min(900, 60 * 2 ** Math.max(0, limits - 1)) * 1000;
-            if (limits >= 3) job.status = 'stopped';
-          }
-        } else delete job.limits;
-        delete job.inFlight;
-        this.#save(id, job);
-        if (job.status === 'stopped') return;
-        if (job.batch && job.done < job.total && !job.resumeAt && job.batch.paceMs)
-          await wait(Math.round(job.batch.paceMs * (0.9 + Math.random() * 0.2)));
+    let tabId: number | undefined;
+    const used = new Set<number>();
+    let paceUntil = 0;
+    const execute = async ({ check }: Reservation) => {
+      delete job.resumeAt;
+      delete job.reason;
+      job.status = 'running';
+      let action: ReturnType<ReceiptJournal['prepare']> | undefined;
+      const result = await run(job, items[job.done]!, tabId, () => {
+        check();
+        if (job.inFlight) return;
+        const dispatchId = randomUUID();
+        action = this.#receipt(id, job, dispatchId);
+        if (!action.fresh) throw new Error('CONFLICT');
+        action.append('approved');
+        action.append('ready');
+        job.dispatchId = dispatchId;
+        job.inFlight = true;
+        this.#note(id, job);
+        action.append('dispatched');
+      });
+      check();
+      if (action?.fresh) {
+        if (result.uncertain) action.append('effect_unknown');
+        else if (result.ok) action.append('dispatched', true);
+        else action.append('failed');
       }
+      tabId = result.tabId;
+      if (tabId !== undefined) used.add(tabId);
+      job.attempts += result.attempts;
+      if (result.ok) {
+        if (job.outcomes) job.outcomes[job.done] = { status: 'ok', error: null, attempts: result.attempts };
+        job.done++;
+        job.ok++;
+      } else if (job.batch && result.rateLimit && !signal?.aborted) {
+        if (result.uncertain && !job.batch.idempotent)
+          this.#failure(job, 'RECIPE_ITEM_UNCERTAIN', result.step ?? null, result.attempts);
+      } else if (result.stop || signal?.aborted) {
+        const originError = originFailure.test(result.error ?? '') ? errorCode(result.error) : undefined;
+        if (originError) job.reason = originError;
+        else if (/^APPROVAL_(?:DENIED|TIMEOUT)$/.test(result.error ?? '')) job.reason = result.error;
+        if (result.uncertain && !job.batch?.idempotent) this.#failure(job, originError ?? 'RECIPE_ITEM_UNCERTAIN', result.step ?? null, result.attempts);
+        job.status = 'stopped';
+      } else {
+        this.#failure(job, result.error ?? 'RECIPE_RUN_FAILED', result.step ?? null, result.attempts);
+        if (job.onError === 'stop' || result.error === 'HANDOVER_REQUIRED') job.status = 'stopped';
+      }
+      if (job.batch && result.rateLimit && !signal?.aborted) {
+        const limits = result.rateLimit.status === 429 || !result.ok ? (job.limits ?? 0) + 1 : 0;
+        job.limits = limits;
+        job.reason = 'RATE_LIMIT';
+        if (job.done < job.total) {
+          const now = Date.now();
+          job.resumeAt = Math.max(now + result.rateLimit.retryAfter * 1000, result.rateLimit.reset * 1000);
+          if (job.resumeAt <= now) job.resumeAt = now + Math.min(900, 60 * 2 ** Math.max(0, limits - 1)) * 1000;
+          if (limits >= 3) job.status = 'stopped';
+        }
+      } else delete job.limits;
+      delete job.inFlight;
+      delete job.dispatchId;
+      this.#note(id, job);
+      if (job.batch && job.done < job.total && !job.resumeAt && job.batch.paceMs)
+        paceUntil = Date.now() + Math.round(job.batch.paceMs * (0.9 + Math.random() * 0.2));
+    };
+    // A paced batch can outlive the runner's default two-minute deadline.
+    const ctx = { ownerId: job.space, signal, deadline: Date.now() + 2_147_483_647 };
+    const submitted = this.runner.submit(ctx, {
+      next: () => {
+        if (job.status === 'stopped' || job.done === job.total) return { type: 'done', result: job.done };
+        const remaining = (job.resumeAt ?? paceUntil) - Date.now();
+        if (remaining > 0) {
+          if (job.resumeAt && job.status !== 'waiting') {
+            job.status = 'waiting';
+            this.#save(id, job);
+            for (const wake of notify) wake();
+          }
+          return { type: 'wait', waitMs: remaining };
+        }
+        return { type: 'command', execute };
+      },
+    }, {});
+    const settled = this.runner.wait(ctx, submitted.jobId, {
+      afterVersion: Number.MAX_SAFE_INTEGER, waitMs: 2_147_483_647,
+    }).then(snapshot => {
+      if (snapshot.status !== 'done') return this.#interrupt(id, job);
+      if (job.status === 'stopped') return;
       job.status = job.done === job.total ? 'done' : 'stopped';
       if (job.status === 'done') {
         delete job.items;
@@ -270,11 +364,6 @@ export class RecipeJobs {
       // A stopped job keeps its tab: it stays hidden and locked until the job is resumed or the tab is closed.
       // Closing does not hold up the finished job.
       if (job.status === 'done' && used.size) void run.closeTabs?.([...used]).catch(() => undefined);
-    }).catch(() => {
-      if (job.inFlight && !job.batch?.idempotent) this.#failure(job, 'RECIPE_ITEM_UNCERTAIN', null, 0);
-      delete job.inFlight;
-      job.status = 'stopped';
-      this.#save(id, job);
     }).finally(() => {
       if (this.#active.get(id)?.settled === settled) this.#active.delete(id);
       this.#prune();

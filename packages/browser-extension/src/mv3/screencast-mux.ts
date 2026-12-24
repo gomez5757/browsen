@@ -1,10 +1,11 @@
-import { cDbg, fail, mp, nop as ignore, offDebugger, onDebugger, res, send, sendQ, stopTimer, timer, type Target } from './cdp-session.js';
+import { callPage, fail, frameTree, isolatedWorld, mp, nop as ignore, offDebugger, onDebugger, res, send, sendQ, stopTimer, timer, type Target } from './cdp-session.js';
+import { pageScript } from './page-scripts.js';
+import { opaqueVisual } from './redact-sensitive.js';
 
 export interface ScreencastFrame { data: string; sessionId: number; metadata?: { deviceWidth?: number; deviceHeight?: number; timestamp?: number } }
 export interface ScreencastConsumer { id: 'painter' | 'viewer' | 'recorder'; maxWidth: number; maxHeight: number; quality: number; autoAck: boolean; onFrame?: (frame: ScreencastFrame) => void }
 interface Cast {
-  r: Target; cs: Map<string, ScreencastConsumer>; ls: ScreencastConsumer[];
-  fn?: ((frame: ScreencastFrame) => void) | undefined; aa: boolean;
+  r: Target; cs: Map<string, ScreencastConsumer>; aa: boolean;
   ap?: [number, number, number] | undefined; pa?: number | undefined;
   af?: ReturnType<typeof setTimeout> | undefined; op: Promise<void>;
 }
@@ -14,10 +15,37 @@ const active = mp<number, Cast>();
 let listening = false, lastTabId = -1, lastEntry: Cast | undefined;
 
 function sync(e: Cast): void {
-  const ls: ScreencastConsumer[] = [];
-  let aa = false;
-  for (const c of e.cs.values()) { ls.push(c); if (c.autoAck) aa = true; }
-  e.ls = ls; e.aa = aa; e.fn = ls.length === 1 ? ls[0]!.onFrame : undefined;
+  e.aa = [...e.cs.values()].some(c => c.autoAck);
+}
+
+async function recordable(root: Target, stop = false) {
+  const executionContextId = await isolatedWorld(root, (await frameTree(root)).frame.id);
+  return (await callPage<boolean>(root, { executionContextId }, await pageScript('checkRecording'),
+    [{ value: opaqueVisual.source }, { value: stop }])).result?.value === true;
+}
+
+function bounded(e: Cast, consumer: ScreencastConsumer): ScreencastConsumer {
+  const fn: ((frame: ScreencastFrame) => unknown) | undefined = consumer.onFrame;
+  if (!fn) return consumer;
+  let busy = false, pending: ScreencastFrame | undefined;
+  const live = () => e.cs.get(c.id) === c;
+  const c: ScreencastConsumer = { ...consumer, async onFrame(frame) {
+    if (busy) { pending = frame; return; }
+    busy = true;
+    try {
+      if (c.id !== 'recorder' || await recordable(e.r) && live()) {
+        const result = fn(frame);
+        if (result instanceof Promise) await result;
+      }
+    } catch { flushAck(e); }
+    finally {
+      busy = false;
+      const last = pending;
+      pending = undefined;
+      if (last && live()) c.onFrame!(last);
+    }
+  } };
+  return c;
 }
 
 const clearFailsafe = (e: Cast) => { stopTimer(e.af); e.af = undefined; };
@@ -31,23 +59,22 @@ const flushAck = (e: Cast) => {
 function handleEvent(source: Target, method: string, params?: object): void {
   if (method !== 'Page.screencastFrame' || source.sessionId || source.tabId === undefined) return;
   const tabId = source.tabId, e = tabId === lastTabId ? lastEntry : active.get(tabId);
-  if (!e || !e.ls.length) return;
+  if (!e) return;
   lastTabId = tabId; lastEntry = e;
   const frame = params as ScreencastFrame;
-  if (e.aa) {
-    if (e.pa !== undefined) { e.pa = undefined; clearFailsafe(e); }
-    void cDbg().sendCommand(e.r, ACK, { sessionId: frame.sessionId }).catch(ignore);
+  flushAck(e);
+  if (e.aa || !e.cs.size) {
+    void sendQ(e.r, ACK, { sessionId: frame.sessionId });
   } else {
-    if (e.pa !== undefined && e.pa !== frame.sessionId) void cDbg().sendCommand(e.r, ACK, { sessionId: e.pa }).catch(ignore);
     e.pa = frame.sessionId; clearFailsafe(e);
     e.af = timer(() => { e.af = undefined; if (active.get(tabId) === e) flushAck(e); }, 280);
   }
-  if (e.fn) { try { e.fn(frame); } catch {} return; }
-  for (let i = 0; i < e.ls.length; i++) { const fn = e.ls[i]!.onFrame; if (fn) try { fn(frame); } catch {} }
+  for (const c of e.cs.values()) c.onFrame?.(frame);
 }
 
 function removeEntry(tabId: number, e: Cast): void {
-  clearFailsafe(e);
+  flushAck(e);
+  e.cs.clear();
   if (lastTabId === tabId) { lastTabId = -1; lastEntry = undefined; }
   active.delete(tabId);
   if (listening && !active.size) { listening = false; offDebugger(handleEvent); }
@@ -55,7 +82,7 @@ function removeEntry(tabId: number, e: Cast): void {
 
 async function applyParams(e: Cast, force = false): Promise<void> {
   if (!e.cs.size) {
-    clearFailsafe(e);
+    flushAck(e);
     if (e.ap) { e.ap = undefined; e.pa = undefined; await sendQ(e.r, STOP); }
     return;
   }
@@ -67,10 +94,10 @@ async function applyParams(e: Cast, force = false): Promise<void> {
   }
   const cur = e.ap;
   if (!force && cur && cur[0] === maxWidth && cur[1] === maxHeight && cur[2] === quality) { if (e.aa) flushAck(e); return; }
-  if (cur || force) { clearFailsafe(e); await sendQ(e.r, STOP); e.pa = undefined; }
+  if (cur || force) { flushAck(e); await sendQ(e.r, STOP); flushAck(e); }
   const p = { format: 'jpeg', quality, maxWidth, maxHeight };
   await send(e.r, START, p).catch(async err => {
-    if (!/already active/i.test(String(err))) throw err;
+    if (!/already active/i.test(err as string)) throw err;
     await sendQ(e.r, STOP);
     await send(e.r, START, p);
   });
@@ -81,13 +108,17 @@ const enqueue = (e: Cast, work: () => Promise<void>) => { const run = e.op.catch
 
 export async function acquireScreencast(root: Target, consumer: ScreencastConsumer): Promise<() => Promise<void>> {
   const tabId = root.tabId ?? fail('MISSING_TAB_ID');
+  const recording = consumer.id === 'recorder';
+  if (recording) await recordable(root).catch(ignore);
   if (!listening) { listening = true; onDebugger(handleEvent); }
   let e = active.get(tabId);
-  if (!e) active.set(tabId, e = { r: root, cs: mp(), ls: [], aa: false, op: res() });
+  if (!e) active.set(tabId, e = { r: root, cs: mp(), aa: false, op: res() });
+  consumer = bounded(e, consumer);
   e.cs.set(consumer.id, consumer); sync(e);
   try { await enqueue(e, () => applyParams(e!)); } catch (err) {
-    e.cs.delete(consumer.id); sync(e);
+    if (e.cs.get(consumer.id) === consumer) { e.cs.delete(consumer.id); sync(e); }
     if (!e.cs.size) removeEntry(tabId, e);
+    if (recording) await recordable(root, true).catch(ignore);
     throw err;
   }
   let released = false;
@@ -95,10 +126,11 @@ export async function acquireScreencast(root: Target, consumer: ScreencastConsum
     if (released) return;
     released = true;
     const cur = active.get(tabId);
-    if (!cur) return;
-    if (cur.cs.get(consumer.id) === consumer) { cur.cs.delete(consumer.id); sync(cur); }
+    if (!cur || cur.cs.get(consumer.id) !== consumer) return;
+    cur.cs.delete(consumer.id); sync(cur);
     await enqueue(cur, () => applyParams(cur)).catch(ignore);
     if (!cur.cs.size && active.get(tabId) === cur) removeEntry(tabId, cur);
+    if (recording) await recordable(root, true).catch(ignore);
   };
 }
 

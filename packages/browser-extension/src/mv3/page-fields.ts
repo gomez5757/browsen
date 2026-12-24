@@ -12,23 +12,23 @@ export async function extractFields(s: TabSession, selectors: Selector[]): Promi
   const labels = selectors.map(sel => 'label' in sel ? sel.label : null);
   const refs = selectors.map(sel => { if ('ref' in sel) try { return lookupRef(s.tabId, sel.ref); } catch {} });
   const results: Candidate[] = selectors.map(() => null), readable: typeof frames = [];
-  const inFrame = (ref: (typeof refs)[number], fk: string, id: string) => !!ref && ref.frameKey === fk && (ref.frameId ?? main.id) === id;
+  const inFrame = (ref: (typeof refs)[number], fk: string, id: string) => !!ref && ref.fk === fk && (ref.frameId ?? main.id) === id;
   let skipped = false;
   const readerFn = pageFunction(await pageScript(6), '6', secretNameSource());
   for (const e of frames) {
-    const { frame, frameKey } = e;
+    const { frame, fk } = e;
     if (frame !== main && (mainOrigin === 'null' || (frame.securityOrigin !== undefined && frame.securityOrigin !== mainOrigin))) {
       skipped = true;
-      refs.forEach((r, i) => { if (inFrame(r, frameKey, frame.id)) results[i] = 1; });
+      refs.forEach((r, i) => { if (inFrame(r, fk, frame.id)) results[i] = 1; });
     } else readable.push(e);
   }
-  const perFrame = await all(readable.map(async ({ frame, target, frameKey }) => {
+  const perFrame = await all(readable.map(async ({ frame, target, fk }) => {
     s.check();
     const objectGroup = 'browsen-fields-' + frame.id;
     let hasGroup = false;
     try {
       const ctx = await isolatedWorld(target, frame.id, 'browsen-data');
-      const matching = refs.map((r, i) => [r, i] as const).filter(([r]) => inFrame(r, frameKey, frame.id) && !(r!.loaderId && r!.loaderId !== frame.loaderId));
+      const matching = refs.map((r, i) => [r, i] as const).filter(([r]) => inFrame(r, fk, frame.id) && !(r!.loaderId && r!.loaderId !== frame.loaderId));
       const resolved = matching.length ? await all(matching.map(async ([r, i]) => [i, await quiet(domObject(target, r!.backendNodeId, ctx, objectGroup))] as const)) : [];
       const indexes: number[] = [], objects: string[] = [];
       for (const [i, oid] of resolved) if (oid) { indexes.push(i); objects.push(oid); }

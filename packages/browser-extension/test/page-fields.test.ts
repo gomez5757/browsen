@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import * as cdp from '../src/mv3/cdp-session.js';
 import * as tree from '../src/mv3/page-tree.js';
 import { extractFields } from '../src/mv3/page-fields.js';
-import { readFields } from '../src/page/fields.js';
+import { toolOp } from '../src/page/tool-op.js';
 import { secretNameSource } from '../src/mv3/redact-sensitive.js';
 
 class FixtureElement {
@@ -71,10 +71,14 @@ function fixture(shadow = false) {
   const sibling = new FixtureElement('SPAN', 'EUR');
   const duplicate = new FixtureElement('P', 'Cód. Postal: 28001');
   const hidden = new FixtureElement('P', 'Oculto: 1', { hidden: '' });
+  const line = new FixtureElement('P', 'NIF: 12345678Z · Correo: ana@ejemplo.es · Contraseña: abc123 · Turno: mañana · tarde');
+  const menu = new FixtureElement('NAV');
+  menu.append(new FixtureElement('A', 'Correo web'), new FixtureElement('A', 'Pedido'), new FixtureElement('A', 'Muro'));
+  const mail = new FixtureInput('email', '');
   const root = new FixtureElement('BODY');
   root.append(new FixtureLabel('Número de factura', invoice), invoice, new FixtureLabel('Acceso', password), password,
     ariaLabel, ariaValue, definitionList, new FixtureTable([labels, data]), new FixtureTable([rowHeader]),
-    inline, split, sibling, duplicate, hidden);
+    inline, split, sibling, duplicate, hidden, line, menu, new FixtureLabel('Correo web', mail), mail);
   const elements: FixtureElement[] = [];
   const collect = (el: FixtureElement) => { elements.push(el); el.children.forEach(collect); };
   collect(root);
@@ -112,7 +116,7 @@ function fixture(shadow = false) {
     self: { origin: 'https://test.example' }, invoice, password, sibling, account, cuentaIban, ibanCuenta, bancaria, secretIban,
   });
   const evaluate = (args: string) => runInContext(
-    '(' + cdp.pageFunction(readFields, secretNameSource()) + ')(' + args + ')', context,
+    '(' + cdp.pageFunction(toolOp, '6', secretNameSource()) + ')(' + args + ')', context,
   );
   return { evaluate };
 }
@@ -126,6 +130,8 @@ it('looks up visible forms, definitions, row and column headers, inline text and
     'F-123', '5-3-26', '16,00', '2', '9,00', 'EUR', false, null, 'F-123', 0, 'EUR', null,
   ]);
   expect(evaluate('null,["Cód. Postal: 01001"],[]')).toEqual([null]);
+  // Found by the tester on 2026-12-24: several fields on one line came back as one value, or not at all.
+  expect(evaluate('null,["nif","correo","contraseña"],[]')).toEqual(['12345678Z', 'ana@ejemplo.es', null]);
   // Found by the final tester on 2026-12-17: a ref withheld for its secret name looked empty (MISSING); 0 tells them apart.
   expect(evaluate('null,[null,null],[0,1],account,invoice')).toEqual([0, 'F-123']);
   // Found by the final tester on 2026-12-17: "Cuenta IBAN" was withheld while "Bank account IBAN" was read.
@@ -133,6 +139,8 @@ it('looks up visible forms, definitions, row and column headers, inline text and
     .toEqual(['ES7921000813610123456789', 'ES7921000813610123456789', 0]);
   // Found by the final tester on 2026-12-17: a ref to a password field labelled "Cuenta IBAN" gave no value and no error.
   expect(evaluate('null,[null],[0],secretIban')).toEqual([0]);
+  // Found by the tester on 2026-12-24: a menu link gave the next link as the value of the empty field of the same name.
+  expect(evaluate('null,["Correo web","Pedido"],[]')).toEqual([null, null]);
   expect(evaluate('"https://other.example",["moneda"],[]')).toEqual([null]);
 });
 
@@ -149,10 +157,10 @@ it('evaluates once per eligible frame and marks matches across frames as ambiguo
   const origin = 'https://test.example';
   const session: cdp.TabSession = {
     tabId: 7, root: target, target: () => target, children: new Map(), check: () => {},
-    remaining: () => Infinity, inflight: new Map(), networkTracked: false, loading: false,
+    left: () => Infinity, reqs: new Map(), netOn: false, loading: false,
   };
   vi.spyOn(cdp, 'listTabFrames').mockResolvedValue(['main', 'child', 'foreign'].map(id => ({
-    frame: { id, url: origin, securityOrigin: id === 'foreign' ? 'https://other.example' : origin }, target, frameKey: '',
+    frame: { id, url: origin, securityOrigin: id === 'foreign' ? 'https://other.example' : origin }, target, fk: '',
   })));
   vi.spyOn(cdp, 'isolatedWorld').mockResolvedValueOnce(1).mockResolvedValueOnce(2);
   const evaluate = vi.spyOn(cdp, 'callPage').mockResolvedValueOnce({ result: { value: ['x', null] } })
@@ -169,12 +177,12 @@ it('marks refs into a frame from another origin, and labels found nowhere else, 
   const origin = 'https://test.example';
   const session: cdp.TabSession = {
     tabId: 7, root: target, target: () => target, children: new Map(), check: () => {},
-    remaining: () => Infinity, inflight: new Map(), networkTracked: false, loading: false,
+    left: () => Infinity, reqs: new Map(), netOn: false, loading: false,
   };
   vi.spyOn(cdp, 'listTabFrames').mockResolvedValue(['main', 'foreign'].map(id => ({
-    frame: { id, url: origin, securityOrigin: id === 'foreign' ? 'https://bank.example' : origin }, target, frameKey: '',
+    frame: { id, url: origin, securityOrigin: id === 'foreign' ? 'https://bank.example' : origin }, target, fk: '',
   })));
-  vi.spyOn(tree, 'lookupRef').mockReturnValue({ frameKey: '', frameId: 'foreign', backendNodeId: 16 });
+  vi.spyOn(tree, 'lookupRef').mockReturnValue({ fk: '', frameId: 'foreign', backendNodeId: 16 });
   vi.spyOn(cdp, 'isolatedWorld').mockResolvedValue(1);
   const evaluate = vi.spyOn(cdp, 'callPage').mockResolvedValue({ result: { value: [null, 'Ana', null] } });
   await expect(extractFields(session, [{ ref: 'e16' }, { label: 'Titular' }, { label: 'IBAN principal' }]))

@@ -14,6 +14,8 @@ it.each<TestCase>([
   ['amount', '-12,00 EUR', { amount: -12, currency: 'EUR' }],
   ['amount', '€ 1 234,56', { amount: 1234.56, currency: 'EUR' }],
   ['integer', '-12', -12],
+  ['integer', '1.000', 1000],
+  ['integer', '1 234 567', 1234567],
   // Ministerio del Interior DNI example, with the same algorithm applied to X/Y/Z.
   ['nif', '12.345.678-z', '12345678Z'],
   ['nie', 'X1234567L', 'X1234567L'],
@@ -62,7 +64,7 @@ it('omits empty optional fields and keeps raw candidates only on validation fail
     // Identifiers that pass their check are returned; a failed one stays masked.
     values: { amount: 42, id: '12345678Z' },
     errors: { required: 'MISSING', duplicate: 'AMBIGUOUS', account: 'INVALID_FORMAT', date: 'INVALID_FORMAT' },
-    raw: { account: '[REDACTED]', date: 'ayer' },
+    raw: { account: '[REDACTED]', date: 'ayer' }, notFound: ['optional'],
   });
 });
 
@@ -75,7 +77,7 @@ it('explains a field withheld for its sensitive label instead of dropping it sil
     nota: { label: 'Nota', type: 'text' as const },
   };
   expect(formatFields(fields, [null, null, null, '', null])).toEqual({ values: {},
-    errors: { cuenta: 'SENSITIVE_LABEL', clave: 'SENSITIVE_LABEL', iban: 'SENSITIVE_LABEL' } });
+    errors: { cuenta: 'SENSITIVE_LABEL', clave: 'SENSITIVE_LABEL', iban: 'SENSITIVE_LABEL' }, notFound: ['nif', 'nota'] });
 });
 
 it('reports SENSITIVE_LABEL for a ref the page withheld, even when not required', () => {

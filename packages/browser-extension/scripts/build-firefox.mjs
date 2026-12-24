@@ -18,9 +18,16 @@ function firefoxPopup(minVersion, maxVersion) {
   const permissionError = new Error('Permission changed');
   const tabError = new Error('Tab unavailable');
 
-  const selectedTab = async () => (await browser.tabs.query({ active: true, lastFocusedWindow: true }))[0];
+  // activeTab grants access on click, but does not establish ownership.
+  const selectedTab = async () => {
+    const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
+    if (!tab || tab.incognito || !Number.isInteger(tab.groupId) || tab.groupId < 0) return;
+    const { agentSpaces } = await browser.storage?.session?.get('agentSpaces') ?? {};
+    if (Array.isArray(agentSpaces?.tabs) && agentSpaces.tabs.includes(tab.id) &&
+        Array.isArray(agentSpaces.groups) && agentSpaces.groups.includes(tab.groupId)) return tab;
+  };
 
-  function sendStructure(snapshot) {
+  function sendStructure(snapshot, tab) {
     return new Promise((resolve, reject) => {
       const port = browser.runtime.connectNative('com.browsen.native_host');
       const timer = setTimeout(() => finish(new Error('Native messaging timed out')), 5000);
@@ -47,6 +54,8 @@ function firefoxPopup(minVersion, maxVersion) {
             }
             negotiating = true;
             if (!await browser.permissions.contains(consent)) throw permissionError;
+            const current = await selectedTab();
+            if (current?.id !== tab.id || current.url !== tab.url) throw tabError;
             if (finished) return;
             sent = true;
             port.postMessage({ type: 'extension:firefox-structure', snapshot });
@@ -84,7 +93,7 @@ function firefoxPopup(minVersion, maxVersion) {
       const current = await selectedTab();
       if (!capture?.result || current?.id !== tab.id || current.url !== tab.url || current.incognito) throw tabError;
       if (!await browser.permissions.contains(consent)) throw permissionError;
-      await sendStructure(capture.result);
+      await sendStructure(capture.result, tab);
       status.textContent = tr('firefoxDelivered', 'The app on your computer received the summary.');
     } catch (error) {
       status.textContent = error === permissionError

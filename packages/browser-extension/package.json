@@ -1,6 +1,6 @@
 {
   "name": "@browsen/browser-extension",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "type": "module",
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/gomez5757/browsen.git" },
@@ -11,6 +11,6 @@
     "build": "npm run build:chrome && npm run build:firefox",
     "typecheck": "tsc -p tsconfig.json"
   },
-  "dependencies": { "@browsen/core-protocol": "^0.2.0" },
+  "dependencies": { "@browsen/core-protocol": "^0.3.0" },
   "devDependencies": { "@types/chrome": "^0.1.0", "rolldown": "^1.3.4", "typescript": "~5.9.3" }
 }

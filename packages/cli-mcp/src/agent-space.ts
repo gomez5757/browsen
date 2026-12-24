@@ -1,12 +1,12 @@
 import { closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { bridgeRoot } from './bridge-lifecycle.js';
 import { join } from 'node:path';
 
 export const BASE_SPACE = 'agente';
 const MAX_SLOTS = 50;
 
 function defaultDir(): string {
-  return process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'Browsen', 'spaces') : join(tmpdir(), 'browsen-spaces');
+  return join(bridgeRoot(), 'spaces');
 }
 
 function alive(pid: number): boolean {
@@ -29,7 +29,7 @@ function owner(file: string): number | undefined {
 
 // One lock file per slot holds the owner's process id; a slot whose owner is gone is free again.
 function claim(dir: string): string {
-  try { mkdirSync(dir, { recursive: true }); } catch { return BASE_SPACE; }
+  try { mkdirSync(dir, { recursive: true, mode: 0o700 }); } catch { return BASE_SPACE; }
   for (let slot = 1; slot <= MAX_SLOTS; slot++) {
     const file = join(dir, `${slot}.lock`);
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -51,11 +51,16 @@ function claim(dir: string): string {
 }
 
 /**
- * Each MCP process (one per agent session) gets its own default space, so agents working at the same time never
- * share tabs: the first is "agente", a second one "agente 2". The slot is claimed on first use, not at start-up,
+ * These slots only provide friendly display names. The daemon owns isolation even if claiming a slot fails.
+ * The slot is claimed on first use, not at start-up,
  * so idle sessions take none, and it is freed when the process exits.
  */
 export function sessionSpace(dir = defaultDir()): () => string {
   let name: string | undefined;
   return () => (name ??= claim(dir));
 }
+
+export const ownershipHandshake = {
+  minVersion: 3, maxVersion: 3, capabilities: { features: ['ownership-v1'], security: [] },
+  requiredFeatures: ['ownership-v1'],
+};

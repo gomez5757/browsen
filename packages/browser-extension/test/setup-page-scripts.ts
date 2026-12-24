@@ -15,6 +15,7 @@ vi.mock('../src/mv3/permission-rules.js', async () => {
     sensitiveChange: new RegExp(raw.sensitiveChange, 'u'),
     permanentDelete: new RegExp(raw.permanentDelete, 'u'),
     oauthTool: new RegExp(raw.oauthTool),
+    actionUrl: new RegExp(raw.actionUrl, 'u'),
   };
   return {
     compilePermissionRules: () => compiled,

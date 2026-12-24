@@ -1,9 +1,9 @@
 {
   "permissionSite24h": {
-    "message": "在此網站允許 24 小時"
+    "message": "在此網站允許所有操作 24 小時，包括付款"
   },
   "permissionSiteAlways": {
-    "message": "一律在此網站允許"
+    "message": "一律在此網站允許所有操作，包括付款"
   },
   "permissionSites": {
     "message": "已獲授權的網站"
@@ -121,6 +121,15 @@
   "permissionAction_check": {
     "message": "變更核取方塊"
   },
+  "permissionAction_type": {
+    "message": "輸入文字"
+  },
+  "permissionAction_mouse": {
+    "message": "使用滑鼠"
+  },
+  "setShortcut": {
+    "message": "設定快速鍵"
+  },
   "permissionAction_press": {
     "message": "按下按鍵"
   },
@@ -129,6 +138,9 @@
   },
   "permissionAction_upload": {
     "message": "上傳檔案"
+  },
+  "permissionAction_uploads": {
+    "message": "上傳多個檔案"
   },
   "permissionAction_download": {
     "message": "下載"
@@ -194,7 +206,7 @@
     "message": "操作後"
   },
   "logUnavailable": {
-    "message": "無法開啟日誌。"
+    "message": "無法開啟日誌。請在 Browsen 選單中確認已連線，然後重新整理。"
   },
   "languageTag": {
     "message": "zh-TW"
@@ -202,14 +214,17 @@
   "cmdPanicStop": {
     "message": "立即停止"
   },
+  "statusWaiting": {
+    "message": "代理程式正在等您回覆"
+  },
+  "statusOwn": {
+    "message": "代理程式正在使用此分頁"
+  },
   "statusIdle": {
     "message": "此分頁沒有工作階段"
   },
   "statusDisconnected": {
     "message": "Browsen 已中斷連線"
-  },
-  "shortcutUnassigned": {
-    "message": "未設定快速鍵"
   },
   "statusUnavailable": {
     "message": "無法查看狀態"
@@ -321,15 +336,158 @@
     "message": "還原已儲存的工作階段"
   },
   "viewerAccessLabel": {
-    "message": "Live viewer"
+    "message": "即時檢視器"
   },
   "viewerAccess_off": {
-    "message": "Off"
+    "message": "關閉"
   },
   "viewerAccess_agent": {
-    "message": "Agent tabs only"
+    "message": "僅代理程式的分頁"
   },
   "viewerAccess_all": {
-    "message": "All tabs"
+    "message": "所有分頁"
+  },
+  "statusShared": {
+    "message": "此分頁已與代理程式共用"
+  },
+  "statusActive": {
+    "message": "已連線 · 正在背景工作"
+  },
+  "shareTab": {
+    "message": "與代理程式共用此分頁"
+  },
+  "unshareTab": {
+    "message": "停止共用此分頁"
+  },
+  "permissionNoAskWarning": {
+    "message": "注意：代理程式可以不經詢問直接操作。"
+  },
+  "logFailed": {
+    "message": "未完成"
+  },
+  "logDenied": {
+    "message": "權限遭拒"
+  },
+  "pairTitle": {
+    "message": "Pair this profile with Browsen"
+  },
+  "pairChallenge": {
+    "message": "Code from browsen setup"
+  },
+  "pairConfirm": {
+    "message": "Confirm and show local code"
+  },
+  "pairInvalid": {
+    "message": "That code is not valid. Copy the whole code shown in the terminal."
+  },
+  "updatePending": {
+    "message": "Browsen 已更新。請在擴充功能頁面重新載入以使用新版本。"
+  },
+  "logTimeout": {
+    "message": "逾時"
+  },
+  "logStopped": {
+    "message": "已停止"
+  },
+  "logDialog": {
+    "message": "頁面顯示了對話方塊"
+  },
+  "logNotFound": {
+    "message": "找不到元素"
+  },
+  "logRange": {
+    "message": "僅保留最近 90 天。"
+  },
+  "logMissed": {
+    "message": "未執行：到時間時 Browsen 未執行"
+  },
+  "logDisconnected": {
+    "message": "瀏覽器未連線"
+  },
+  "logTabCut": {
+    "message": "已從瀏覽器中斷對分頁的控制"
+  },
+  "logNotOwned": {
+    "message": "該分頁已不再屬於代理"
+  },
+  "permissionSiteUntil": {
+    "message": "至 $one$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "goToTab": {
+    "message": "前往分頁"
+  },
+  "permissionHelpRead": {
+    "message": "讀取您分享的分頁，不開啟也不變更任何內容。"
+  },
+  "permissionHelpAll": {
+    "message": "每次變更頁面之前都會詢問。"
+  },
+  "permissionHelpSites": {
+    "message": "在已授權的網站上，僅在永久刪除或變更存取權前詢問。"
+  },
+  "permissionHelp": {
+    "message": "在傳送、付款、刪除或發布之前詢問。"
+  },
+  "viewerHelp": {
+    "message": "可在其他應用程式中查看並操作代理的分頁。"
+  },
+  "viewerHelpAll": {
+    "message": "可在其他應用程式中查看並操作你的所有分頁，而不只是代理的分頁。"
+  },
+  "pairHelp": {
+    "message": "貼上 browsen setup 在終端機中顯示的代碼。只需操作一次。"
+  },
+  "disconnectedHelp": {
+    "message": "開啟您的代理應用程式（例如 Claude 或 Codex），並從中使用 Browsen。"
+  },
+  "pairNext": {
+    "message": "返回終端機，重新執行 browsen setup 指令，並加上：--resume --code"
+  },
+  "statusTaken": {
+    "message": "代理程式不再使用此分頁。分享即可交還。"
+  },
+  "logSearch": {
+    "message": "依網站或操作搜尋"
+  },
+  "logOlder": {
+    "message": "查看更早的記錄"
+  },
+  "logFilterAll": {
+    "message": "全部"
+  },
+  "logFilterDelicate": {
+    "message": "敏感操作"
+  },
+  "logFilterFailed": {
+    "message": "失敗"
+  },
+  "logNoMatch": {
+    "message": "沒有符合的記錄。"
+  },
+  "logByYou": {
+    "message": "由你允許"
+  },
+  "logBySite": {
+    "message": "依據網站權限"
+  },
+  "logByLevel": {
+    "message": "依你的層級未詢問"
+  },
+  "logBySchedule": {
+    "message": "你核准的排程工作"
+  },
+  "moreSettings": {
+    "message": "更多設定"
+  },
+  "copy": {
+    "message": "複製"
+  },
+  "copied": {
+    "message": "已複製。"
   }
 }

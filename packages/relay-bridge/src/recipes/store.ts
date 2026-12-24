@@ -1,8 +1,12 @@
+import { createSecretCodec, type SecretCodec } from '../security/codec.js';
+import type { SecretCodec as LegacyCodec } from '../security/dpapi.js';
 import { randomUUID } from 'node:crypto';
-import { link, mkdir, open, readdir, rename, unlink } from 'node:fs/promises';
+import { access, link, mkdir, open, readdir, rename, unlink } from 'node:fs/promises';
 import { homedir, platform } from 'node:os';
 import { join, resolve } from 'node:path';
+import { EvalStepSchema } from '@browsen/core-protocol';
 import { z } from 'zod';
+import { RELATIVE_DATE_HELP, relativeDates, unknownDate } from './relative-dates.js';
 import { readVerifiedFile, VerifiedFileError } from '../io/verified-file.js';
 import { RecordedRecipeSchema, type RecordedRecipeDraft } from './recorder.js';
 
@@ -24,12 +28,12 @@ const paramSchema = z.strictObject({
 const paramsSchema = z.preprocess(
   (params: Record<string, z.input<typeof paramSchema>>) =>
     params && typeof params === 'object' && !Array.isArray(params) ? Object.entries(params) : null,
-  z.array(z.tuple([z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]{0,39}$/), paramSchema])),
+  z.array(z.tuple([z.string().regex(/^[\p{L}_][\p{L}\d_]{0,39}$/u), paramSchema])),
 ).transform(entries => Object.fromEntries(entries));
 
 const stepSchema = z.looseObject({
   do: z.enum(['tree', 'click', 'fill', 'select', 'choose', 'check', 'press', 'read', 'wait', 'goto',
-    'back', 'forward', 'reload', 'scroll', 'hover', 'download', 'drag', 'pdf']),
+    'back', 'forward', 'reload', 'scroll', 'hover', 'download', 'drag', 'pdf', 'eval']),
 });
 export const expectSchema = z.strictObject({
   text: z.string().trim().min(1).max(500).optional(),
@@ -59,7 +63,7 @@ function validUpdatedStep(step: z.output<typeof stepSchema>): boolean {
     case 'press': return typeof step.key === 'string' && !!step.key.trim();
     case 'drag': return recordedFindSchema.safeParse(step.toFind).success;
     case 'check': return step.checked === undefined || typeof step.checked === 'boolean' ||
-      typeof step.checked === 'string' && /^\{\{\w+\}\}$/.test(step.checked);
+      typeof step.checked === 'string' && /^\{\{[\p{L}\d_]+\}\}$/u.test(step.checked);
     case 'wait': return typeof step.ms === 'number' || step.idle === true || step.load === true ||
       [step.text, step.gone, step.urlContains].some(field => typeof field === 'string' && field.trim()) || find !== undefined;
     default: return true;
@@ -113,6 +117,7 @@ function validate(recipe: unknown): StoredRecipe {
   }
   const { url, steps } = parsed.data;
   for (const [index, step] of steps.entries()) {
+    if (step.do === 'eval' && !EvalStepSchema.safeParse(step).success) throw invalid('invalid eval step');
     if (Object.hasOwn(step, 'ref') || Object.hasOwn(step, 'toRef')) {
       throw invalid(`steps.${index} must use find instead of a document ref`);
     }
@@ -139,13 +144,21 @@ export const safeUrlValue = /^(?!\.{1,2}$)[A-Za-z0-9_.~-]{1,128}$/;
 
 export function inlineRecipe(input: unknown, id: string): Recipe {
   const parsed = inlineSchema.safeParse(input);
-  if (!parsed.success) throw new Error('RECIPE_INVALID');
-  const params = new Set<string>();
-  substitute(parsed.data, value => {
-    for (const match of value.matchAll(parameterPattern)) params.add(match[1]!);
+  if (!parsed.success) {
+    const { path, message } = parsed.error.issues[0]!;
+    throw invalid(`${path.join('.')}: ${message}`);
+  }
+  return validate({ ...parsed.data, id, params: usedParams(parsed.data) });
+}
+
+/** The parameters the recipe mentions, with what is already known about each one. */
+export function usedParams({ url, steps, expect, params = {} }: Pick<Recipe, 'url' | 'steps' | 'expect' | 'params'>): NonNullable<Recipe['params']> {
+  const names = new Set<string>();
+  substitute({ url, steps, expect }, value => {
+    for (const match of value.matchAll(parameterPattern)) names.add(match[1]!);
     return value;
   });
-  return validate({ ...parsed.data, id, params: Object.fromEntries([...params].map(name => [name, { type: 'string' }])) });
+  return Object.fromEntries([...names].map(name => [name, Object.hasOwn(params, name) ? params[name]! : { type: 'string' as const }]));
 }
 
 export function recipeOrigin(recipe: Recipe): string {
@@ -196,10 +209,25 @@ function isMissing(error: unknown): boolean {
   return error instanceof Error && 'code' in error && error.code === 'ENOENT';
 }
 
+export type RecipeCodec = SecretCodec | (() => SecretCodec | LegacyCodec);
+
+export function recordCodec(source: RecipeCodec): SecretCodec {
+  const codec = typeof source === 'function' ? source() : source;
+  return 'seal' in codec ? codec : {
+    seal: value => codec.protect(value),
+    unseal: value => codec.unprotect(value),
+  };
+}
+
+export function privateDefaults(recipe: Recipe) {
+  return Object.entries(recipe.params ?? {}).some(([name, p]) => p.default !== undefined &&
+    (p.secret || /password|passwd|contrase|secret|token|api[_-]?key/i.test(name)));
+}
+
 export class RecipeStore {
   readonly dir: string;
 
-  constructor(dir?: string) {
+  constructor(dir?: string, readonly codec: SecretCodec = createSecretCodec()) {
     this.dir = resolve(dir ?? process.env.BROWSEN_RECIPES_DIR ?? join(homedir(), '.browsen', 'recipes'));
   }
 
@@ -220,11 +248,15 @@ export class RecipeStore {
           secret: param.secret ?? false,
           description: param.description,
         }));
-        return { id, description: recipe.description, params };
+        return { id, description: recipe.description, origin: recipeOrigin(recipe), params };
       } catch (error) {
         return { id, error: error instanceof Error ? error.message : 'RECIPE_INVALID: cannot read recipe' };
       }
     }));
+  }
+
+  async has(id: string): Promise<boolean> {
+    return access(join(this.dir, `${id}.json`)).then(() => true, () => false);
   }
 
   async load(id: string): Promise<Recipe> {
@@ -232,7 +264,13 @@ export class RecipeStore {
     const path = join(this.dir, `${id}.json`);
     let data: string;
     try {
-      data = (await readVerifiedFile(path, maxRecipeBytes)).toString('utf8');
+      const bytes = await readVerifiedFile(path, maxRecipeBytes + 4096);
+      if (bytes.subarray(0, 5).toString() === 'BRRC1') {
+        const clear = this.codec.unseal(bytes.subarray(5), `recipe:${id}`);
+        try { data = clear.toString('utf8'); }
+        finally { clear.fill(0); }
+      } else data = bytes.toString('utf8');
+      if (Buffer.byteLength(data) > maxRecipeBytes) throw new VerifiedFileError('TOO_LARGE');
     } catch (error) {
       if (isMissing(error)) throw new Error('RECIPE_NOT_FOUND');
       if (error instanceof VerifiedFileError) {
@@ -261,7 +299,9 @@ export class RecipeStore {
     const secrets: string[] = [];
     for (const [name, param] of Object.entries(valid.params ?? {})) {
       const supplied = Object.hasOwn(values, name) ? values[name] : undefined;
-      const value = supplied === undefined ? param.default : supplied;
+      let value = supplied === undefined ? param.default : supplied;
+      // 5 and "5" are the same quantity.
+      if (param.type === 'string' && typeof value === 'number') value = String(value);
       if (value === undefined) {
         if (param.required) throw new Error(`RECIPE_PARAM_MISSING: ${name}`);
         params.set(name, '');
@@ -270,7 +310,8 @@ export class RecipeStore {
       if (typeof value !== param.type || (typeof value === 'number' && !Number.isFinite(value))) {
         throw new Error(`RECIPE_PARAM_INVALID: ${name}`);
       }
-      const text = String(value);
+      const text = param.secret ? String(value) : relativeDates(String(value));
+      if (!param.secret && unknownDate(text)) throw new Error(`RECIPE_PARAM_INVALID: ${name}: unknown date; ${RELATIVE_DATE_HELP}`);
       params.set(name, text);
       if (param.secret) secrets.push(text);
     }
@@ -303,6 +344,9 @@ export class RecipeStore {
       }
       return { ...step, do: action };
     });
+    for (const step of steps) {
+      if (step.do === 'eval' && !EvalStepSchema.safeParse(step).success) throw invalid('invalid eval step');
+    }
     checkGotoOrigins(steps, origin);
     const expect = valid.expect && expectSchema.parse(Object.fromEntries(
       Object.entries(valid.expect).flatMap(([key, value]) => value === undefined ? [] : [[key, replace(value)]])));
@@ -328,14 +372,19 @@ export class RecipeStore {
 
   async save(recipe: Recipe, createOnly = false): Promise<void> {
     const valid = validate(recipe);
-    const data = JSON.stringify(valid, null, 2);
+    let data = Buffer.from(JSON.stringify(valid, null, 2));
     if (Buffer.byteLength(data) > maxRecipeBytes) throw invalid('recipe file exceeds the size limit');
+    if (privateDefaults(valid)) {
+      const clear = data;
+      try { data = Buffer.concat([Buffer.from('BRRC1'), this.codec.seal(clear, `recipe:${valid.id}`)]); }
+      finally { clear.fill(0); }
+    }
     await mkdir(this.dir, { recursive: true, mode: 0o700 });
     const temporary = join(this.dir, `.${valid.id}.${randomUUID()}.tmp`);
     const file = await open(temporary, 'wx', 0o600);
     try {
       try {
-        await file.writeFile(data, 'utf8');
+        await file.writeFile(data);
       } finally {
         await file.close();
       }

@@ -1,44 +1,80 @@
-import { blockedSiteOrigin, isId as validId, MIN_PROTOCOL_VERSION, parseHandshakeResponse, parseHostSitePolicy, parseSitePolicy, PROTOCOL_VERSION } from './protocol.js';
+import { BLANK, E_CLOSED, E_SITE, gateFrames, errMsg, E_AUTH, isHandedOver, race, sleep } from './cdp-session.js';
+import { onModeChange } from './permissions.js';
+import type { PanicAck } from './protocol.js';
+import { checkDocument, clearSharedTabs, committed, enforceOwnership, isSharedTab, ownership, owns, revoke, revokeAll, sharedOrigin, sharedTabsSnapshot, shareTab, showPrevious, unshareTab } from './ownership.js';
+import { isWeb, blockedSiteOrigin, isId as validId, MIN_PROTOCOL_VERSION, parseHandshakeResponse, parseHostSitePolicy, parseSitePolicy, PROTOCOL_VERSION } from './protocol.js';
 import type { SitePolicy } from '@browsen/core-protocol';
 import { cancelPendingReload, executeLiveAction } from './live-exec.js';
-import { clearBatchApprovals, ensurePermissionRules, listSitePermissions, readLevel, removeSitePermission, updatePermission } from './permissions.js';
-import { abortAllSessions, all, checkContext, entries, fail, fromEntries, getTab, hasOwn, isFin, isNum, isRecord, isStr, min, mp, nonEmpty, nop as ignore, now, quiet, res, st, stopTimer, tabUrl, timer, toggleListeners, urlOrigin as originOf, uuid, watchRequests, type LiveExecContext } from './cdp-session.js';
-import { guardForeignFrames } from './foreign-frames.js';
-import { watchOpenedTabs } from './opened-tabs.js';
-import { closeSpace, colorSpaces, forgetTab, IDLE_ALARM, isOwnedAgentTab, listOwnedTabIds, listSpaces, releaseSpaces, spaceName, touchSpaces } from './spaces.js';
+import { evalSteps } from './free-js.js';
+import { actionGuards } from './run-steps.js';
+import { batchApprovalEpoch, clearBatchApprovals, ensurePermissionRules, listSitePermissions, readLevel, removeSitePermission, updatePermission } from './permissions.js';
+import { abortAllSessions, all, checkContext, entries, fail, fromEntries, getTab, hasOwn, isFin, isNum, isRecord, isStr, min, mp, nonEmpty, nop as ignore, now, quiet, res, setOwnedTabChecker, st, stopTimer, tabUrl, timer, toggleListeners, urlOrigin as originOf, uuid, watchRequests, type LiveExecContext } from './cdp-session.js';
+import { guardNewFrame } from './foreign-frames.js';
+import { reopened, watchOpenedTabs } from './opened-tabs.js';
+import { closeSpace, colorSpaces, forgetTab, IDLE_ALARM, isOwnedAgentTab, listOwnedTabIds, listPopupSpaces, releaseSpaces, spaceName, touchSpaces, retryTabEdit } from './spaces.js';
 import { answerApproval, clearStaleHandovers, pendingApprovals, popupRefresh as refresh, showBadge } from './user-io.js';
 import { discardRecording, discardRecordings, recordingActive, recordingNavigation } from './recipe-recording.js';
-import { configureViewer, emitViewerActivity, handleHostViewer, loadViewerAccess, setViewerAccess, stopViewer, viewerOnDetach } from './viewer.js';
+import { configureViewer, emitViewerActivity, handleHostViewer, loadViewerAccess, recheckViewer, setViewerAccess, stopViewer, viewerOnDetach } from './viewer.js';
 
-const { debugger: cdp, runtime, tabs, webNavigation: webNav } = chrome;
+const { alarms, debugger: cdp, runtime, tabs, webNavigation: webNav } = chrome;
 const { local, session: journal } = chrome.storage;
 const popupUrl = runtime.getURL('popup/popup.html'), logUrl = runtime.getURL('log/log.html');
 const logRequests = mp<string, (r: unknown) => void>();
-const blockedSiteKey = 'blockedSite:', reconnectAlarm = 'browsen-reconnect', BLANK = 'about:blank', E_PANIC = 'PANIC_ACTIVE', E_INV = 'INVALID_REQUEST', E_SITE = 'SITE_BLOCKED:', K_PANIC = 'panicId', K_PROF = 'profileName', K_POL = 'sitePolicy';
+const blockedSiteKey = 'blockedSite:', reconnectAlarm = 'browsen-reconnect', E_PANIC = 'PANIC_ACTIVE', E_INV = 'INVALID_REQUEST', K_INST = 'installId', K_PANIC = 'panicId', K_RESUMED = 'resumedPanicId', K_PROF = 'profileName', K_POL = 'sitePolicy', K_SHARED = 'sharedTabs';
+const persistShared = () => {
+  const snap = sharedTabsSnapshot();
+  return Object.keys(snap).length ? journal.set({ [K_SHARED]: snap }) : journal.remove?.(K_SHARED);
+};
 
-let port: chrome.runtime.Port | undefined, connected = false, connectionId = '', panicId = '';
+let port: chrome.runtime.Port | undefined, connected = false, connectionId = '', panicId = '', install: unknown;
 let panicStorage: Promise<unknown> = res(), profile: string | undefined;
 let storageFailed = false, retries = 0, reconnectTimer: ReturnType<typeof setTimeout> | undefined;
-const running = mp<string, { c: AbortController; t: Set<number> }>(), blockedSites = mp<number, string>();
+const running = mp<string, { c: AbortController; t: Set<number>; epoch: number }>(), blockedSites = mp<number, string>();
 let sitePolicy: SitePolicy | null = { allow: [], block: [] };
 
 const failRead = () => { storageFailed = true; return {} as Record<string, unknown>; };
 const savePanic = (fn: () => Promise<unknown>) => { const p = panicStorage.then(fn); panicStorage = quiet(p); return p; };
 const go = (p?: Promise<unknown>) => { void quiet(p); };
+let modeEpoch = 0, closing = 0;
+let revoking: Set<number> | undefined, panicAck: PanicAck | undefined;
+const restored = local.get(['modeEpoch', 'panicAck']).then(({ modeEpoch: n, panicAck: ack }) => {
+  if (isNum(n) && Number.isSafeInteger(n) && n >= 0) modeEpoch = n;
+  else if (n !== undefined) failRead();
+  if (isRecord(ack) && ack.latched === true && isNum(ack.epoch) && isNum(ack.revokedAt))
+    panicAck = { epoch: ack.epoch, latched: true, revokedAt: ack.revokedAt };
+}, failRead);
+const blocked = (m: Record<string, unknown>) => closing || (m.modeEpoch !== undefined && m.modeEpoch !== modeEpoch)
+  || [...running.values()].some(r => r.epoch !== modeEpoch);
 
 async function recover(): Promise<void> {
   try {
     const [saved, savedTabs] = await all([
-      local.get([K_PANIC, K_PROF]).catch(failRead),
+      local.get([K_PANIC, K_PROF, K_RESUMED, K_INST]).catch(failRead),
       journal.get(null).catch(failRead),
+      restored,
       quiet(loadViewerAccess()),
       quiet(ensurePermissionRules()),
       quiet(clearStaleHandovers()),
     ]);
     if (!panicId && isStr(saved[K_PANIC])) panicId = saved[K_PANIC];
+    if (!panicId && isStr(saved[K_RESUMED])) resumedId = saved[K_RESUMED];
+    install = saved[K_INST] || uuid();
+    if (install !== saved[K_INST]) await quiet(local.set({ [K_INST]: install }));
     if (nonEmpty(saved[K_PROF])) profile = saved[K_PROF];
     if (hasOwn(savedTabs, K_POL)) sitePolicy = parseSitePolicy(savedTabs[K_POL]) ?? null;
     for (const [k, v] of entries(savedTabs)) if (k.startsWith(blockedSiteKey) && isStr(v)) blockedSites.set(+k.slice(12), v);
+    if (!panicId && isRecord(savedTabs[K_SHARED])) {
+      let pruned = false;
+      for (const [rawId, origin] of entries(savedTabs[K_SHARED])) {
+        const id = +rawId;
+        if (!Number.isSafeInteger(id) || id < 0 || !isStr(origin) || !origin) { pruned = true; continue; }
+        const tab = await getTab(id);
+        if (panicId) break;
+        if (tab && originOf(tabUrl(tab)) === origin) shareTab(id, origin);
+        else pruned = true;
+      }
+      if (pruned) go(persistShared());
+    }
   } finally {
     configureViewer({
       post: payload => post('viewer', { payload }),
@@ -54,16 +90,25 @@ async function recover(): Promise<void> {
   }
 }
 
+setOwnedTabChecker(owns);
+let leftGroup = false;
+enforceOwnership(id => { revoking?.add(id); const stop = () => cancelTab(id, E_AUTH); if (leftGroup) timer(stop, 50); else stop(); go(discardRecording(id)); go(forgetTab(id)); go(recheckViewer(id)); });
 const ready = recover();
 let tail: Promise<unknown> = quiet(ready);
 function serialize<T>(work: () => Promise<T>): Promise<T> {
   const res = tail.then(async () => { await ready; return work(); });
-  tail = quiet(res);
+  // A job that never ends must not leave the popup and every later change waiting for it.
+  tail = quiet(race([res, sleep(9000)]));
   return res;
 }
 const schedule = (work: () => Promise<void>) => void serialize(work).catch(() => console.warn('browsen lifecycle'));
 
-const hello = () => post('hello', { browser: detectBrowser(), ...(profile && { profile }), viewer: 1 });
+let resumedId = '';
+const hello = () => {
+  const sent = post('hello', { browser: detectBrowser(), install, ...(profile && { profile }), viewer: 1, ...(resumedId && !panicId && { resumedPanicId: resumedId }) });
+  if (sent && resumedId) { resumedId = ''; go(local.remove(K_RESUMED)); }
+  return sent;
+};
 function post(type: string, data?: object): boolean {
   if (!port || !connected) return false;
   try { port.postMessage({ type: `extension:${type}`, ...data, connectionId, panicId }); return true; } catch { return false; }
@@ -90,11 +135,11 @@ function idle(): void {
 }
 
 function reconnect(): void {
-  const delay = [250, 500, 1000, 2000, 4000, 8000, 15_000][retries] ?? 30_000;
+  const delay = [250, 500, 1000, 1000, 2000, 2000, 4000, 8000, 15_000][retries] ?? 30_000;
   const delayInMinutes = retries < 7 ? 0.5 : retries < 9 ? 1 : retries < 11 ? 2 : 5;
   retries = min(retries + 1, 12);
   reconnectTimer = timer(connect, delay);
-  go(chrome.alarms?.create?.(reconnectAlarm, { delayInMinutes }));
+  go(alarms?.create?.(reconnectAlarm, { delayInMinutes }));
 }
 
 function detectBrowser(): string {
@@ -110,15 +155,19 @@ function connect(): void {
   let opened: chrome.runtime.Port;
   try { opened = runtime.connectNative('com.browsen.native_host'); } catch { reconnect(); return; }
   port = opened;
-  go(chrome.alarms?.clear?.(reconnectAlarm));
+  // Kept while connected: if Chrome kills this worker, only an event can bring it back.
+  go(alarms?.create?.(reconnectAlarm, { periodInMinutes: 0.5 }));
   connectionId = uuid();
   const startedAt = now();
   function disconnected(): void {
     stopTimer(handshakeTimeout);
     if (port !== opened) return;
-    if (connected && now() - startedAt >= 30_000) retries = 0;
+    if (now() - startedAt >= 30_000) retries = 0;
+    else if (connected) retries = min(retries, 3);
     connected = false; port = undefined;
-    stopRunning(); go(stopViewer());
+    revokeAll(); stopRunning(); go(stopViewer());
+    // Nobody owns these tabs any more: loosen them now instead of leaving groups the popup cannot list.
+    go(releaseSpaces(undefined, true));
     const cleanup = stopAll(); go(cleanup); schedule(() => cleanup);
     reconnect();
   }
@@ -143,7 +192,7 @@ function connect(): void {
       if (data?.connectionId !== connectionId) return;
       sitePolicy = data.policy; go(journal.set({ sitePolicy }));
       if (hasSiteRules()) schedule(async () => { await all((await listOwnedTabIds()).map(async id => { const u = tabUrl(await getTab(id)); if (u) await guardSiteNavigation(id, u, false); })); });
-    } else if (cmd === 'viewer' && msg.connectionId === connectionId) go(ready.then(() => handleHostViewer(msg)));
+    } else if (cmd === 'viewer' && msg.connectionId === connectionId && !storageFailed && !panicId && !blocked(msg)) go(handleHostViewer(msg));
     else if (cmd === 'panic' && currentHost(msg)) go(panic());
   });
   opened.onDisconnect.addListener(() => { void runtime.lastError; disconnected(); });
@@ -157,7 +206,9 @@ function cancelTab(tabId: number, reason?: string): void {
 }
 
 const hasSiteRules = () => !sitePolicy || !!(sitePolicy.allow.length || sitePolicy.block.length);
-function checkSite(url: string): void {
+// Only what the user blocked by name: an allowed page keeps its payment or captcha frame.
+gateFrames(url => blockedSiteOrigin({ allow: [], block: sitePolicy?.block ?? [] }, url));
+function okSite(url: string): void {
   const origin = blockedSiteOrigin(sitePolicy, url);
   if (origin) fail(E_SITE + origin);
 }
@@ -171,22 +222,47 @@ async function guardSiteNavigation(tabId: number, url: string, committed: boolea
     const err = E_SITE + origin;
     blockedSites.set(tabId, err); cancelTab(tabId, err);
     await all([journal.set({ [key]: err }), tabs.update(tabId, { url: BLANK })]);
-  } else if (/^https?:\/\//i.test(url)) { blockedSites.delete(tabId); await journal.remove(key); }
+  } else if (isWeb(url)) { blockedSites.delete(tabId); await journal.remove(key); }
 }
 
 function release(tabId: number): void { cancelTab(tabId); go(discardRecording(tabId)); refresh(); }
 async function stopAll(): Promise<void> { try { await discardRecordings(); } finally { refresh(); } }
 
-async function panic(): Promise<void> {
-  const id = panicId = uuid();
-  clearBatchApprovals(); stopRunning();
-  post('panic');
-  const saved = savePanic(() => local.set({ panicId: id }));
-  const cleanup = async () => { try { await stopAll(); } finally { await quiet(clearStaleHandovers()); } };
-  for (const r of await Promise.allSettled([saved, cleanup()])) if (r.status === 'rejected') throw r.reason;
+function invalidate(unshare = false) {
+  ++closing;
+  const ids = revoking = st<number>();
+  if (unshare) clearSharedTabs();
+  revokeAll();
+  revoking = undefined;
+  go(all([stopRunning(), stopViewer(), stopAll(), quiet(clearStaleHandovers())]).then(async () => {
+    // abortAllSessions has a timeout. Do not treat it as proof of detachment.
+    while (ids.size && (await cdp.getTargets()).some(t => t.attached && ids.has(t.tabId!))) await sleep(500);
+    --closing;
+    refresh();
+  }));
+  return ++modeEpoch;
 }
 
-const stopRunning = () => { cancelPendingReload(); for (const { c } of running.values()) c.abort(); void abortAllSessions(); };
+onModeChange(async permissionLevel => {
+  await restored;
+  ++closing;
+  await local.set({ permissionLevel, modeEpoch: invalidate() });
+  go(releaseSpaces(undefined, true));
+  --closing;
+});
+
+async function panic(): Promise<void> {
+  const id = panicId = uuid();
+  clearBatchApprovals();
+  if (!port) await restored;
+  panicAck = { epoch: invalidate(true), latched: true, revokedAt: now() };
+  go(persistShared());
+  go(releaseSpaces(undefined, true));
+  post('panic', { panicAck });
+  await all([savePanic(() => local.set({ panicId: id })), local.set({ modeEpoch, panicAck })]);
+}
+
+const stopRunning = () => { cancelPendingReload(); for (const { c } of running.values()) c.abort(); return abortAllSessions(); };
 const currentHost = (m: Record<string, unknown>) => m.connectionId === connectionId && m.panicId === panicId;
 
 async function exec(msg: Record<string, unknown>, execPort: chrome.runtime.Port): Promise<void> {
@@ -202,48 +278,76 @@ async function exec(msg: Record<string, unknown>, execPort: chrome.runtime.Port)
   if (storageFailed) return execError('STORAGE_UNAVAILABLE');
   if (!isStr(action)) return execError(E_INV);
   if (panicId) return execError(E_PANIC);
+  const stale = () => isRecord(msg.args) && evalSteps(action, msg.args).length ? 'MODE_EPOCH_STALE' : undefined;
+  if (blocked(msg)) return execError(stale() ?? 'MODE_REVOKED');
   const deadline = isNum(deadlineAt) && isFin(deadlineAt) ? deadlineAt : undefined;
-  const c = new AbortController(), request = { c, t: st<number>() };
+  const c = new AbortController(), request = { c, t: st<number>(), epoch: modeEpoch };
+  if (msg.ownerId !== undefined && !validId(msg.ownerId)) return execError(E_INV);
+  const args = isRecord(msg.args) ? msg.args : {};
+  // v2 tab commands omit the space. Resolve it only inside this connection.
+  const doc = isRecord(args.target) && isRecord(args.target.document) ? args.target.document : args;
+  const implicit = isNum(doc.tabId) ? ownership(doc.tabId)?.space : undefined;
+  const listAll = msg.ownerId === undefined && (action === 'tabs.list' || action === 'spaces.list');
+  const ownerId = listAll ? undefined : msg.ownerId === undefined ? ':' + connectionId + ':' + spaceName(args.space ?? implicit) : '/' + msg.ownerId;
   const ctx: LiveExecContext = {
+    ...(ownerId !== undefined && { ownerId }),
     signal: c.signal, ...(deadline !== undefined && { deadline }),
-    trackTab: tabId => { request.t.add(tabId); working(tabId); emitViewerActivity(tabId, action, 'start'); },
-    sendPdf: (step, pdf) => livePort() && post('pdf', { requestId, step, ...pdf }),
-    ...(action === 'tab.collect' && { sendCollect: chunk => livePort() && post('collect', { requestId, ...chunk }) }),
-    checkSite,
-    get guardNewTabs() { return hasSiteRules(); },
-    async authorizeTab(tabId, access, target) {
-      request.t.add(tabId);
+    onTab: (tabId, on = true) => { if (!on) { request.t.delete(tabId); emitViewerActivity(tabId, action, 'end'); return; } request.t.add(tabId); working(tabId); emitViewerActivity(tabId, action, 'start'); },
+    sendPdf: (step, pdf) => !c.signal.aborted && livePort() && post('pdf', { requestId, step, ...pdf }),
+    ...(action === 'tab.collect' && { sendCollect: chunk => !c.signal.aborted && livePort() && post('collect', { requestId, ...chunk }) }),
+    okSite,
+    get noNew() { return hasSiteRules(); },
+    async auth(tabId, access, target) {
       checkContext(ctx);
-      const owned = await isOwnedAgentTab(tabId);
-      if (!owned || target?.documentId !== undefined || target?.generation !== undefined) fail(owned ? 'STALE_REF' : 'TAB_NOT_AUTHORIZED');
+      if (!owns(tabId, ownerId)) fail(E_AUTH);
+      request.t.add(tabId);
+      if (isSharedTab(tabId)) {
+        const expected = sharedOrigin(tabId);
+        if (expected) {
+          const curOrigin = originOf(tabUrl(await getTab(tabId)));
+          if (curOrigin && curOrigin !== expected) {
+            unshareTab(tabId);
+            go(persistShared());
+            refresh();
+            fail(E_AUTH);
+          }
+        }
+      } else if (!await isOwnedAgentTab(tabId)) fail(E_AUTH);
+      await checkDocument(tabId, target);
+      checkContext(ctx);
       if (hasSiteRules() || blockedSites.has(tabId)) {
         const blocked = blockedSites.get(tabId);
         if (blocked) fail(blocked);
         const tab = await getTab(tabId);
-        for (const u of [tab?.pendingUrl, tab?.url]) if (u && u !== BLANK) checkSite(u);
+        for (const u of [tab?.pendingUrl, tab?.url]) if (u && u !== BLANK) okSite(u);
       }
       go(touchSpaces([tabId]));
       if (log && !logOrigin) logOrigin = originOf((await getTab(tabId))?.url);
       checkContext(ctx);
       if ((access === 'write' || action === 'tab.collect') && action !== 'tab.recipe_record' && recordingActive(tabId)) fail('RECORDING_ACTIVE');
     },
-    async filterAllowedTabs(list) {
-      const ownedIds = st(await listOwnedTabIds());
+    async onlyMine(list) {
+      const ownedIds = st(await listOwnedTabIds(ownerId));
       checkContext(ctx);
-      return list.filter(t => t.id !== undefined && ownedIds.has(t.id));
+      return list.filter(t => t.id !== undefined && (isSharedTab(t.id) || (ownedIds.has(t.id) && (ownerId === undefined || owns(t.id, ownerId)))));
     },
   };
   if (running.has(requestId)) return execError(E_INV);
   running.set(requestId, request);
+  const revision = sitePolicy, epoch = batchApprovalEpoch();
+  actionGuards.set(c.signal, async id => {
+    await ctx.auth!(id, 'write');
+    if (!livePort() || !currentHost(msg) || running.get(requestId) !== request || revision !== sitePolicy || epoch !== batchApprovalEpoch()) c.abort();
+  });
   working();
   refresh();
   try {
     const result = await executeLiveAction(action, msg.args, ctx);
-    checkContext(ctx);
+    if (action !== 'permissions.raise' || panicId) checkContext(ctx);
     respond({ ok: true, result });
   } catch (e) {
-    const reason = e instanceof Error ? e.message : 'EXEC_FAILED', aborted = c.signal.reason;
-    execError(c.signal.aborted && panicId ? E_PANIC : isStr(aborted) ? aborted : reason);
+    const reason = errMsg(e) || 'EXEC_FAILED', aborted = c.signal.reason;
+    execError(c.signal.aborted && panicId ? E_PANIC : ((request.epoch !== modeEpoch && stale()) || (isStr(aborted) ? aborted : reason)));
   } finally {
     if (running.get(requestId) === request) running.delete(requestId);
     for (const tabId of request.t) emitViewerActivity(tabId, action, 'end');
@@ -259,7 +363,8 @@ async function resume(): Promise<boolean> {
     await savePanic(() => local.remove(K_PANIC));
     if (panicId !== id) return false;
     panicId = '';
-    post('resume');
+    // With the local process away, the next connection tells it which stop the user ended.
+    if (!post('resume')) { resumedId = id; await quiet(local.set({ [K_RESUMED]: id })); }
   }
   refresh();
   return true;
@@ -274,18 +379,46 @@ function getUiHandlers() {
     'site-permission-remove': m => removeSitePermission(m.host),
     panic: async () => (await panic(), true),
     resume,
-    'close-space': async m => isStr(m.space) && m.space.trim() ? (await closeSpace(spaceName(m.space)), refresh(), true) : false,
+    'close-space': async m => {
+      if (!isStr(m.space) || !m.space.trim()) return false;
+      const gid = isStr(m.key) && /^\d+$/.test(m.key) ? Number(m.key) : undefined;
+      await closeSpace(spaceName(m.space), gid !== undefined ? { groupId: gid } : undefined);
+      refresh();
+      return true;
+    },
     profile: async m => {
       const name = isStr(m.name) ? m.name.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().slice(0, 40) : '';
       profile = name || undefined;
       await (name ? local.set({ [K_PROF]: name }) : local.remove(K_PROF));
       hello(); return true;
     },
+    'share-tab': async m => {
+      if (!isNum(m.tabId) || typeof m.share !== 'boolean') return false;
+      const tab = await getTab(m.tabId);
+      const url = tabUrl(tab);
+      const origin = originOf(url);
+      if (!tab || !isWeb(url) || !origin || (m.share && m.origin !== origin)) return false;
+      if (m.share) shareTab(m.tabId, origin); else unshareTab(m.tabId);
+      await quiet(persistShared());
+      refresh();
+      return true;
+    },
     status: async () => {
-      const [cmds, list] = await all([chrome.commands.getAll(), listSpaces().catch(() => [])]);
+      await ready;
+      const [cmds, list, active] = await all([
+        chrome.commands.getAll(),
+        listPopupSpaces().catch(() => []),
+        quiet(tabs.query?.({ active: true, lastFocusedWindow: true })),
+      ]);
+      const cur = active?.[0];
+      const curUrl = tabUrl(cur);
+      const currentTab = cur?.id !== undefined
+        ? { id: cur.id, own: owns(cur.id), shared: isSharedTab(cur.id), shareable: isWeb(curUrl), origin: originOf(curUrl) }
+        : undefined;
       return {
-        connected, panicked: !!panicId, runningCount: running.size,
-        spaces: list.map(({ space, tabs: ts }) => ({ space, count: ts.length })),
+        connected, panicked: !!panicId, panicLatched: !!panicId, panicAck: panicId ? panicAck : undefined, modeEpoch, runningCount: running.size,
+        ...(currentTab && { currentTab }),
+        spaces: list,
         shortcuts: fromEntries(cmds.map(({ name, shortcut }) => [name, shortcut])),
       };
     },
@@ -293,20 +426,23 @@ function getUiHandlers() {
 }
 
 function tabClosed(tabId: number): void {
-  release(tabId);
+  if (unshareTab(tabId)) go(persistShared());
+  // Before losing its owner, so the agent hears that the tab closed and not that it was never its own.
+  cancelTab(tabId, E_CLOSED);
+  revoke(tabId); release(tabId);
   schedule(async () => {
     if (blockedSites.delete(tabId)) await quiet(journal.remove(blockedSiteKey + tabId));
     await quiet(forgetTab(tabId));
   });
 }
 
-const sameDoc = ({ tabId, frameId, documentLifecycle, url }: chrome.webNavigation.WebNavigationFramedCallbackDetails) => {
-  if (documentLifecycle === 'active' && frameId === 0) recordingNavigation(tabId, url);
+const sameDoc = ({ tabId, frameId, documentLifecycle, url, transitionType, transitionQualifiers }: chrome.webNavigation.WebNavigationTransitionCallbackDetails) => {
+  if (documentLifecycle === 'active' && frameId === 0) recordingNavigation(tabId, url, transitionType + transitionQualifiers, true);
 };
 const dropSpaces = () => go(releaseSpaces());
 
 toggleListeners([
-  [chrome.alarms?.onAlarm, ({ name }: chrome.alarms.Alarm) => {
+  [alarms?.onAlarm, ({ name }: chrome.alarms.Alarm) => {
     if (name === reconnectAlarm) go(ready.then(connect));
     else if (name.startsWith(IDLE_ALARM)) go(releaseSpaces(+name.slice(IDLE_ALARM.length)));
   }],
@@ -329,39 +465,61 @@ toggleListeners([
         reply(cmd === 'permission' ? await updatePermission(msg.level, true)
           : cmd === 'viewer-access' ? await setViewerAccess(msg.access, true)
           : !handler ? false
-          : await (/^(?:panic|approvals|approval-answer)$/.test(cmd) ? handler(msg) : serialize(() => res(handler(msg)))));
+          : await (/^(?:status|panic|approvals|approval-answer)$/.test(cmd) ? handler(msg) : serialize(() => res(handler(msg)))));
       } catch { reply(false); }
     })();
     return true;
   }],
-  [cdp.onDetach, ({ tabId }: chrome.debugger.Debuggee, reason: string) => {
-    if (tabId !== undefined) { viewerOnDetach(tabId, reason); if (recordingActive(tabId)) go(discardRecording(tabId)); }
+  [cdp.onDetach, ({ tabId = -1 }: chrome.debugger.Debuggee, reason: string) => {
+    viewerOnDetach(tabId, reason); if (recordingActive(tabId)) go(discardRecording(tabId));
   }],
   [tabs.onRemoved, tabClosed],
   [tabs.onReplaced, (_a: number, r: number) => tabClosed(r)],
-  [tabs.onUpdated, (tabId: number, ch: { discarded?: boolean }) => { if (ch.discarded) release(tabId); }],
-  [tabs.onActivated, refresh],
+  [tabs.onDetached, revoke],
+  [tabs.onUpdated, (id: number, ch: { discarded?: boolean; groupId?: number }) => {
+    const r = ownership(id);
+    if (ch.discarded) { if (unshareTab(id)) go(persistShared()); revoke(id); release(id); }
+    else if (r && ch.groupId !== undefined && (ch.groupId < 0 || (r.groupId !== undefined && ch.groupId !== r.groupId))) {
+      // A tab that closes itself leaves its group first. The right to it ends now; the reason waits a moment, so the agent hears that it closed.
+      leftGroup = true; revoke(id); leftGroup = false;
+    }
+  }],
+  [tabs.onActivated, ({ tabId, windowId }: chrome.tabs.OnActivatedInfo) => {
+    const r = ownership(tabId);
+    if (r?.cdpSession?.leaving || reopened(tabId)) go(showPrevious(tabId, windowId));
+    // The agent asked the user to come in, or they came to show a task: the tab stays the agent's until they come in on their own.
+    else if (r && (isHandedOver(tabId) || recordingActive(tabId))) r.guest = true;
+    else {
+      revoke(tabId);
+      // Found by the tester on 2026-12-24: it stayed in the agent's group, and the next page opened a second group.
+      if (r) go(retryTabEdit(() => tabs.ungroup(tabId)));
+    }
+    refresh();
+  }],
   [runtime.onStartup, dropSpaces],
   [runtime.onInstalled, dropSpaces],
   [webNav.onBeforeNavigate, ({ tabId, frameId, url }: { tabId: number; frameId: number; url: string }) => {
     if (frameId === 0 && blockedSiteOrigin(sitePolicy, url)) schedule(() => guardSiteNavigation(tabId, url, false));
   }],
-  [webNav.onCommitted, ({ tabId, frameId, url, documentLifecycle }: chrome.webNavigation.WebNavigationTransitionCallbackDetails) => {
+  [webNav.onCommitted, ({ tabId, frameId, url, documentLifecycle, documentId, transitionType, transitionQualifiers }: chrome.webNavigation.WebNavigationTransitionCallbackDetails) => {
     if (documentLifecycle !== 'active') return;
+    if (url !== BLANK || ownership(tabId)?.frames.has(frameId) || isSharedTab(tabId)) committed(tabId, frameId, documentId);
     if (frameId === 0) {
-      recordingNavigation(tabId, url);
+      const expected = sharedOrigin(tabId);
+      if (expected && originOf(url) !== expected && unshareTab(tabId)) {
+        go(persistShared());
+        refresh();
+      }
+      recordingNavigation(tabId, url, transitionType + transitionQualifiers);
       if (hasSiteRules() || blockedSites.has(tabId)) schedule(() => guardSiteNavigation(tabId, url, true));
     }
-    if (/^https?:/.test(url)) go(isOwnedAgentTab(tabId).then(owned => owned ? guardForeignFrames(tabId, frameId) : 0));
+    if (/^https?:/.test(url)) go(isOwnedAgentTab(tabId).then(owned => owned && guardNewFrame(tabId, frameId)));
   }],
   [webNav.onHistoryStateUpdated, sameDoc],
   [webNav.onReferenceFragmentUpdated, sameDoc],
+  [chrome.notifications.onClicked, (id: string) => { if (id.startsWith('browsen-recipe')) go(chrome.tabs.create({ url: 'log/log.html' })); }],
   [chrome.commands.onCommand, (cmd: string) => { if (cmd === 'panic-stop') go(panic()); }],
 ], true);
 
 watchOpenedTabs();
 watchRequests();
-
-// Page scripts serialized with toString keep their names as exports, so the store audit can run them from the minified worker.
-export { hasLargeCanvas, LARGE_CANVAS_EXPRESSION } from './page-tree.js';
-export { collectPageText, idleSample, IDLE_SAMPLE, PAGE_TEXT } from './run-steps.js';

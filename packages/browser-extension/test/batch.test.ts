@@ -1,3 +1,4 @@
+import { i18n } from './i18n.js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { executeLiveAction } from '../src/mv3/live-exec.js';
 import type { TabSession } from '../src/mv3/cdp-session.js';
@@ -12,7 +13,7 @@ vi.mock('../src/mv3/user-io.js', async original => ({
 vi.mock('../src/mv3/page-screenshot.js', () => ({ captureTabScreenshot: vi.fn(async () => ({ mimeType: 'image/webp', data: 'image' })) }));
 vi.mock('../src/mv3/page-tree.js', async original => ({
   ...await original<typeof import('../src/mv3/page-tree.js')>(),
-  lookupRef: (_id: number, ref: string) => ({ frameKey: '', frameId: 'F0', backendNodeId: Number(ref.slice(1)) }),
+  lookupRef: (_id: number, ref: string) => ({ fk: '', frameId: 'F0', backendNodeId: Number(ref.slice(1)) }),
 }));
 
 type Listener = (source: chrome.debugger.DebuggerSession, method: string, params: object) => void;
@@ -22,6 +23,8 @@ function page(initial: Level = 'ask_sensitive') {
   const listeners = new Set<Listener>();
   const sendCommand = vi.fn(async (_target: unknown, method: string, params: Record<string, unknown> = {}): Promise<unknown> => {
     if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'F0', securityOrigin: origin } } };
+    if (method === 'Runtime.evaluate' && String(params.expression).includes('activeElement')) return { result: { objectId: 'focus' } };
+    if (method === 'Runtime.callFunctionOn' && String(params.functionDeclaration).includes('frameElement')) return { result: { value: true } };
     if (method === 'DOM.resolveNode') return { object: { objectId: `obj-${params.backendNodeId}` } };
     if (method === 'DOM.getContentQuads') return { quads: [[0, 0, 20, 0, 20, 20, 0, 20]] };
     if (method === 'Runtime.callFunctionOn') return { result: { value: String(params.functionDeclaration).includes('input?.form') ? false : { top: true } } };
@@ -30,12 +33,13 @@ function page(initial: Level = 'ask_sensitive') {
     return {};
   });
   vi.stubGlobal('chrome', {
+    i18n,
     debugger: { sendCommand, onEvent: { addListener: (l: Listener) => listeners.add(l), removeListener: (l: Listener) => listeners.delete(l) } },
     storage: { local: { get: async () => ({ ...saved }), set: async (value: object) => Object.assign(saved, value) } },
   });
   const root = { tabId: 7 };
-  const session: TabSession = { tabId: 7, root, target: () => root, children: new Map(), check() {}, remaining: () => 60_000,
-    inflight: new Map(), networkTracked: false, loading: false };
+  const session: TabSession = { tabId: 7, root, target: () => root, children: new Map(), check() {}, left: () => 60_000,
+    reqs: new Map(), netOn: false, loading: false };
   return { session, sendCommand, saved, listeners, navigate: (url: string) => { origin = url; },
     emit: (status: number, headers: object = {}) => {
       for (const listener of listeners) listener(root, 'Network.responseReceived', { response: { url: 'https://app.test/data', status, headers } });
@@ -47,12 +51,21 @@ const click = { do: 'click', ref: 'e2' };
 it.each([false, true])('rejects a committed redirect when opening a tab (blocked: %s)', async blocked => {
   page('no_ask');
   const committed = { id: 7, url: 'https://other.test/', status: 'complete' };
-  Object.assign(chrome, { tabs: { create: async () => ({ id: 7 }), get: async () => committed } });
-  await expect(executeLiveAction('tabs.open', { url: request.origin, reuseExisting: false }, {
-    attachedTabs: new Set(), authorizeTab: async () => {}, checkSite: url => {
+  Object.assign(chrome, { tabs: { create: async () => ({ id: 7 }), get: async () => committed, remove: async () => {} } });
+  await expect(executeLiveAction('tabs.open', { url: request.origin, reuseExisting: false, reuseExactUrl: false }, {
+    attachedTabs: new Set(), auth: async () => {}, okSite: url => {
       if (blocked && url === committed.url) throw new Error('SITE_BLOCKED');
     },
   })).rejects.toThrow(blocked ? 'SITE_BLOCKED' : 'ORIGIN_CHANGED');
+});
+
+// Found by the tester on 2026-12-24: http to https or a login page gave a bare ORIGIN_CHANGED and left a tab behind.
+it('returns the tab of an ordinary opening that the site sent elsewhere, and says where', async () => {
+  page('no_ask');
+  const committed = { id: 7, url: 'https://other.test/', status: 'complete' };
+  Object.assign(chrome, { tabs: { create: async () => ({ id: 7 }), get: async () => committed } });
+  expect(await executeLiveAction('tabs.open', { url: request.origin, reuseExisting: false }, {
+    attachedTabs: new Set(), auth: async () => {} })).toMatchObject({ id: 7, redirectedTo: 'https://other.test' });
 });
 
 it('keeps recipe tab locations private after the row scope has ended', async () => {
@@ -65,7 +78,7 @@ it('keeps recipe tab locations private after the row scope has ended', async () 
   } });
   Object.assign(chrome, { tabs: { create: async () => ({ id: 7 }), update: async () => tab,
     get: async () => tab, query: async () => [tab] } });
-  const ctx = { attachedTabs: new Set<number>(), authorizeTab: async () => {} };
+  const ctx = { attachedTabs: new Set<number>(), auth: async () => {} };
   await executeLiveAction('tabs.open', { url, reuseExisting: false, __daemon: { planId: request.planId, privateUrl: true } }, ctx);
   expect(await executeLiveAction('tabs.list', {}, ctx)).toMatchObject([{ id: 7, url: request.origin, title: '' }]);
 });
@@ -84,7 +97,7 @@ it('opens a fresh tab instead of reusing one that showed a private recipe row', 
   });
   const update = vi.fn(async (id: number, change: { url?: string }) => Object.assign(tabs.get(id)!, change));
   Object.assign(chrome, { tabs: { create, update, get: async (id: number) => tabs.get(id), query: async () => [...tabs.values()] } });
-  const ctx = { attachedTabs: new Set<number>(), authorizeTab: async () => {} };
+  const ctx = { attachedTabs: new Set<number>(), auth: async () => {} };
   await executeLiveAction('tabs.open', { url: `${request.origin}/status/mock-row-key`, reuseExisting: false,
     __daemon: { planId: request.planId, privateUrl: true } }, ctx);
   update.mockClear();
@@ -109,7 +122,7 @@ it('locks a private batch tab for the agent and never reuses a tab for a private
   });
   Object.assign(chrome, { tabs: { create, get: async (id: number) => tabs.get(id), query: async () => [...tabs.values()],
     update: async (id: number, change: object) => Object.assign(tabs.get(id)!, change) } });
-  const ctx = { attachedTabs: new Set<number>(), authorizeTab: async () => {} };
+  const ctx = { attachedTabs: new Set<number>(), auth: async () => {} };
   const opened = await executeLiveAction('tabs.open', { url: `${request.origin}/status/mock-row-key`,
     __daemon: { planId: request.planId, privateUrl: true } }, ctx);
   expect(opened).toMatchObject({ id: 7 });
@@ -177,7 +190,7 @@ it('does not send an approved key to a focused child frame of unknown origin', a
   const { token } = await approveBatch(request, {});
   const original = setup.sendCommand.getMockImplementation()!;
   setup.sendCommand.mockImplementation(async (target, method, params) => {
-    if (method === 'Runtime.evaluate' && String(params?.expression).includes('activeElement')) return { result: { value: true } };
+    if (method === 'Runtime.callFunctionOn' && String(params?.functionDeclaration).includes('frameElement')) return { result: { value: 'frame' } };
     return original(target, method, params);
   });
   const result = await runSteps(setup.session, { expectedOrigin: request.origin, snapshot: false, steps: [{ do: 'press', key: 'a' }],
@@ -193,7 +206,7 @@ it('rechecks the grant after authorizing a tab for a batch navigation', async ()
   Object.assign(chrome, { tabs: { update, get: async () => ({ id: 7, url: request.origin, status: 'complete' }) } });
   await expect(executeLiveAction('tabs.open', { tabId: 7, url: request.origin,
     __daemon: { planId: request.planId, batchToken: token } }, {
-    attachedTabs: new Set(), authorizeTab: async () => { saved.permissionLevel = 'read_only'; },
+    attachedTabs: new Set(), auth: async () => { saved.permissionLevel = 'read_only'; },
   })).rejects.toThrow('ACTION_NOT_ALLOWED');
   expect(update).not.toHaveBeenCalled();
 });
@@ -284,7 +297,7 @@ it('does not widen an ask_all row token into a plan approval after changing to a
 
 it('blocks missing tokens before opening tabs or executing steps, even with continueOnError', async () => {
   const { session, sendCommand } = page('ask_all');
-  await expect(executeLiveAction('tabs.open', { url: request.origin, __daemon: { planId: 'p_1', row: 1 } }, { attachedTabs: new Set(), authorizeTab: async () => {} }))
+  await expect(executeLiveAction('tabs.open', { url: request.origin, __daemon: { planId: 'p_1', row: 1 } }, { attachedTabs: new Set(), auth: async () => {} }))
     .rejects.toThrow('BATCH_APPROVAL_REQUIRED');
   const result = await runSteps(session, { snapshot: false, continueOnError: true, steps: [click, click], __daemon: { planId: 'p_1', row: 1 } });
   expect(result).toMatchObject({ ok: false, results: [{ error: 'BATCH_APPROVAL_REQUIRED' }] });
@@ -401,6 +414,6 @@ it.each([['cancelled', { approved: false, denied: true }], ['timeout', { approve
     page();
     vi.mocked(handover).mockClear().mockResolvedValueOnce({ status });
     await expect(executeLiveAction('permissions.schedule', { recipeId: 'report', summary: 'daily 10:15 · query=x' },
-      { attachedTabs: new Set(), authorizeTab: async () => {} })).resolves.toEqual(reply);
+      { attachedTabs: new Set(), auth: async () => {} })).resolves.toEqual(reply);
     expect(vi.mocked(handover).mock.calls[0]?.[0].message).toMatch(/ · daily 10:15 · query=x$/);
   });

@@ -14,7 +14,7 @@
     <a class="wordmark" href="./index.html"><img src="icon.svg" alt="" width="28" height="28"> Browsen</a>
     <nav aria-label="Principal" data-i18n-label="navLabel">
       <a href="#demo" data-i18n="navDemo">Demo</a>
-      <a href="#open-source" data-i18n="navOpenSource">Licencia</a>
+      <a href="#install" data-i18n="navInstall">Instalar</a>
       <a href="./privacy.html" data-privacy-link data-i18n="navPrivacy">Privacidad</a>
     </nav>
     <div class="controls">
@@ -24,27 +24,41 @@
   </header>
   <main class="shell">
     <section class="hero" aria-labelledby="title">
+      <div class="hero-copy">
       <h1 id="title" data-i18n="heroTitle">Cuadra tus portales. Comprueba cada diferencia.</h1>
-      <p data-i18n="heroDescription">Browsen permite que tu asistente de IA trabaje con las pestañas que eliges. Compara dos portales, comprueba el origen de cada resultado y conserva el control de las acciones sensibles.</p>
+      <p data-i18n="heroDescription">Browsen permite que tu asistente de IA use tu navegador en sus propias pestañas, y en las tuyas solo si las compartes. Compara dos portales, comprueba el origen de cada resultado y conserva el control de las acciones sensibles.</p>
       <div class="hero-actions">
-        <a class="button primary" href="#demo" data-i18n="tryExample">Probar este caso</a>
+        <a class="button primary" href="#install" data-i18n="installAction">Instalar Browsen</a>
+        <a class="button" href="#demo" data-i18n="tryExample">Probar un ejemplo</a>
       </div>
-      <details class="quick-start">
-        <summary data-i18n="quickStart">Inicio rápido desde el código fuente</summary>
-        <p data-i18n="quickStartRequirements">Necesitas Windows, Git, Node.js 24 LTS con npm y acceso al repositorio mientras sea privado.</p>
-        <pre><code>git clone https://github.com/gomez5757/browsen.git
-cd browsen
-npm ci
-npm run build</code></pre>
-        <p><a href="https://github.com/gomez5757/browsen#your-first-browser-call-from-a-windows-checkout" data-i18n="quickStartSetup">Completa la instalación de la extensión y el host nativo con la guía de Windows del README.</a></p>
-      </details>
+      <p class="fine" data-i18n="heroNote">Gratis y de código abierto. Se ejecuta en tu equipo.</p>
+      </div>
+      <figure class="scene" aria-labelledby="scene-caption">
+        <div class="browser" aria-hidden="true">
+          <div class="bar"><i></i><i></i><i></i><span id="scene-site">proveedor.example</span></div>
+          <div class="page">
+            <b data-i18n="sceneTitle">Factura 00126</b>
+            <div class="line"><span data-i18n="sceneDue">Vence el 31 de diciembre</span><strong data-cents="21000">210,00 €</strong></div>
+            <span class="fake" data-i18n="scenePay">Pagar factura</span>
+          </div>
+          <div class="ask">
+            <p data-i18n="sceneAsk">El agente quiere pulsar «Pagar factura» en proveedor.example.</p>
+            <div><span class="fake yes" data-i18n="sceneAllow">Permitir</span><span class="fake" data-i18n="sceneCancel">Cancelar</span></div>
+          </div>
+        </div>
+        <figcaption id="scene-caption" data-i18n="sceneCaption">Antes de un pago, Browsen se para y te pregunta.</figcaption>
+      </figure>
     </section>
-    <section class="trust" id="open-source" aria-labelledby="trust-title">
-      <h2 id="trust-title" data-i18n="trustTitle">Licencia MIT</h2>
-      <p data-i18n="trustDescription">La extensión y el resto de los paquetes tienen licencia MIT y pueden ejecutarse en local sin coste. El acceso al código está limitado mientras el repositorio sea privado.</p>
+    <section class="points" aria-labelledby="points-title">
+      <h2 id="points-title" data-i18n="pointsTitle">Tú sigues al mando</h2>
+      <ul>
+        <li><h3 data-i18n="point1Title">Trabaja detrás</h3><p data-i18n="point1">El agente usa sus propias pestañas, en un grupo plegado. No te quita la que estás mirando.</p></li>
+        <li><h3 data-i18n="point2Title">Pregunta lo delicado</h3><p data-i18n="point2">Pagar, borrar o enviar necesita tu permiso. Tú eliges cuánto pregunta.</p></li>
+        <li><h3 data-i18n="point3Title">Lo apunta todo</h3><p data-i18n="point3">Un registro en tu equipo guarda qué hizo, dónde y quién lo permitió.</p></li>
+      </ul>
     </section>
     <section class="section" id="demo" aria-labelledby="demo-title">
-      <h2 id="demo-title" data-i18n="tryExample">Probar este caso</h2>
+      <h2 id="demo-title" data-i18n="demoTitle">Un cierre de mes de ejemplo</h2>
       <p class="muted" data-i18n="demoDescription">Dos portales ficticios y un cierre de mes. Concilia por referencia e importe.</p>
       <div class="workspace">
         <div class="portals">
@@ -82,18 +96,34 @@ npm run build</code></pre>
         </noscript>
       </div>
     </section>
-    <section class="section" aria-labelledby="bench-title">
-      <h2 id="bench-title" data-i18n="benchmarks">Pruebas de rendimiento</h2>
-      <div class="benchmark">
-        <div><h3 data-i18n="acceptanceTargets">Objetivos de aceptación</h3><p data-i18n="acceptanceDescription">15 de 15 casos con resultados correctos. Cero referencias alteradas y cero conciliaciones falsas con tablas parciales.</p></div>
-        <div><h3 data-i18n="benchmarkResults">Resultados</h3><p data-i18n="benchmarkDescription">Sin resultados publicados. El ahorro de tokens se mide entre tareas completadas con resultados equivalentes.</p></div>
-      </div>
+    <section class="section" id="install" aria-labelledby="install-title">
+      <h2 id="install-title" data-i18n="installTitle">Instalar en cuatro pasos</h2>
+      <p class="muted" data-i18n="quickStartRequirements">Necesitas Windows, macOS o Linux, Git y Node.js 24 LTS con npm. En macOS y Linux, también un compilador de C, como gcc.</p>
+      <ol class="steps">
+        <li><h3 data-i18n="step1Title">Descarga y prepara</h3><pre tabindex="0"><code>git clone https://github.com/gomez5757/browsen.git
+cd browsen
+npm ci
+npm run build</code></pre></li>
+        <li><h3 data-i18n="step2Title">Carga la extensión</h3><p data-i18n="step2">Abre chrome://extensions, activa el modo de desarrollador y elige «Cargar descomprimida». Selecciona la carpeta packages/browser-extension/dist/chrome y copia el ID de 32 letras.</p></li>
+        <li><h3 data-i18n="step3Title">Une la extensión con tu equipo</h3><p data-i18n="step3">Cambia ID por el que has copiado.</p><pre tabindex="0"><code>node --input-type=module -e "import { installNativeHost } from './packages/native-host/dist/index.js'; await installNativeHost({ chrome: 'ID' })"</code></pre></li>
+        <li><h3 data-i18n="step4Title">Conecta tu asistente</h3><p data-i18n="step4">Este ejemplo usa Claude Code. También valen codex, cursor, opencode y otros.</p><pre tabindex="0"><code>node ./packages/cli-mcp/dist/bin.js init claude-code --mode interactive</code></pre></li>
+      </ol>
+      <p><a href="https://github.com/gomez5757/browsen#quick-start" data-i18n="quickStartSetup">Guía completa y solución de problemas</a></p>
+    </section>
+    <section class="trust" id="open-source" aria-labelledby="trust-title">
+      <h2 id="trust-title" data-i18n="trustTitle">Licencia MIT</h2>
+      <p data-i18n="trustDescription">La extensión y el resto de los paquetes tienen licencia MIT y pueden ejecutarse en local sin coste.</p>
     </section>
   </main>
-  <footer class="shell site-footer"><span>Browsen</span><a href="./privacy.html" data-privacy-link data-i18n="privacyPolicy">Política de privacidad</a></footer>
+  <footer class="shell site-footer"><span>Browsen</span><a href="./privacy.html" data-privacy-link data-i18n="privacyPolicy">Política de privacidad</a><a href="https://github.com/gomez5757/browsen">GitHub</a></footer>
   <dialog id="save-dialog" aria-labelledby="save-title">
     <h2 id="save-title" data-i18n="recipeTitle">Cómo se guardan las recetas</h2>
-    <p data-i18n="recipeDescription">En Browsen puedes guardar pares de portales, reglas de comparación y recetas locales en tu equipo sin suscripciones de pago. Este ejemplo de página usa datos ficticios y no guarda nada.</p>
+    <ol class="how">
+      <li data-i18n="recipe1">Le dices a tu asistente: «Graba cómo descargo la factura del mes».</li>
+      <li data-i18n="recipe2">Haces la tarea una vez en la pestaña y pulsas Detener.</li>
+      <li data-i18n="recipe3">Otro día le pides: «Descarga la factura de noviembre», y repite los mismos pasos con ese mes.</li>
+    </ol>
+    <p class="muted" data-i18n="recipeDescription">La receta se guarda en tu equipo. Esta página es una demostración y no guarda nada.</p>
     <form method="dialog"><button class="primary" data-i18n="close">Cerrar</button></form>
   </dialog>
 </body>

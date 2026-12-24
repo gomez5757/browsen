@@ -415,9 +415,8 @@ export class ViewerHub {
       client.sending = false;
       if (!client.closed && (client.controlQueue.length || client.pendingFrame)) this.pump();
     }, () => {
-      client.closed = true;
-      client.pendingFrame = undefined;
-      client.controlQueue.length = 0;
+      if (client.closed) return;
+      this.detachClient(client.peer);
       client.peer.close();
     });
   }

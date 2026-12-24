@@ -2,7 +2,7 @@ import { all, clampNumber, enc, entries, evaluateIsolated, fromEntries, hasOwn, 
 import { isSecretName, mayBeSensitive, REDACTED, redactSensitiveText } from './redact-sensitive.js';
 import { redactUrl } from './urls.js';
 
-export interface NetworkCapture { urlContains?: string; maxChars?: number; full?: boolean; stream?: (chunk: CollectChunk) => void; allowUrl?: (url: string) => boolean }
+export interface NetworkCapture { diagnostic?: boolean; urlContains?: string; maxChars?: number; full?: boolean; stream?: (chunk: CollectChunk) => void; allowUrl?: (url: string) => boolean }
 export interface CollectChunk {
   url?: string; status?: number; body?: string; bodyError?: boolean; skippedLarge?: boolean;
   retryAfter?: number; remaining?: number; reset?: number;
@@ -19,9 +19,11 @@ const TEXT_MIME = /json|text|xml|javascript|csv|graphql/i, JSON_ESCAPE_RE = /["\
 const GET_BODY = 'Network.getResponseBody';
 
 type Pending = CapturedCall & { t: chrome.debugger.DebuggerSession; id: string; d?: Promise<void>; r?: CollectChunk };
+type ResponseInfo = { url?: string; status: number; mimeType?: string; headers?: Record<string, unknown>;
+  timing?: Record<string, number>; protocol?: string; connectionReused?: boolean; fromDiskCache?: boolean; fromServiceWorker?: boolean };
 type NetworkEvent = {
   requestId?: string; type?: string; request?: { url: string; method: string }; wallTime?: number; timestamp?: number; encodedDataLength?: number;
-  response?: { url?: string; status: number; mimeType?: string; headers?: Record<string, unknown> }; errorText?: string; canceled?: boolean;
+  response?: ResponseInfo; redirectResponse?: ResponseInfo; errorText?: string; canceled?: boolean;
 };
 
 function rateInfo(headers: Record<string, unknown> = {}): CollectChunk {
@@ -29,8 +31,8 @@ function rateInfo(headers: Record<string, unknown> = {}): CollectChunk {
   for (const [name, value] of entries(headers)) {
     const k = name.toLowerCase();
     const f = k === 'retry-after' ? 'retryAfter' : k === 'x-rate-limit-remaining' ? 'remaining' : k === 'x-rate-limit-reset' ? 'reset' : undefined;
-    if (f && /^\d+$/.test(String(value))) {
-      const n = +String(value);
+    if (f && /^\d+$/.test(value as string)) {
+      const n = +(value as string);
       if (isInt(n)) res[f] = min(f === 'retryAfter' ? 86400 : 4_000_000_000, n);
     }
   }
@@ -150,9 +152,37 @@ export function shapeBody(raw: string, budget: number): { body?: unknown; trunca
 
 export async function startNetworkCapture(session: TabSession, opts: NetworkCapture = {}): Promise<{ stop(): Promise<CaptureResult> }> {
   const { stream, allowUrl } = opts, filter = opts.urlContains?.toLowerCase(), full = opts.full === true;
+  const misses = (url: string) => filter && !url.toLowerCase().includes(filter);
   let bodyRoom = 2_500_000, accepting = true, dropped = 0, open = true;
   const budget = clampNumber(trunc(opts.maxChars ?? 8000), 500, 100_000);
   const pending = mp<string, Pending>(), finished: Pending[] = [], bodies = st<Promise<void>>();
+  const diagnostic = opts.diagnostic ?? (session as TabSession & NetworkCapture).diagnostic;
+  const rows: CapturedCall[] = [], sessions = mp<string, number>();
+  const span = (a?: number, b?: number) => a != null && b != null && a >= 0 && b >= a && Number.isFinite(b) ? round((b - a) * 1000) / 1000 : null;
+  const begin = (targetSessionId: number, requestId: number, hop: number, start?: number) => {
+    let headers: number | undefined;
+    const row = { method: '', url: '', targetSessionId, requestId, hop, incomplete: true, failed: false, redirect: false,
+      downloadMs: null as number | null, totalMs: null as number | null };
+    rows.push(row);
+    function response(r?: ResponseInfo) {
+      const t = r?.timing, base = t?.requestTime, end = t?.receiveHeadersEnd;
+      if (base != null && end != null && end >= 0) headers = base * 1000 + end;
+      Object.assign(row, {
+        status: r?.status ?? null, protocol: r?.protocol ?? null, connectionReused: r?.connectionReused ?? null,
+        fromDiskCache: r?.fromDiskCache ?? null, fromServiceWorker: r?.fromServiceWorker ?? null,
+        queueMs: span(Number(start) * 1000, Number(base) * 1000), dnsMs: span(t?.dnsStart, t?.dnsEnd),
+        connectMs: span(t?.connectStart, t?.connectEnd), tlsMs: span(t?.sslStart, t?.sslEnd),
+        sendMs: span(t?.sendStart, t?.sendEnd), ttfbMs: span(t?.sendEnd, t?.receiveHeadersStart),
+      });
+    }
+    response();
+    return { row, response, finish(timestamp?: number) {
+      row.incomplete = false;
+      row.totalMs = span(Number(start) * 1000, Number(timestamp) * 1000);
+      row.downloadMs = span(headers, Number(timestamp) * 1000);
+    } };
+  };
+  const reqs = mp<string, ReturnType<typeof begin>>();
   const getBody = (c: Pending) => send<{ body: string; base64Encoded: boolean }>(c.t, GET_BODY, { requestId: c.id });
 
   const onEvent = (src: chrome.debugger.DebuggerSession, method: string, params?: object) => {
@@ -160,13 +190,45 @@ export async function startNetworkCapture(session: TabSession, opts: NetworkCapt
     const p = params as NetworkEvent;
     if (!p.requestId) return;
     const key = `${src.sessionId ?? ''}:${p.requestId}`;
+    if (diagnostic) {
+      const prev = reqs.get(key);
+      if (method === NET_REQ && p.request) {
+        reqs.delete(key);
+        if (prev && p.redirectResponse) {
+          prev.response(p.redirectResponse);
+          prev.row.redirect = true;
+          prev.finish(p.timestamp);
+        }
+        if (misses(p.request.url)) return;
+        if (rows.length >= 500) { dropped++; return; }
+        const id = src.sessionId ?? '';
+        if (!sessions.has(id)) sessions.set(id, sessions.size);
+        const chain = p.redirectResponse && prev?.row;
+        const next = begin(sessions.get(id)!, chain?.requestId ?? rows.length, chain ? chain.hop + 1 : 0, p.timestamp);
+        next.row.method = /^(GET|HEAD|POST|PUT|DELETE|PATCH|OPTIONS)$/.test(p.request.method) ? p.request.method : '';
+        reqs.set(key, next);
+      } else if (prev) {
+        if (method === NET_RESP) prev.response(p.response);
+        if (method === NET_FIN || method === NET_FAIL) {
+          prev.row.failed = method === NET_FAIL;
+          prev.finish(p.timestamp);
+          reqs.delete(key);
+        }
+      }
+      return;
+    }
     if (method === NET_REQ && p.request && (full || p.type === 'Fetch' || p.type === 'XHR')) {
       pending.delete(key);
-      if (!accepting || (stream && !allowUrl?.(p.request.url)) || (filter && !p.request.url.toLowerCase().includes(filter)) || (stream && pending.size >= 256)) return;
+      if (!accepting || (stream && !allowUrl?.(p.request.url)) || (misses(p.request.url)) || (stream && pending.size >= 256)) return;
       const t = src.sessionId ? { tabId: session.tabId, sessionId: src.sessionId } : session.root;
       pending.set(key, { method: p.request.method, url: redactUrl(p.request.url), t, id: p.requestId,
         ...(full && { type: p.type ?? 'Other', startedAt: (p.wallTime ?? 0) * 1000, durationMs: p.timestamp ?? 0 }) });
       return;
+    }
+    // A collection captures in rounds: adopt a request that left between two of them when its answer arrives.
+    if (stream && method === NET_RESP && !pending.has(key) && pending.size < 256 && (p.type === 'Fetch' || p.type === 'XHR') && p.response?.url &&
+        allowUrl?.(p.response.url) && !misses(p.response.url)) {
+      pending.set(key, { method: '', url: redactUrl(p.response.url), t: src.sessionId ? { tabId: session.tabId, sessionId: src.sessionId } : session.root, id: p.requestId });
     }
     const call = pending.get(key);
     if (!call) return;
@@ -178,7 +240,7 @@ export async function startNetworkCapture(session: TabSession, opts: NetworkCapt
         .filter(([n]) => !/cookie/i.test(n)).map(([n, v]) => [n, String(v).slice(0, 2000)]));
       if (stream) {
         call.r = rateInfo(p.response.headers);
-        if (call.status === 401 || call.status === 403 || call.status === 429) { stream({ url: call.url, status: call.status, ...call.r }); pending.delete(key); }
+        if (call.status > 499 || call.status === 401 || call.status === 403 || call.status === 429) { stream({ url: call.url, status: call.status, ...call.r }); pending.delete(key); }
       }
     } else if (method === NET_FIN || method === NET_FAIL) {
       pending.delete(key);
@@ -208,11 +270,12 @@ export async function startNetworkCapture(session: TabSession, opts: NetworkCapt
   };
 
   onDebugger(onEvent);
-  await trackNetwork(session);
+  try { await trackNetwork(session); } catch (e) { offDebugger(onEvent); throw e; }
   return {
     async stop() {
-      accepting = false;
-      const deadline = now() + min(3000, max(0, session.remaining())), rem = () => max(0, deadline - now());
+      // The page may ask for its next page while this round waits for the current one.
+      accepting = !!stream;
+      const deadline = now() + min(3000, max(0, session.left())), rem = () => max(0, deadline - now());
       try {
         while (!session.signal?.aborted && (pending.size || bodies.size || finished.some(c => c.d)) && rem() > 0) {
           if (!pending.size && !bodies.size) {
@@ -224,6 +287,7 @@ export async function startNetworkCapture(session: TabSession, opts: NetworkCapt
           await sleep(min(50, rem()), session.signal);
         }
       } finally { open = false; offDebugger(onEvent); }
+      if (diagnostic) return { calls: [], log: rows, dropped, unfinished: reqs.size };
       const tail = { ...(dropped && { dropped }), ...(pending.size && { unfinished: pending.size }) };
       if (full) return { calls: [], log: finished.map(({ t: _t, id: _i, d: _d, r: _r, ...c }) => c), ...tail };
       let left = budget;

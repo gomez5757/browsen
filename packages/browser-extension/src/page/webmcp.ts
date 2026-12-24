@@ -3,12 +3,14 @@ type Tool = { name: string; title?: string; description?: string; inputSchema?: 
 type ModelContext = { getTools(): Promise<Tool[]>; executeTool(tool: Tool, input: object, options: { signal: AbortSignal }): Promise<unknown> };
 type LegacyContext = { listTools(): Tool[]; executeTool(name: string, input: string): Promise<unknown> };
 type CallResult = { status: 'ok'; output: unknown } | { status: 'navigated' } | { status: 'error'; error: string };
-type CallGuard = { url: string; timeOrigin: number; readOnly: boolean; consequential: boolean; title: string };
-export type WebmcpListResult = { available: boolean; tools: { name: string; title: string; description: string; inputSchema: string | null; inputSchemaTruncated?: true; annotations: Annotations }[] };
+type CallGuard = { url: string; timeOrigin: number; fingerprint: string };
+export type WebmcpListResult = { available: boolean; tools: { name: string; fingerprint?: string; title: string; description: string; inputSchema: string | null; inputSchemaTruncated?: true; annotations: Annotations }[] };
 export type WebmcpCallResult = CallResult;
 
-export async function webmcp(name?: string, input?: object, timeoutMs?: number, guard?: CallGuard): Promise<WebmcpListResult | CallResult> {
+export async function webmcp(name?: string, input?: object, timeoutMs?: number, guard?: CallGuard, requested?: string): Promise<WebmcpListResult | CallResult> {
   const isFn = (v: unknown) => typeof v === 'function', isS = (v: unknown): v is string => typeof v === 'string';
+  // Compare the entire descriptor, including the parts omitted from the public listing.
+  const fingerprint = (t: Tool) => JSON.stringify([t.name, t.title, t.description, t.inputSchema, t.annotations]);
   const get = () => {
     const m = (document as Document & { modelContext?: ModelContext }).modelContext;
     const l = (navigator as Navigator & { modelContextTesting?: LegacyContext }).modelContextTesting;
@@ -27,6 +29,7 @@ export async function webmcp(name?: string, input?: object, timeoutMs?: number, 
         }
         const s = t.inputSchema, j = (isS(s) ? s : JSON.stringify(s ?? null)) ?? 'null';
         return {
+          ...(requested === t.name && { fingerprint: fingerprint(t) }),
           name: t.name, title: isS(t.title) ? t.title : '', description: isS(t.description) ? t.description.slice(0, 500) : '',
           inputSchema: j.length <= 4000 ? j : null, ...(j.length > 4000 && { inputSchemaTruncated: true as const }), annotations,
         };
@@ -45,11 +48,10 @@ export async function webmcp(name?: string, input?: object, timeoutMs?: number, 
       const tools = await c.list();
       if (ac.signal.aborted) return err(W + 'TIMEOUT');
       if (!same()) return err('DOCUMENT_CHANGED');
-      const t = tools.find(x => x.name === name && (x.source === undefined || x.source === window));
+      const matches = tools.filter(x => x.name === name && (x.source === undefined || x.source === window));
+      const t = matches[0];
       if (!t) return err(W + 'TOOL_NOT_FOUND');
-      if (guard && (guard.readOnly !== (t.annotations?.readOnlyHint === true) ||
-          guard.consequential !== (t.annotations?.consequentialHint === true) ||
-          guard.title !== (isS(t.title) ? t.title : ''))) return err(W + 'TOOL_CHANGED');
+      if (matches.length !== 1 || (guard && guard.fingerprint !== fingerprint(t))) return err(W + 'TOOL_CHANGED');
       const output = c.m ? await c.m.executeTool(t, input!, { signal: ac.signal }) : await c.l!.executeTool(name, JSON.stringify(input));
       return output === null ? { status: 'navigated' } : { status: 'ok', output };
     };

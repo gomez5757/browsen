@@ -30,7 +30,7 @@ function dedupeFailed(items: FailedRequestDiagnostic[]): FailedRequestDiagnostic
 
 const lastSeen = mp<number, number>(), removedWatched = new WeakSet<object>();
 
-type Snapshot = { url: string; resources: { name: string; duration: number; initiatorType: string; responseStatus?: number; transferSize?: number }[] };
+type Snapshot = { url: string; resources: { name: string; at?: number; duration: number; initiatorType: string; responseStatus?: number; transferSize?: number }[] };
 type DiagEvent = {
   entry?: { level: string; text: string; source?: string; url?: string; lineNumber?: number; timestamp?: number };
   exceptionDetails?: { text: string; url?: string; lineNumber: number; exception?: { description?: string } };
@@ -49,25 +49,26 @@ export async function readPageDiagnostics(session: TabSession, options: Diagnost
   let collecting = true, closed = false;
   const setDomains = (act: 'enable' | 'disable') => all([
     'Log', ...(act === 'enable' || !session.attachedExternally ? ['Runtime'] : []),
-    ...(act === 'enable' || !session.networkTracked ? ['Network'] : []),
+    ...(act === 'enable' || !session.netOn ? ['Network'] : []),
   ].map(d => sendQ(session.root, `${d}.${act}`)));
   const since = options.sinceLastCall ? lastSeen.get(session.tabId) ?? 0 : 0, search = options.search?.toLowerCase();
   let newest = since;
+  const wanted = (text: string) => !search || text.toLowerCase().includes(search);
   const addConsole = (time = 0, level: string, text: string, source?: string, url?: string, line?: number) => {
     if (level !== 'error' && !(level === 'warning' && (options.includeWarnings ?? true)) && !(options.allLevels && level !== 'warning')) return;
     newest = max(newest, time);
     const clean = cleanText(text);
-    if ((since && time <= since) || (search && !clean.toLowerCase().includes(search))) return;
+    if ((since && time <= since) || !wanted(clean)) return;
     const item = { level, text: clean, ...(source && { source }), ...(url && { url: redactUrl(url) }), ...(line !== undefined && { line }) };
     logsRaw.push(item); times.set(item, time);
   };
   const onEvent = (src: TabSession['root'], method: string, params?: object) => {
-    if (src.tabId !== session.tabId || !collecting || closed || !params || session.signal?.aborted || session.remaining() <= 0) return;
+    if (src.tabId !== session.tabId || !collecting || closed || !params || session.signal?.aborted || session.left() <= 0) return;
     const p = params as DiagEvent;
     if (method === 'Log.entryAdded' && p.entry) {
       const e = p.entry;
       addConsole(e.timestamp, e.level, e.text, e.source, e.url, e.lineNumber);
-      if (e.source === 'network' && e.level === 'error' && e.url) {
+      if (e.source === 'network' && e.level === 'error' && e.url && !(since && (e.timestamp ?? 0) <= since)) {
         const m = /\bstatus of (\d{3})\b/i.exec(e.text), status = m ? +m[1]! : undefined, url = redactUrl(e.url);
         if (status === undefined) failedRequests.push({ url, errorText: cleanText(e.text) });
         else if (status >= 400) failedRequests.push({ url, status });
@@ -96,7 +97,7 @@ export async function readPageDiagnostics(session: TabSession, options: Diagnost
     off = onAbort(session.signal, () => stop(new Error(E_CANCEL)));
     const arm = () => {
       stopTimer(dTimer);
-      const r = session.remaining();
+      const r = session.left();
       if (r > 0 && r <= 0x7fffffff) dTimer = timer(() => stop(new Error(E_DEADLINE)), r);
     };
     arm();
@@ -104,7 +105,7 @@ export async function readPageDiagnostics(session: TabSession, options: Diagnost
       await setDomains('enable');
       if (closed || session.signal?.aborted) return;
       stopTimer(dTimer);
-      const dur = min(listenMs, session.remaining());
+      const dur = min(listenMs, session.left());
       if (dur > 0) await pr<void>(r => {
         const t = timer(() => { finishListen = undefined; r(); }, dur);
         finishListen = () => { stopTimer(t); finishListen = undefined; r(); };
@@ -117,7 +118,9 @@ export async function readPageDiagnostics(session: TabSession, options: Diagnost
     const snap = await race([collect, stopped]).catch((e: unknown) => fail(cleanText(errStr(e))));
     if (session.signal?.aborted) fail(E_CANCEL);
     const resources = snap?.resources ?? [];
-    for (const { name, duration, initiatorType, responseStatus, transferSize } of resources) {
+    for (const { name, at = 0, duration, initiatorType, responseStatus, transferSize } of resources) {
+      if (since && at && at <= since) continue;
+      newest = max(newest, at);
       const url = redactUrl(name), type = initiatorType ? { resourceType: initiatorType } : {};
       if (duration >= slowMs) slowRequests.push({ url, durationMs: duration, ...type, transferSize: transferSize ?? null });
       if (responseStatus !== undefined && responseStatus >= 400) failedRequests.push({ url, status: responseStatus, ...type });
@@ -125,7 +128,7 @@ export async function readPageDiagnostics(session: TabSession, options: Diagnost
     const reqList = options.requests ? resources.filter(({ initiatorType: t }) => t === 'fetch' || t === 'xmlhttprequest')
       .map(({ name, duration, responseStatus: s, transferSize: z }) => ({ url: redactUrl(name), durationMs: round(duration), ...(s && { status: s }), ...(z && { transferSize: z }) }))
       .slice(-limit) : undefined;
-    const logs = unique(logsRaw), failed = dedupeFailed(failedRequests), slow = unique(slowRequests).sort((a, b) => b.durationMs - a.durationMs);
+    const logs = unique(logsRaw), failed = dedupeFailed(failedRequests).filter(f => wanted(`${f.url} ${f.status ?? ''} ${f.errorText ?? ''}`)), slow = unique(slowRequests).sort((a, b) => b.durationMs - a.durationMs);
     if (!search) lastSeen.set(session.tabId, logs.length > limit ? max(since, ...logs.slice(0, limit).map(i => times.get(i) ?? 0)) : newest);
     return { url: redactUrl(snap?.url ?? ''), ...(reqList && { requests: reqList }), console: logs.slice(0, limit), failedRequests: failed.slice(0, limit),
       slowRequests: slow.slice(0, limit), truncated: [logs, failed, slow].some(l => l.length > limit) };

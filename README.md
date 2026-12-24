@@ -6,33 +6,40 @@ Browsen is MIT-licensed and distributed from source. Chrome Web Store and Firefo
 
 ## Highlights
 
-- **Background agent spaces (`Browsen · <space>`):** opens and reuses tabs inside collapsed tab groups without stealing focus or activating windows. User tabs stay untouched unless an agent targets one by `tabId`. Each MCP session gets its own space (`agente`, `agente 2`...), so agents working in parallel never share tabs.
+- **Background agent spaces (`Browsen · <space>`)** Each MCP session works exclusively in background tabs it created and owns. Sessions can use the same space name without sharing tabs. Personal tabs stay out of reach, even by `tabId`.
 - **Multi-frame accessibility tree (`browsen_tree`):** reads the main document, framesets and same-origin and cross-origin iframes into a compact tree with numbered references (`[e1]`, `[e2]`...). Supports `interactiveOnly`, substring `filter`, subtree `scope` and per-view `diff`. References expire on navigation (`REF_UNKNOWN`).
 - **Clean reader and page search (`browsen_read`):** returns the main visible content and links without navigation, chrome or cookie banners. With `search` it returns only the lines of the whole page that contain the text, including menus and sidebars.
 - **Batched steps (`browsen_run`):** up to 50 steps per call across frames, with real mouse and keyboard events, `find` queries, `back`/`forward`/`reload`, smart waits, `expectedOrigin` guards and dialog handling. It can also save a page as PDF, download files into a dated `Downloads\Browsen` folder, record the tab as video (`record`) and capture network calls with redacted bodies (`capture`). Videos are not masked: review them before sharing.
 - **Privacy redaction and annotated screenshots (`browsen_screenshot`):** text and URL outputs are redacted by format. Screenshots mask sensitive page content by default. `annotate: true` labels elements with their `[eN]` references.
-- **Permission levels and panic stop:** the extension menu sets the level (see below). `strict_read` mode exposes 16 read tools and `interactive` mode 31. **Parar ya** (`Alt+Shift+X`) aborts every run at once and keeps execution locked across restarts until the user resumes it.
+- **Permission levels and panic stop:** the extension menu sets the level (see below). `strict_read` mode exposes 17 tools including passive waterfall reads and `interactive` mode 31. **Parar ya** (`Alt+Shift+S`) aborts every run at once and keeps execution locked across restarts until the user resumes it.
 - **Hand-over to a person (`browsen_handover`):** when the agent needs a manual step, such as signing in, Browsen shows a notification and a card in the page. A sign-in ends by itself once the tab leaves the sign-in pages. Browsen does not solve captchas.
 - **Secrets the agent never sees:** an agent can copy an API key from a page into your project's `.env` file, type a key from that file into another site, and create accounts with a generated password that nobody sees. Passwords go to the Browsen vault and, optionally, to Bitwarden (unlock it once with `browsen bitwarden`). [Details](docs/agent-tools.md#secrets-and-new-accounts)
 - **Tables, fields and reconciliation:** extracts HTML and ARIA tables for paging and querying (`browsen_query`), compares tables across tabs (`browsen_reconcile_preview`) and reads up to 30 labelled fields with checks for Spanish NIF, NIE, CIF, IBAN, dates and amounts (`browsen_extract_fields`).
 - **Recipes:** record a task once and replay it with parameters. [Recipes](docs/agent-tools.md#mcp-tools) support resumable batches, schedules, final-page checks and repair of changed controls. Password fields are stored as secrets.
 
+- **Batch reading and control flow.** Read up to 10 pages with `browsen_tree` and use a declarative `flow` for conditions, bounded loops and read retries.
+- **Performance.** [Examples](docs/agent-tools.md#performance-examples) cover reversible CPU and network emulation, request waterfalls, heap changes, aggregate CSS coverage and versioned audits on compatible extensions.
+
 ## Permission levels
 
 The extension menu offers four levels: **Read only**, **Ask for everything**, **Ask for sensitive steps** (the default) and **Don't ask**. Labels follow the browser language. When Browsen asks, answer **Allow** or **Cancel** in the notification or in the card on the page. The default level also asks before an agent opens an address that carries data to a new site, and a key from a `.env` file typed on a new site always asks, whatever the level. Local development sites on `localhost` skip the questions but still respect **Read only**.
 
-`browsen permisos` shows the current level. `browsen permisos subir <level>` moves to a stricter level (`no_ask`, `ask_sensitive`, `ask_all`, `read_only`, in that order). Granting more permissions is only possible from the extension menu. When you schedule a recipe, Browsen asks whether it may run without asking at each step.
+In this guide `browsen` stands for `node ./packages/cli-mcp/dist/bin.js`, run from the project folder. `browsen permisos` shows the current level. `browsen permisos subir <level>` moves to a stricter level (`no_ask`, `ask_sensitive`, `ask_all`, `read_only`, in that order). Granting more permissions is only possible from the extension menu. When you schedule a recipe, Browsen asks whether it may run without asking at each step.
+
+**Local risk of `no_ask`.** Only you can enable this level in the extension popup. Only `no_ask` allows the `eval` step. In `read_only`, `ask_all` and `ask_sensitive`, Browsen rejects it before CDP with `EVAL_REQUIRES_NO_ASK`, even on localhost.
+
+Agent JavaScript runs without approval cards in agent-owned tabs in your normal Chrome or Brave session, with your signed-in accounts. It can read the DOM, use the tab’s session and send data from the page. Use `no_ask` only if you trust both the task and the pages you visit. Changing level (`modeEpoch`) or stopping with `Alt+Shift+S` or `browsen panic` immediately revokes permission. This cannot undo actions already taken.
 
 ## Supported browsers
 
-- **Chromium (Chrome 132+, Brave, Edge, MV3).** Full background automation uses eleven permissions (`debugger`, `nativeMessaging`, `tabs`, `tabGroups`, `downloads`, `webNavigation`, `storage`, `notifications`, `alarms`, `scripting`, `webRequest`) and access to http and https sites, which adds no install warning beyond the one `debugger` already shows. The unpacked build is in `packages/browser-extension/dist/chrome`.
+- **Chromium (Chrome 132+ and Brave, MV3).** Full background automation uses eleven permissions (`debugger`, `nativeMessaging`, `tabs`, `tabGroups`, `downloads`, `webNavigation`, `storage`, `notifications`, `alarms`, `scripting`, `webRequest`) and access to http and https sites, which adds no install warning beyond the one `debugger` already shows. The unpacked build is in `packages/browser-extension/dist/chrome`.
 - **Firefox (`browsen@browsen.dev`).** The popup shares counts of elements in the selected tab when the user asks for a summary. It uses `activeTab`, `scripting` and `nativeMessaging`, asks for consent before sending anything to the local host, and is not allowed in private windows. `npm run build` also builds `packages/browser-extension/dist/firefox`.
 
-The Node.js packages and CLI are version `0.2.0`. The Chrome and Firefox extensions are version `0.13.0`.
+Chrome and Brave are the primary targets. Edge still needs independent validation.
 
 ## Quick start
 
-Use **Node.js 24 LTS** with its bundled **npm**. The native host installer and the full test suite currently need Windows.
+Use **Node.js 24 LTS** with its bundled **npm**. Build locally without a store on Windows, macOS or Linux. macOS and Linux also need a C compiler at `/usr/bin/cc` (Xcode Command Line Tools, or `gcc`). The PowerShell example uses Windows. On macOS and Linux, register the host with the same installer from a shell using `node --input-type=module -e "import { installNativeHost } from './packages/native-host/dist/index.js'; await installNativeHost({chrome: process.argv[1]})" "$CHROME_ID"` after setting `CHROME_ID` to the unpacked extension ID.
 
 1. Clone and build.
 
@@ -44,7 +51,7 @@ Use **Node.js 24 LTS** with its bundled **npm**. The native host installer and t
    ```
 
 2. In Chrome, open `chrome://extensions`, enable **Developer mode** and choose **Load unpacked**. Select `packages/browser-extension/dist/chrome` and copy the extension's 32-character ID.
-3. Register the native messaging host for your Windows user and paste the Chrome ID when prompted. The installer registers only the browsers you list. To use Browsen in Brave or Edge too, add `brave: '<id>'` or `edge: '<id>'` with the ID that browser shows.
+3. Register the native messaging host for your user account and paste the Chrome ID when prompted. The installer registers only the browsers you list. To use Browsen in Brave or Edge too, add `brave: '<id>'` or `edge: '<id>'` with the ID that browser shows.
 
    ```powershell
    $chromeId = (Read-Host 'Chrome extension ID').Trim()
@@ -57,6 +64,8 @@ Use **Node.js 24 LTS** with its bundled **npm**. The native host installer and t
    '@ | node --input-type=module - $chromeId
    if ($LASTEXITCODE -ne 0) { throw 'Native host installation failed.' }
    ```
+
+   To undo the registration later, run `node ./packages/cli-mcp/dist/bin.js uninstall`. It keeps your data. Remove the extension itself from the browser.
 
 4. Start the bridge at the repository root and leave it running.
 
@@ -71,24 +80,13 @@ Use **Node.js 24 LTS** with its bundled **npm**. The native host installer and t
    node ./packages/cli-mcp/dist/bin.js status
    ```
 
-5. Connect your agent. `node ./packages/cli-mcp/dist/bin.js init` writes the MCP configuration for `claude-code`, `codex`, `cursor`, `paseo`, `t3-code`, `opencode` or `antigravity`, with a preview and undo. Or try a call from the CLI: open a page in the background and read its tree. Use the `id` from your own response.
+5. Connect your agent. `node ./packages/cli-mcp/dist/bin.js init claude-code --mode interactive` writes the MCP configuration, with `--dry-run` for a preview and `--undo` to revert it. It also takes `codex`, `cursor`, `paseo`, `t3-code`, `opencode` or `antigravity`. Without `--mode interactive` the agent only gets the reading tools and cannot open pages.
 
-   ```powershell
-   '{"url":"https://example.com/","space":"quickstart","active":false}' | Set-Content -Encoding Ascii open.json
-   node ./packages/cli-mcp/dist/bin.js exec tabs.open open.json --interactive --browser=chrome
-   '{"tabId":42}' | Set-Content -Encoding Ascii tree.json
-   node ./packages/cli-mcp/dist/bin.js exec tab.tree tree.json --browser=chrome
-   ```
-
-   ```json
-   {"tabId":42,"url":"https://example.com/","title":"Example Domain","frames":1,"text":"# Example Domain\n[e1] link \"Learn more\"","truncated":false}
-   ```
-
-   For arguments with non-ASCII characters, save the JSON file as UTF-8 without a BOM.
+   In one interactive MCP session, call `browsen_open` with `{"url":"https://example.com/","space":"quickstart"}`. Pass the returned `id` as `tabId` to `browsen_tree`, then call `browsen_space_close` with `{"space":"quickstart"}`. Reconnecting starts a new session and invalidates previous cursors.
 
 ## CLI and MCP server
 
-The `exec` command targets Chromium browsers (`chrome`, `brave`, `edge`). A globally installed or linked `browsen` command works the same way.
+Browser actions require protocol v3 with `ownership-v1`. Each standalone CLI invocation starts a new connection. Use one interactive MCP session for multiple calls on the same tab. Status and emergency stop remain available with older daemons.
 
 ```sh
 # Start the stdio MCP server (strict_read by default)
@@ -99,6 +97,12 @@ node ./packages/cli-mcp/dist/bin.js mcp --mode interactive
 node ./packages/cli-mcp/dist/bin.js doctor chrome
 node ./packages/cli-mcp/dist/bin.js status
 
+# Preview extension setup without changing profiles
+node ./packages/cli-mcp/dist/bin.js setup --browser chrome,brave --dry-run --json
+
+# Inspect the offline update options for an existing Windows installation
+node ./packages/cli-mcp/dist/bin.js update --help
+
 # Sign in to a site with a saved account, and list password managers
 node ./packages/cli-mcp/dist/bin.js login <url> --browser=chrome
 node ./packages/cli-mcp/dist/bin.js auth providers
@@ -106,6 +110,8 @@ node ./packages/cli-mcp/dist/bin.js auth providers
 # Emergency stop
 node ./packages/cli-mcp/dist/bin.js panic
 ```
+
+Run `setup --help` for profile selection, pairing and optional client configuration. If `doctor --json` returns `HOST_MISSING`, complete native host registration as described above before retrying. Setup handles the extension and client. Use `update --dry-run` with an offline update and an independently verified digest before applying it. Use `update --resume` on its own to recover an interrupted update.
 
 ### Limit the sites agents can use
 
@@ -115,7 +121,7 @@ node ./packages/cli-mcp/dist/bin.js panic
 
 In Chrome and Brave, open the Browsen menu and choose **View log**. The viewer shows today's activity and lets you pick another day. Each entry has the local time, browser, site, action, result and duration. Sensitive actions also keep masked screenshots from before and after.
 
-`browsen registro` prints the log in the terminal, and `browsen registro YYYY-MM-DD` prints a given day. The daemon stores the log in `%LOCALAPPDATA%\Browsen\registro` and deletes entries and screenshots older than 90 days. It includes recipe recordings and scheduled runs. For typed text it only keeps the number of characters.
+`browsen registro` prints the log in the terminal, and `browsen registro YYYY-MM-DD` prints a given day. The daemon stores the log in `%LOCALAPPDATA%\Browsen\registro` and deletes entries and screenshots older than 90 days. It includes recipe recordings and scheduled runs. For typed text it only keeps the number of characters, and for sensitive actions it adds the name of the button.
 
 ## Store packages
 

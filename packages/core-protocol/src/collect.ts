@@ -1,10 +1,16 @@
 import { z } from 'zod';
+import { IdSchema, ownObject } from './common.js';
+
+export const CollectSnapshotSchema = ownObject(z.strictObject({
+  snapshotId: IdSchema, ownerId: IdSchema.optional(),
+}));
+export type CollectSnapshot = z.infer<typeof CollectSnapshotSchema>;
 
 const collectionId = z.string().regex(/^c_[a-z0-9]{10,30}$/);
 const integer = (min: number, max: number) => z.int().min(min).max(max);
 export const CollectSchema = z.strictObject({
-  url: z.string().max(2048).refine(value => URL.canParse(value) && new URL(value).protocol === 'https:' &&
-    !new URL(value).username && !new URL(value).password, 'url must be https:// without user or password; for another page open it first and pass tabId.').optional(),
+  url: z.string().max(2048).refine(value => URL.canParse(value) && /^(https:|http:\/\/(localhost|127\.0\.0\.1)[:/])/i.test(new URL(value).href) &&
+    !new URL(value).username && !new URL(value).password, 'url must be https:// (or http://localhost) without user or password; for another page open it first and pass tabId.').optional(),
   tabId: z.int().nonnegative().optional(), jobId: collectionId.optional(), into: collectionId.optional(),
   stop: z.literal(true).optional(), resume: z.literal(true).optional(),
   source: z.enum(['auto', 'api', 'dom']).optional(), preset: z.enum(['auto', 'none', 'x_posts']).optional(),

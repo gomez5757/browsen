@@ -35,7 +35,7 @@ afterAll(() => {
 afterEach(() => vi.useRealTimers());
 
 const url = 'https://example.test/';
-const tab = { id: 1, url, incognito: false };
+const tab = { id: 1, url, incognito: false, groupId: 8 };
 const consent = { data_collection: ['websiteContent', 'technicalAndInteraction'] };
 const capabilities = { features: [], security: [] };
 const handshake = { ok: true, version: PROTOCOL_VERSION, capabilities };
@@ -58,6 +58,7 @@ function openPopup() {
   const browser = {
     permissions: { request: vi.fn(async () => true), contains: vi.fn(async () => true) },
     tabs: { query: vi.fn(async () => [tab]) },
+    storage: { session: { get: vi.fn(async () => ({ agentSpaces: { tabs: [1, 2], groups: [8] } })) } },
     scripting: {
       executeScript: vi.fn(async ({ func, args }: { func: (url: string) => unknown; args: [string] }) =>
         [{ result: func(...args) }]),
@@ -111,6 +112,24 @@ it('rejects a private tab before capturing', async () => {
   expect(popup.browser.scripting.executeScript).not.toHaveBeenCalled();
   expect(popup.browser.runtime.connectNative).not.toHaveBeenCalled();
   expect(popup.output.textContent).toContain('regular web tab');
+});
+
+it('denies a personal tab even if it is in an owned group', async () => {
+  const popup = openPopup();
+  popup.browser.tabs.query.mockResolvedValueOnce([{ ...tab, id: 99 }]);
+  await popup.click();
+  expect(popup.browser.scripting.executeScript).not.toHaveBeenCalled();
+  expect(popup.browser.runtime.connectNative).not.toHaveBeenCalled();
+});
+
+it('does not send if the tab leaves its agent group during negotiation', async () => {
+  const popup = openPopup();
+  const { complete } = await negotiate(popup);
+  popup.browser.tabs.query.mockResolvedValueOnce([{ ...tab, groupId: 42 }]);
+  await popup.receive(handshake);
+  await complete;
+  expect(popup.port.postMessage).toHaveBeenCalledOnce();
+  expect(popup.port.disconnect).toHaveBeenCalledOnce();
 });
 
 it('drops the capture if the selected tab changed during capture', async () => {

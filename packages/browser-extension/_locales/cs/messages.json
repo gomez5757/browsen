@@ -1,9 +1,9 @@
 {
   "permissionSite24h": {
-    "message": "Povolit na tomto webu na 24 hodin"
+    "message": "Povolit na tomto webu vše na 24 hodin, včetně plateb"
   },
   "permissionSiteAlways": {
-    "message": "Vždy povolit na tomto webu"
+    "message": "Vždy povolit na tomto webu vše, včetně plateb"
   },
   "permissionSites": {
     "message": "Weby s oprávněním"
@@ -121,6 +121,15 @@
   "permissionAction_check": {
     "message": "změnit zaškrtávací políčko"
   },
+  "permissionAction_type": {
+    "message": "psát"
+  },
+  "permissionAction_mouse": {
+    "message": "použít myš"
+  },
+  "setShortcut": {
+    "message": "Nastavit zkratku"
+  },
   "permissionAction_press": {
     "message": "stisknout klávesu"
   },
@@ -129,6 +138,9 @@
   },
   "permissionAction_upload": {
     "message": "nahrát soubor"
+  },
+  "permissionAction_uploads": {
+    "message": "nahrát více souborů"
   },
   "permissionAction_download": {
     "message": "stáhnout"
@@ -194,7 +206,7 @@
     "message": "Po"
   },
   "logUnavailable": {
-    "message": "Záznam se nepodařilo otevřít."
+    "message": "Záznam se nepodařilo otevřít. Zkontrolujte připojení v nabídce Browsen a obnovte."
   },
   "languageTag": {
     "message": "cs"
@@ -202,14 +214,17 @@
   "cmdPanicStop": {
     "message": "Zastavit hned"
   },
+  "statusWaiting": {
+    "message": "Agent čeká na vás"
+  },
+  "statusOwn": {
+    "message": "Agent používá tuto kartu"
+  },
   "statusIdle": {
     "message": "Na této kartě neprobíhá žádná relace"
   },
   "statusDisconnected": {
     "message": "Browsen je odpojený"
-  },
-  "shortcutUnassigned": {
-    "message": "Klávesová zkratka není nastavena"
   },
   "statusUnavailable": {
     "message": "Stav se nepodařilo zjistit"
@@ -321,15 +336,158 @@
     "message": "obnovit uloženou relaci"
   },
   "viewerAccessLabel": {
-    "message": "Live viewer"
+    "message": "Živý náhled"
   },
   "viewerAccess_off": {
-    "message": "Off"
+    "message": "Vypnuto"
   },
   "viewerAccess_agent": {
-    "message": "Agent tabs only"
+    "message": "Pouze karty agenta"
   },
   "viewerAccess_all": {
-    "message": "All tabs"
+    "message": "Všechny karty"
+  },
+  "statusShared": {
+    "message": "Tato karta je sdílena s agentem"
+  },
+  "statusActive": {
+    "message": "Připojeno · pracuje na pozadí"
+  },
+  "shareTab": {
+    "message": "Sdílet tuto kartu s agentem"
+  },
+  "unshareTab": {
+    "message": "Ukončit sdílení této karty"
+  },
+  "permissionNoAskWarning": {
+    "message": "Upozornění. Agent může jednat bez dotazu."
+  },
+  "logFailed": {
+    "message": "Nedokončeno"
+  },
+  "logDenied": {
+    "message": "Oprávnění zamítnuto"
+  },
+  "pairTitle": {
+    "message": "Pair this profile with Browsen"
+  },
+  "pairChallenge": {
+    "message": "Code from browsen setup"
+  },
+  "pairConfirm": {
+    "message": "Confirm and show local code"
+  },
+  "pairInvalid": {
+    "message": "That code is not valid. Copy the whole code shown in the terminal."
+  },
+  "updatePending": {
+    "message": "Browsen byl aktualizován. Chcete-li používat novou verzi, znovu ho načtěte na stránce rozšíření."
+  },
+  "logTimeout": {
+    "message": "Čas vypršel"
+  },
+  "logStopped": {
+    "message": "Zastaveno"
+  },
+  "logDialog": {
+    "message": "Stránka zobrazovala dialog"
+  },
+  "logNotFound": {
+    "message": "Prvek nebyl nalezen"
+  },
+  "logRange": {
+    "message": "Ukládá se jen posledních 90 dní."
+  },
+  "logMissed": {
+    "message": "Neprovedeno: Browsen v daný čas neběžel"
+  },
+  "logDisconnected": {
+    "message": "Prohlížeč nebyl připojen"
+  },
+  "logTabCut": {
+    "message": "Ovládání karty bylo v prohlížeči přerušeno"
+  },
+  "logNotOwned": {
+    "message": "Panel už nepatřil agentovi"
+  },
+  "permissionSiteUntil": {
+    "message": "do $one$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "goToTab": {
+    "message": "Přejít na panel"
+  },
+  "permissionHelpRead": {
+    "message": "Čte karty, které sdílíte. Nic neotevírá ani nemění."
+  },
+  "permissionHelpAll": {
+    "message": "Zeptá se před každou změnou na stránce."
+  },
+  "permissionHelpSites": {
+    "message": "Na povolených webech se ptá jen před trvalým smazáním a změnou přístupu."
+  },
+  "permissionHelp": {
+    "message": "Zeptá se před odesláním, platbou, smazáním nebo zveřejněním."
+  },
+  "viewerHelp": {
+    "message": "Umožňuje sledovat a ovládat karty agenta z jiné aplikace."
+  },
+  "viewerHelpAll": {
+    "message": "Umožňuje sledovat a ovládat všechny vaše karty z jiné aplikace, nejen karty agenta."
+  },
+  "pairHelp": {
+    "message": "Vložte kód, který browsen setup zobrazí v terminálu. Stačí to jednou."
+  },
+  "disconnectedHelp": {
+    "message": "Otevřete aplikaci s agentem, například Claude nebo Codex, a používejte Browsen z ní."
+  },
+  "pairNext": {
+    "message": "Vraťte se do terminálu a zopakujte příkaz browsen setup s přidaným: --resume --code"
+  },
+  "statusTaken": {
+    "message": "Agent už tuto kartu nepoužívá. Chcete-li mu ji vrátit, sdílejte ji."
+  },
+  "logSearch": {
+    "message": "Hledat podle webu nebo akce"
+  },
+  "logOlder": {
+    "message": "Zobrazit starší"
+  },
+  "logFilterAll": {
+    "message": "Vše"
+  },
+  "logFilterDelicate": {
+    "message": "Citlivé"
+  },
+  "logFilterFailed": {
+    "message": "Neúspěšné"
+  },
+  "logNoMatch": {
+    "message": "Hledání nic neodpovídá."
+  },
+  "logByYou": {
+    "message": "Povolili jste to vy"
+  },
+  "logBySite": {
+    "message": "Na základě povolení webu"
+  },
+  "logByLevel": {
+    "message": "Bez dotazu, podle vaší úrovně"
+  },
+  "logBySchedule": {
+    "message": "Naplánovaná úloha, kterou jste schválili"
+  },
+  "moreSettings": {
+    "message": "Další nastavení"
+  },
+  "copy": {
+    "message": "Kopírovat"
+  },
+  "copied": {
+    "message": "Zkopírováno."
   }
 }

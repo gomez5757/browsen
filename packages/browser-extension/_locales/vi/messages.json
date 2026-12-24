@@ -1,9 +1,9 @@
 {
   "permissionSite24h": {
-    "message": "Cho phép trên trang này trong 24 giờ"
+    "message": "Cho phép mọi thao tác trên trang này trong 24 giờ, kể cả thanh toán"
   },
   "permissionSiteAlways": {
-    "message": "Luôn cho phép trên trang này"
+    "message": "Luôn cho phép mọi thao tác trên trang này, kể cả thanh toán"
   },
   "permissionSites": {
     "message": "Trang web được cấp quyền"
@@ -121,6 +121,15 @@
   "permissionAction_check": {
     "message": "đổi hộp kiểm"
   },
+  "permissionAction_type": {
+    "message": "gõ"
+  },
+  "permissionAction_mouse": {
+    "message": "dùng chuột"
+  },
+  "setShortcut": {
+    "message": "Đặt phím tắt"
+  },
   "permissionAction_press": {
     "message": "nhấn một phím"
   },
@@ -129,6 +138,9 @@
   },
   "permissionAction_upload": {
     "message": "tải lên một tệp"
+  },
+  "permissionAction_uploads": {
+    "message": "tải lên nhiều tệp"
   },
   "permissionAction_download": {
     "message": "tải xuống"
@@ -194,7 +206,7 @@
     "message": "Sau khi"
   },
   "logUnavailable": {
-    "message": "Không thể mở nhật ký."
+    "message": "Không thể mở nhật ký. Kiểm tra kết nối trong menu Browsen rồi làm mới."
   },
   "languageTag": {
     "message": "vi"
@@ -202,14 +214,17 @@
   "cmdPanicStop": {
     "message": "Dừng ngay"
   },
+  "statusWaiting": {
+    "message": "Tác nhân đang chờ bạn trả lời"
+  },
+  "statusOwn": {
+    "message": "Tác nhân đang dùng thẻ này"
+  },
   "statusIdle": {
     "message": "Không có phiên trong thẻ này"
   },
   "statusDisconnected": {
     "message": "Browsen đã ngắt kết nối"
-  },
-  "shortcutUnassigned": {
-    "message": "Chưa đặt phím tắt"
   },
   "statusUnavailable": {
     "message": "Không thể kiểm tra trạng thái"
@@ -321,15 +336,158 @@
     "message": "khôi phục phiên đã lưu"
   },
   "viewerAccessLabel": {
-    "message": "Live viewer"
+    "message": "Trình xem trực tiếp"
   },
   "viewerAccess_off": {
-    "message": "Off"
+    "message": "Tắt"
   },
   "viewerAccess_agent": {
-    "message": "Agent tabs only"
+    "message": "Chỉ thẻ của tác nhân"
   },
   "viewerAccess_all": {
-    "message": "All tabs"
+    "message": "Tất cả các thẻ"
+  },
+  "statusShared": {
+    "message": "Thẻ này đang được chia sẻ với tác nhân"
+  },
+  "statusActive": {
+    "message": "Đã kết nối · đang chạy trong nền"
+  },
+  "shareTab": {
+    "message": "Chia sẻ thẻ này với tác nhân"
+  },
+  "unshareTab": {
+    "message": "Dừng chia sẻ thẻ này"
+  },
+  "permissionNoAskWarning": {
+    "message": "Cảnh báo. Tác nhân có thể hành động mà không hỏi bạn."
+  },
+  "logFailed": {
+    "message": "Chưa hoàn tất"
+  },
+  "logDenied": {
+    "message": "Quyền bị từ chối"
+  },
+  "pairTitle": {
+    "message": "Pair this profile with Browsen"
+  },
+  "pairChallenge": {
+    "message": "Code from browsen setup"
+  },
+  "pairConfirm": {
+    "message": "Confirm and show local code"
+  },
+  "pairInvalid": {
+    "message": "That code is not valid. Copy the whole code shown in the terminal."
+  },
+  "updatePending": {
+    "message": "Browsen đã được cập nhật. Hãy tải lại trên trang tiện ích để dùng phiên bản mới."
+  },
+  "logTimeout": {
+    "message": "Hết thời gian"
+  },
+  "logStopped": {
+    "message": "Đã dừng"
+  },
+  "logDialog": {
+    "message": "Trang đang hiển thị hộp thoại"
+  },
+  "logNotFound": {
+    "message": "Không tìm thấy phần tử"
+  },
+  "logRange": {
+    "message": "Chỉ lưu 90 ngày gần nhất."
+  },
+  "logMissed": {
+    "message": "Chưa thực hiện: Browsen không chạy vào giờ đã định"
+  },
+  "logDisconnected": {
+    "message": "Trình duyệt chưa kết nối"
+  },
+  "logTabCut": {
+    "message": "Quyền điều khiển thẻ đã bị ngắt từ trình duyệt"
+  },
+  "logNotOwned": {
+    "message": "Thẻ không còn thuộc về tác nhân"
+  },
+  "permissionSiteUntil": {
+    "message": "đến $one$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "goToTab": {
+    "message": "Đi tới thẻ"
+  },
+  "permissionHelpRead": {
+    "message": "Đọc các thẻ bạn chia sẻ. Không mở hay thay đổi gì."
+  },
+  "permissionHelpAll": {
+    "message": "Hỏi trước mỗi thay đổi trên trang."
+  },
+  "permissionHelpSites": {
+    "message": "Trên các trang được phép, chỉ hỏi trước khi xóa vĩnh viễn hoặc thay đổi quyền truy cập."
+  },
+  "permissionHelp": {
+    "message": "Hỏi trước khi gửi, thanh toán, xóa hoặc đăng."
+  },
+  "viewerHelp": {
+    "message": "Cho phép xem và dùng các thẻ của tác nhân từ ứng dụng khác."
+  },
+  "viewerHelpAll": {
+    "message": "Cho phép xem và dùng mọi thẻ của bạn từ ứng dụng khác, không chỉ thẻ của tác nhân."
+  },
+  "pairHelp": {
+    "message": "Dán mã mà browsen setup hiển thị trong terminal. Chỉ cần làm một lần."
+  },
+  "disconnectedHelp": {
+    "message": "Mở ứng dụng tác nhân của bạn, như Claude hoặc Codex, và dùng Browsen từ đó."
+  },
+  "pairNext": {
+    "message": "Quay lại cửa sổ dòng lệnh và chạy lại lệnh browsen setup, thêm: --resume --code"
+  },
+  "statusTaken": {
+    "message": "Tác nhân không còn dùng thẻ này nữa. Hãy chia sẻ để trả lại."
+  },
+  "logSearch": {
+    "message": "Tìm theo trang web hoặc hành động"
+  },
+  "logOlder": {
+    "message": "Xem trước đó"
+  },
+  "logFilterAll": {
+    "message": "Tất cả"
+  },
+  "logFilterDelicate": {
+    "message": "Nhạy cảm"
+  },
+  "logFilterFailed": {
+    "message": "Thất bại"
+  },
+  "logNoMatch": {
+    "message": "Không có kết quả phù hợp."
+  },
+  "logByYou": {
+    "message": "Bạn đã cho phép"
+  },
+  "logBySite": {
+    "message": "Theo quyền của trang web"
+  },
+  "logByLevel": {
+    "message": "Không hỏi, theo mức của bạn"
+  },
+  "logBySchedule": {
+    "message": "Tác vụ theo lịch bạn đã duyệt"
+  },
+  "moreSettings": {
+    "message": "Cài đặt khác"
+  },
+  "copy": {
+    "message": "Sao chép"
+  },
+  "copied": {
+    "message": "Đã sao chép."
   }
 }

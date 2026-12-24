@@ -1,9 +1,9 @@
 {
   "permissionSite24h": {
-    "message": "Permitir en este sitio 24 h"
+    "message": "Permitir todo en este sitio 24 h, también pagos"
   },
   "permissionSiteAlways": {
-    "message": "Permitir siempre en este sitio"
+    "message": "Permitir siempre todo en este sitio, también pagos"
   },
   "permissionSites": {
     "message": "Sitios con permiso"
@@ -99,7 +99,7 @@
     }
   },
   "permissionSchedule": {
-    "message": "¿Permitir que la receta «$one$» se ejecute sola, incluidos sus pasos delicados?",
+    "message": "«$one$» se ejecutará sola, sin preguntar en sus pasos delicados.",
     "placeholders": {
       "one": {
         "content": "$1"
@@ -121,6 +121,15 @@
   "permissionAction_check": {
     "message": "cambiar una casilla"
   },
+  "permissionAction_type": {
+    "message": "escribir"
+  },
+  "permissionAction_mouse": {
+    "message": "usar el ratón"
+  },
+  "setShortcut": {
+    "message": "Poner un atajo para «Parar ya»"
+  },
   "permissionAction_press": {
     "message": "pulsar una tecla"
   },
@@ -129,6 +138,9 @@
   },
   "permissionAction_upload": {
     "message": "subir un archivo"
+  },
+  "permissionAction_uploads": {
+    "message": "subir varios archivos"
   },
   "permissionAction_download": {
     "message": "descargar"
@@ -194,7 +206,7 @@
     "message": "Después"
   },
   "logUnavailable": {
-    "message": "No se pudo abrir el registro."
+    "message": "No se pudo abrir el registro. Comprueba en el menú de Browsen que está conectado y pulsa Actualizar."
   },
   "languageTag": {
     "message": "es"
@@ -202,14 +214,17 @@
   "cmdPanicStop": {
     "message": "Parar ya"
   },
+  "statusWaiting": {
+    "message": "El agente espera tu respuesta"
+  },
+  "statusOwn": {
+    "message": "El agente está usando esta pestaña"
+  },
   "statusIdle": {
-    "message": "Sin sesión en esta pestaña"
+    "message": "El agente no usa esta pestaña"
   },
   "statusDisconnected": {
     "message": "Browsen está desconectado"
-  },
-  "shortcutUnassigned": {
-    "message": "Sin atajo asignado"
   },
   "statusUnavailable": {
     "message": "No se pudo consultar el estado"
@@ -301,7 +316,7 @@
     "message": "Cerrar las pestañas de este espacio"
   },
   "closeSpaceConfirm": {
-    "message": "Espacio: $SPACE$. Pestañas que se cerrarán: $COUNT$.",
+    "message": "Se cerrarán las pestañas de «$SPACE$»: $COUNT$.",
     "placeholders": {
       "space": {
         "content": "$1"
@@ -331,5 +346,148 @@
   },
   "viewerAccess_all": {
     "message": "Todas las pestañas"
+  },
+  "statusShared": {
+    "message": "Esta pestaña está compartida con el agente"
+  },
+  "statusActive": {
+    "message": "Conectado · trabajando en segundo plano"
+  },
+  "shareTab": {
+    "message": "Compartir esta pestaña con el agente"
+  },
+  "unshareTab": {
+    "message": "Dejar de compartir esta pestaña"
+  },
+  "permissionNoAskWarning": {
+    "message": "Atención. El agente puede actuar sin pedirte permiso."
+  },
+  "logFailed": {
+    "message": "No completado"
+  },
+  "logDenied": {
+    "message": "Permiso denegado"
+  },
+  "pairTitle": {
+    "message": "Emparejar este perfil con Browsen"
+  },
+  "pairChallenge": {
+    "message": "Código de browsen setup"
+  },
+  "pairConfirm": {
+    "message": "Confirmar y mostrar código local"
+  },
+  "pairInvalid": {
+    "message": "Ese código no es válido. Copia entero el que muestra la terminal."
+  },
+  "updatePending": {
+    "message": "Browsen se ha actualizado. Recárgalo en la página de extensiones para usar la versión nueva."
+  },
+  "logTimeout": {
+    "message": "Se agotó el tiempo"
+  },
+  "logStopped": {
+    "message": "Detenido"
+  },
+  "logDialog": {
+    "message": "La página mostraba un aviso"
+  },
+  "logNotFound": {
+    "message": "No encontró el elemento"
+  },
+  "logRange": {
+    "message": "Solo se guardan los últimos 90 días."
+  },
+  "logMissed": {
+    "message": "No se hizo: Browsen no estaba en marcha a su hora"
+  },
+  "logDisconnected": {
+    "message": "El navegador no estaba conectado"
+  },
+  "logTabCut": {
+    "message": "Se cortó el control de la pestaña desde el navegador"
+  },
+  "logNotOwned": {
+    "message": "La pestaña ya no era del agente"
+  },
+  "permissionSiteUntil": {
+    "message": "hasta $one$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "goToTab": {
+    "message": "Ir a la pestaña"
+  },
+  "permissionHelpRead": {
+    "message": "Lee las pestañas que compartes. No abre ni cambia nada."
+  },
+  "permissionHelpAll": {
+    "message": "Te pregunta antes de cada cambio en una página."
+  },
+  "permissionHelpSites": {
+    "message": "En los sitios con permiso solo pregunta antes de borrar para siempre o cambiar accesos."
+  },
+  "permissionHelp": {
+    "message": "Te pregunta antes de enviar, pagar, borrar o publicar."
+  },
+  "viewerHelp": {
+    "message": "Deja ver y manejar las pestañas del agente desde otra aplicación."
+  },
+  "viewerHelpAll": {
+    "message": "Deja ver y manejar todas tus pestañas desde otra aplicación, no solo las del agente."
+  },
+  "pairHelp": {
+    "message": "Pega el código que muestra browsen setup en la terminal. Solo hace falta una vez."
+  },
+  "disconnectedHelp": {
+    "message": "Abre tu aplicación de agentes, como Claude o Codex, y usa Browsen desde ella."
+  },
+  "pairNext": {
+    "message": "Vuelve a la terminal y repite la orden browsen setup, añadiendo: --resume --code"
+  },
+  "statusTaken": {
+    "message": "El agente ya no usa esta pestaña. Compártela para devolvérsela."
+  },
+  "logSearch": {
+    "message": "Buscar por web o por lo que hizo"
+  },
+  "logOlder": {
+    "message": "Ver anteriores"
+  },
+  "logFilterAll": {
+    "message": "Todo"
+  },
+  "logFilterDelicate": {
+    "message": "Delicado"
+  },
+  "logFilterFailed": {
+    "message": "Con fallos"
+  },
+  "logNoMatch": {
+    "message": "Nada coincide con esta búsqueda."
+  },
+  "logByYou": {
+    "message": "Lo permitiste tú"
+  },
+  "logBySite": {
+    "message": "Por el permiso del sitio"
+  },
+  "logByLevel": {
+    "message": "Sin preguntar, por tu nivel"
+  },
+  "logBySchedule": {
+    "message": "Tarea programada que aprobaste"
+  },
+  "moreSettings": {
+    "message": "Más ajustes"
+  },
+  "copy": {
+    "message": "Copiar"
+  },
+  "copied": {
+    "message": "Copiado."
   }
 }

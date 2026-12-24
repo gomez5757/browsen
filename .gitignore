@@ -22,3 +22,4 @@ PLAN.md
 AGENTS.md
 CLAUDE.md
 docs/revision-extension-2026-12-03.md
+packages/cli-mcp/test/.update-*/

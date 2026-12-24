@@ -16,11 +16,12 @@ const session: TabSession = {
   tabId: 7, root,
   children: new Map([['cross', { sessionId: 'child', targetId: 'cross', url: cross.frame.url }]]),
   target: key => key ? child : root,
-  check: () => {}, remaining: () => Infinity, inflight: new Map(), networkTracked: false, loading: false,
+  check: () => {}, left: () => Infinity, reqs: new Map(), netOn: false, loading: false,
 };
 
 interface MockCell {
   innerText: string;
+  childNodes?: unknown[];
   tagName: string;
   rowSpan?: number;
   colSpan?: number;
@@ -29,7 +30,7 @@ interface MockCell {
 }
 
 function cell(innerText: string, tagName = 'TD', controls: unknown[] = []): MockCell {
-  return { innerText, tagName, querySelectorAll: () => controls };
+  return { innerText, tagName, childNodes: [{ nodeType: 3, nodeValue: innerText }], querySelectorAll: () => controls };
 }
 
 function table(caption: string, cells: MockCell[][], headRows = 0, nested = false, groups: unknown[] = []) {
@@ -172,7 +173,8 @@ it('extracts table rows, joining multi-row thead headers and redacting password 
   } });
   await expect(extractTables(session, { index: 0 })).resolves.toMatchObject({ table: {
     rows: [['Blue pen B123', '[REDACTED]'], ['x'.repeat(500), 'None']],
-    truncated: false,
+    // A cell was cut.
+    truncated: true,
   } });
   await expect(extractTables(session, { index: 2, maxRows: 0 })).resolves.toMatchObject({ table: {
     headers: ['col_1'], rows: [['Title']], totalRows: 2, truncated: true,
@@ -213,13 +215,14 @@ it('spans only to the end of the HTML row group and reads selected and edited fo
   const firstGroup = {};
   const html = table('Forms', [
     [cell('Group', 'TH'), cell('Value', 'TH')],
-    [{ ...cell('First'), rowSpan: 0 }, cell('', 'TD', [{ tagName: 'SELECT', selectedOptions: [{ text: 'Selected label' }], value: 'select-id' }])],
+    // innerText of the cell lists every option.
+    [{ ...cell('First'), rowSpan: 0 }, { ...cell('Ref. 41230 Other\n1 (hoy)', 'TD', [{ tagName: 'SELECT' }]), childNodes: [{ nodeType: 3, nodeValue: 'Ref. 41230 ' }, { nodeType: 1, tagName: 'SELECT', innerText: 'Other\n1', selectedOptions: [{ text: '1' }], value: 'select-id' }, { nodeType: 3, nodeValue: ' (hoy)' }] }],
     [cell('', 'TD', [{ tagName: 'TEXTAREA', value: 'Edited\nvalue' }])],
-    [cell('Second'), cell('', 'TD', [{ tagName: 'SELECT', value: 'Fallback value' }])],
+    [cell('Second'), { ...cell('', 'TD', [{ tagName: 'SELECT' }]), childNodes: [{ nodeType: 1, tagName: 'SELECT', value: 'Fallback value' }] }],
   ], 1, false, [{}, firstGroup, firstGroup, {}]);
   setUp({ tables: [html] });
   await expect(extractTables(session, { index: 0 })).resolves.toMatchObject({ table: {
-    headers: ['Group', 'Value'], rows: [['First', 'Selected label'], ['First', 'Edited value'], ['Second', 'Fallback value']],
+    headers: ['Group', 'Value'], rows: [['First', 'Ref. 41230 1 (hoy)'], ['First', 'Edited value'], ['Second', 'Fallback value']],
   } });
 });
 
@@ -317,7 +320,7 @@ it.each(['CANCELLED', 'RUN_DEADLINE'])('aborts the browser request and rejects i
   const context = { signal: controller.signal, ...(deadline === undefined ? {} : { deadline }) };
   const activeSession: TabSession = {
     ...session, signal: controller.signal, check: () => checkContext(context),
-    remaining: () => deadline === undefined ? Infinity : Math.max(0, deadline - Date.now()),
+    left: () => deadline === undefined ? Infinity : Math.max(0, deadline - Date.now()),
   };
   let reportSignal = (_signal: AbortSignal) => {};
   const started = new Promise<AbortSignal>(resolve => { reportSignal = resolve; });
@@ -348,7 +351,7 @@ it('reports the run deadline if the browser fails before the host deadline timer
   vi.useFakeTimers();
   const deadline = Date.now() + 1000;
   const activeSession: TabSession = {
-    ...session, check: () => checkContext({ deadline }), remaining: () => Math.max(0, deadline - Date.now()),
+    ...session, check: () => checkContext({ deadline }), left: () => Math.max(0, deadline - Date.now()),
   };
   setUp({ fetch: vi.fn(async () => {
     vi.setSystemTime(deadline);
@@ -384,6 +387,13 @@ function response(body: string | null, contentType: string, url = 'https://shop.
   Object.defineProperty(res, 'url', { value: url });
   return res;
 }
+
+it('reads the character set the site declares', async () => {
+  for (const [type, bytes] of [['text/plain; charset=iso-8859-1', [0x61, 0xf1, 0x6f]], ['text/plain; charset=nope', [0x61, 0xc3, 0xb1, 0x6f]]] as const) {
+    setUp({ fetch: vi.fn(async () => response(new Uint8Array(bytes) as never, type)) });
+    await expect(fetchInSession(session, 'https://shop.test/export', {})).resolves.toMatchObject({ text: 'año' });
+  }
+});
 
 it('returns empty text for a 204 response with no body', async () => {
   setUp({ fetch: vi.fn(async () => response(null, 'text/plain', undefined, { status: 204 })) });
@@ -463,4 +473,9 @@ it('masks sensitive strings in malformed JSON even when a value is cut off', asy
   setUp({ scripts: { 'script#__NEXT_DATA__': { textContent } } });
   const [block] = await collectStateBlocks(session);
   expect(block!.text).toBe(String.raw`{"label":"public text","user\u0044NI": "[REDACTED]","value":"[REDACTED]","other":"[REDACTED]","billingIban":"[REDACTED]"`);
+});
+
+it('reports truncation when only the headers were dropped', async () => {
+  setUp({ tables: [table('Wide', [Array.from({ length: 6000 }, (_, i) => cell(i + '漢'.repeat(490), 'TH')), [cell('one')]])] });
+  await expect(extractTables(session, { index: 0 })).resolves.toMatchObject({ table: { headers: [], totalRows: 1, truncated: true } });
 });

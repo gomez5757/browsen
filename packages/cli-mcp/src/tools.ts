@@ -1,14 +1,15 @@
 import { z } from 'zod';
 import { toolCatalog } from './tool-catalog.js';
 export { listTools } from './tool-catalog.js';
-import { CollectSchema, DocumentTargetSchema, ExtractFieldsSchema, OriginSchema } from '@browsen/core-protocol';
+import { EmulateSchema, WaterfallViewSchema, EvalStepSchema, FlowSchema, BatchTreeInputSchema, CollectSchema, DocumentTargetSchema, ExtractFieldsSchema, OpenInputSchema, OriginSchema } from '@browsen/core-protocol';
 import type { AuthorityMode } from '@browsen/core-protocol';
 
 const ref = z.string().min(1).max(256);
 // scope narrows to one element of the tree: only an [eN] ref names it, never a CSS selector.
 const scope = z.string().regex(/^e\d{1,9}$/, 'scope takes a tree ref like e12 from browsen_tree, not a CSS selector.').optional();
 const columns = z.array(ref).min(1).max(200).refine(values => new Set(values).size === values.length).optional();
-const dateFilter = z.union([z.iso.date(), z.iso.datetime({ offset: true })]).optional();
+const dateError = 'write the date as 2026-10-01, whatever the table shows';
+const dateFilter = z.iso.date(dateError).or(z.iso.datetime({ offset: true, error: dateError })).optional();
 const browser = z.enum(['chrome', 'brave', 'edge', 'opera', 'vivaldi', 'firefox']).optional();
 const tabId = z.int().nonnegative();
 // Wire schemas leave limits out to stay small, so a number out of range is brought into range instead of refused.
@@ -40,11 +41,12 @@ const stepOptions = {
 };
 const force = z.boolean().optional();
 // Undone when the call ends.
-const emulate = z.strictObject({ width: z.int().min(200).max(4000).optional(), height: z.int().min(200).max(4000).optional(),
-  mobile: z.boolean().optional(), colorScheme: z.enum(['dark', 'light']).optional(), reducedMotion: z.boolean().optional(),
-  network: z.enum(['offline', 'slow3g', 'fast3g']).optional(),
-  geolocation: z.strictObject({ latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180), accuracy: z.number().positive().optional() }).optional(),
-}).optional();
+const emulate = EmulateSchema.optional();
+const waterfall = WaterfallViewSchema.safeExtend({ browser });
+// Firefox only provides a user-initiated summary. Other browsers negotiate support at dispatch.
+const supported = (v: { browser?: string | undefined; memory?: boolean | undefined; audit?: boolean | undefined;
+  coverage?: boolean | undefined; profile?: { coverage?: boolean | undefined } | undefined }) =>
+  v.browser !== 'firefox' || !(v.memory || v.audit || v.coverage || v.profile?.coverage);
 // Viewport CSS pixels: a screenshot pixel divided by its scale, plus its offset.
 const at = z.strictObject({ x: z.number().min(0), y: z.number().min(0) }).optional();
 const modifiers = z.array(z.enum(['Shift', 'Control', 'Alt', 'Meta'])).max(4).optional();
@@ -111,18 +113,31 @@ const step = z.discriminatedUnion('do', [
   }).refine(value => hasPoint(value) && (value.toRef !== undefined || value.toFind !== undefined || value.toAt !== undefined), 'Provide a source and destination.')
     .meta({ allOf: [pointKeys, { anyOf: [{ required: ['toRef'] }, { required: ['toFind'] }, { required: ['toAt'] }] }] }),
 ]);
+const simpleTree = z.strictObject({
+  tabId, maxChars, interactiveOnly: z.boolean().optional(), filter: z.string().optional(), scope,
+  diff: z.boolean().optional(), browser,
+});
+// Select before parsing so simple calls retain field-specific errors and maxChars clamping.
+const treeInput = z.transform((value, ctx) => {
+  const batch = value !== null && typeof value === 'object' &&
+    (Object.hasOwn(value, 'items') || Object.hasOwn(value, 'jobId'));
+  const result = (batch ? BatchTreeInputSchema : simpleTree).safeParse(value);
+  if (result.success) return result.data;
+  for (const issue of result.error.issues) ctx.issues.push({ ...issue, input: undefined });
+  return z.NEVER;
+});
+
 const readOnly = {
   browsen_tabs: [toolCatalog.browsen_tabs.description, z.strictObject({ browser })],
   browsen_spaces: [toolCatalog.browsen_spaces.description, z.strictObject({ browser })],
-  browsen_tree: [toolCatalog.browsen_tree.description,
-    z.strictObject({ tabId, maxChars, interactiveOnly: z.boolean().optional(), filter: z.string().optional(), scope,
-      diff: z.boolean().optional(), browser })],
+  browsen_tree: [toolCatalog.browsen_tree.description, treeInput],
   browsen_read: [toolCatalog.browsen_read.description,
     z.strictObject({ tabId, maxChars: clamped(500, 50_000).optional(), scope, search: z.string().trim().min(1).max(200).optional(),
       includeLinks: z.boolean().optional(), browser })],
   browsen_timings: [toolCatalog.browsen_timings.description,
     z.strictObject({ tabId, limit: clamped(1, 50).optional(), vitals: z.boolean().optional(), metrics: z.boolean().optional(),
-      traceMs: clamped(500, 10_000).optional(), listenMs: clamped(0, 10_000).optional(), browser })],
+      memory: z.boolean().optional(), audit: z.boolean().optional(),
+      traceMs: clamped(500, 10_000).optional(), listenMs: clamped(0, 10_000).optional(), browser }).refine(supported, 'UNSUPPORTED_CAPABILITY')],
   browsen_accessibility: [toolCatalog.browsen_accessibility.description,
     z.strictObject({ tabId, limit: clamped(100, 5000).optional(), browser })],
   browsen_screenshot: [toolCatalog.browsen_screenshot.description,
@@ -132,8 +147,10 @@ const readOnly = {
       annotate: z.boolean().optional(), maxWidth: clamped(0, 4096).optional(), browser })],
   browsen_diagnostics: [toolCatalog.browsen_diagnostics.description,
     z.strictObject({ tabId, listenMs: clamped(0, 5000).optional(), slowMs: clamped(100, 60_000).optional(),
+      coverage: z.boolean().optional(),
       limit: clamped(1, 100).optional(), includeWarnings: z.boolean().optional(), requests: z.boolean().optional(),
-      search: z.string().trim().min(1).max(200).optional(), sinceLastCall: z.boolean().optional(), allLevels: z.boolean().optional(), browser })],
+      search: z.string().trim().min(1).max(200).optional(), sinceLastCall: z.boolean().optional(), allLevels: z.boolean().optional(), browser })
+      .refine(supported, 'UNSUPPORTED_CAPABILITY')],
   browsen_snapshot: [toolCatalog.browsen_snapshot.description, z.strictObject({
     tabId: tabId.optional(), target: DocumentTargetSchema.optional(), browser,
     scope, tokenBudget: z.int().positive().optional(),
@@ -166,6 +183,18 @@ const readOnly = {
       idleMs: clamped(100, 5000).optional(), timeoutMs: clamped(100, 110_000).optional(), snapshot: snapshotMode, browser })],
 } as const;
 
+const runOptions = {
+  tabId, expectedOrigin: OriginSchema.optional(), continueOnError: z.boolean().optional(),
+  snapshot: snapshotMode, maxChars, capture: z.union([z.boolean(), z.string().min(1).max(200),
+    z.strictObject({ full: z.literal(true), urlContains: z.string().min(1).max(200).optional() })]).optional(),
+  record: z.boolean().optional(), emulate, profile: z.strictObject({ coverage: z.boolean().optional() }).optional(), browser,
+};
+const runInput: z.ZodType<Record<string, unknown> & { browser?: string | undefined }> = z.union([
+  z.strictObject({ ...runOptions, steps: z.array(z.union([step, EvalStepSchema])).min(1).max(50),
+    capture: z.union([runOptions.capture, z.strictObject({ full: z.literal(true), diagnostic: z.literal(true),
+      urlContains: z.string().min(1).max(200).optional() })]) }),
+  z.strictObject({ ...runOptions, flow: FlowSchema }),
+]).refine(supported, 'UNSUPPORTED_CAPABILITY');
 const interactive = {
   browsen_webmcp: [toolCatalog.browsen_webmcp.description,
     z.strictObject({ tabId, action: z.enum(['list', 'call']), name: z.string().min(1).max(200).optional(),
@@ -176,18 +205,12 @@ const interactive = {
       .refine(args => ['list', 'delete'].includes(args.action) || args.tabId !== undefined, 'read, save and restore need tabId.')
       .refine(args => !['restore', 'delete'].includes(args.action) || args.id !== undefined, 'restore and delete need id.')],
   browsen_collect: [toolCatalog.browsen_collect.description, CollectSchema],
-  browsen_open: [toolCatalog.browsen_open.description,
-    z.strictObject({ url: z.url({ protocol: /^https?$/ }), space, browser })],
-  browsen_run: [toolCatalog.browsen_run.description,
-    z.strictObject({
-      tabId, steps: z.array(step).min(1).max(50), expectedOrigin: OriginSchema.optional(), continueOnError: z.boolean().optional(),
-      snapshot: snapshotMode, maxChars, capture: z.union([z.boolean(), z.string().min(1).max(200),
-        z.strictObject({ full: z.literal(true), urlContains: z.string().min(1).max(200).optional() })]).optional(), record: z.boolean().optional(), emulate, browser,
-    })],
+  browsen_open: [toolCatalog.browsen_open.description, OpenInputSchema],
+  browsen_run: [toolCatalog.browsen_run.description, runInput],
   browsen_network: [toolCatalog.browsen_network.description,
-    z.strictObject({ networkId: z.string().regex(/^n_[0-9a-f-]{36}$/), id: z.string().regex(/^r\d{1,4}$/).optional(),
+    z.union([waterfall, z.strictObject({ networkId: z.string().regex(/^n_[0-9a-f-]{36}$/), id: z.string().regex(/^r\d{1,4}$/).optional(),
       urlContains: z.string().trim().min(1).max(200).optional(), offset: z.int().nonnegative().optional(),
-      maxChars: clamped(500, 200_000).optional(), har: z.literal(true).optional(), browser })],
+      maxChars: clamped(500, 200_000).optional(), har: z.literal(true).optional(), browser })])],
   browsen_space_close: [toolCatalog.browsen_space_close.description, z.strictObject({ space, browser })],
   browsen_tab_close: [toolCatalog.browsen_tab_close.description, z.strictObject({ tabId, browser })],
   browsen_act: [toolCatalog.browsen_act.description,
@@ -230,8 +253,7 @@ const interactive = {
         snapshotId: z.string().min(1), rows: z.array(z.int().positive()).min(1).max(20_000).optional(),
         where: z.strictObject({ field: z.string().min(1), equals: z.union([z.string(), z.number()]).optional(),
           contains: z.string().optional(), gt: z.number().optional(), lt: z.number().optional(),
-          after: z.iso.date().or(z.iso.datetime({ offset: true })).optional(),
-          before: z.iso.date().or(z.iso.datetime({ offset: true })).optional(),
+          after: dateFilter, before: dateFilter,
         }).optional(),
       }).optional(),
       dryRun: z.literal(true).optional(), probe: z.int().min(0).max(3).optional(),
@@ -257,6 +279,10 @@ function hasTool<T extends object>(tools: T, name: string): name is keyof T & st
 }
 
 export function findTool(mode: AuthorityMode, name: string) {
+  if (mode === 'strict_read' && name === 'browsen_network')
+    return { name: 'browsen_network' as const, spec: [toolCatalog.browsen_network.description, waterfall] as const, readOnly: true };
+  if (mode === 'strict_read' && name === 'browsen_screenshot')
+    return { name: 'browsen_screenshot' as const, spec: [toolCatalog.browsen_screenshot.description, readOnly.browsen_screenshot[1].omit({ emulate: true })] as const, readOnly: true };
   if (hasTool(readOnly, name)) return { name, spec: readOnly[name], readOnly: true };
   if (mode === 'interactive' && hasTool(interactive, name)) {
     return { name, spec: interactive[name], readOnly: false };

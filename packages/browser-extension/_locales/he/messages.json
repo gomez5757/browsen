@@ -1,9 +1,9 @@
 {
   "permissionSite24h": {
-    "message": "לאפשר באתר הזה ל־24 שעות"
+    "message": "לאפשר הכול באתר הזה ל־24 שעות, כולל תשלומים"
   },
   "permissionSiteAlways": {
-    "message": "לאפשר תמיד באתר הזה"
+    "message": "לאפשר תמיד הכול באתר הזה, כולל תשלומים"
   },
   "permissionSites": {
     "message": "אתרים עם הרשאה"
@@ -121,6 +121,15 @@
   "permissionAction_check": {
     "message": "לשנות תיבת סימון"
   },
+  "permissionAction_type": {
+    "message": "להקליד"
+  },
+  "permissionAction_mouse": {
+    "message": "להשתמש בעכבר"
+  },
+  "setShortcut": {
+    "message": "הגדרת קיצור"
+  },
   "permissionAction_press": {
     "message": "ללחוץ על מקש"
   },
@@ -129,6 +138,9 @@
   },
   "permissionAction_upload": {
     "message": "להעלות קובץ"
+  },
+  "permissionAction_uploads": {
+    "message": "להעלות כמה קבצים"
   },
   "permissionAction_download": {
     "message": "להוריד"
@@ -194,7 +206,7 @@
     "message": "אחרי"
   },
   "logUnavailable": {
-    "message": "לא הצלחנו לפתוח את היומן."
+    "message": "לא הצלחנו לפתוח את היומן. יש לבדוק את החיבור בתפריט Browsen ולרענן."
   },
   "languageTag": {
     "message": "he"
@@ -202,14 +214,17 @@
   "cmdPanicStop": {
     "message": "לעצור עכשיו"
   },
+  "statusWaiting": {
+    "message": "הסוכן ממתין לתשובתך"
+  },
+  "statusOwn": {
+    "message": "הסוכן משתמש בכרטיסייה הזו"
+  },
   "statusIdle": {
     "message": "אין הפעלה בכרטיסייה הזו"
   },
   "statusDisconnected": {
     "message": "החיבור ל-Browsen נותק"
-  },
-  "shortcutUnassigned": {
-    "message": "לא הוגדר קיצור מקשים"
   },
   "statusUnavailable": {
     "message": "לא ניתן היה לבדוק את המצב"
@@ -321,15 +336,158 @@
     "message": "לשחזר הפעלה שמורה"
   },
   "viewerAccessLabel": {
-    "message": "Live viewer"
+    "message": "תצוגה חיה"
   },
   "viewerAccess_off": {
-    "message": "Off"
+    "message": "כבוי"
   },
   "viewerAccess_agent": {
-    "message": "Agent tabs only"
+    "message": "רק כרטיסיות של הסוכן"
   },
   "viewerAccess_all": {
-    "message": "All tabs"
+    "message": "כל הכרטיסיות"
+  },
+  "statusShared": {
+    "message": "הכרטיסייה הזו משותפת עם הסוכן"
+  },
+  "statusActive": {
+    "message": "מחובר · פועל ברקע"
+  },
+  "shareTab": {
+    "message": "שיתוף הכרטיסייה הזו עם הסוכן"
+  },
+  "unshareTab": {
+    "message": "הפסקת השיתוף של הכרטיסייה הזו"
+  },
+  "permissionNoAskWarning": {
+    "message": "אזהרה. הסוכן יכול לפעול בלי לשאול אותך."
+  },
+  "logFailed": {
+    "message": "לא הושלם"
+  },
+  "logDenied": {
+    "message": "ההרשאה נדחתה"
+  },
+  "pairTitle": {
+    "message": "Pair this profile with Browsen"
+  },
+  "pairChallenge": {
+    "message": "Code from browsen setup"
+  },
+  "pairConfirm": {
+    "message": "Confirm and show local code"
+  },
+  "pairInvalid": {
+    "message": "That code is not valid. Copy the whole code shown in the terminal."
+  },
+  "updatePending": {
+    "message": "Browsen עודכן. יש לטעון אותו מחדש בדף התוספים כדי להשתמש בגרסה החדשה."
+  },
+  "logTimeout": {
+    "message": "הזמן אזל"
+  },
+  "logStopped": {
+    "message": "נעצר"
+  },
+  "logDialog": {
+    "message": "בדף הוצגה תיבת דו-שיח"
+  },
+  "logNotFound": {
+    "message": "הרכיב לא נמצא"
+  },
+  "logRange": {
+    "message": "נשמרים רק 90 הימים האחרונים."
+  },
+  "logMissed": {
+    "message": "לא בוצע: Browsen לא פעל בזמן שנקבע"
+  },
+  "logDisconnected": {
+    "message": "הדפדפן לא היה מחובר"
+  },
+  "logTabCut": {
+    "message": "השליטה בכרטיסייה הופסקה מהדפדפן"
+  },
+  "logNotOwned": {
+    "message": "הכרטיסייה כבר לא הייתה של הסוכן"
+  },
+  "permissionSiteUntil": {
+    "message": "עד $one$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "goToTab": {
+    "message": "מעבר לכרטיסייה"
+  },
+  "permissionHelpRead": {
+    "message": "קורא את הכרטיסיות שמשותפות איתו. לא פותח ולא משנה דבר."
+  },
+  "permissionHelpAll": {
+    "message": "שואל לפני כל שינוי בדף."
+  },
+  "permissionHelpSites": {
+    "message": "באתרים מורשים הוא שואל רק לפני מחיקה לצמיתות או שינוי גישה."
+  },
+  "permissionHelp": {
+    "message": "שואל לפני שליחה, תשלום, מחיקה או פרסום."
+  },
+  "viewerHelp": {
+    "message": "מאפשר לראות את הכרטיסיות של הסוכן ולהשתמש בהן מיישום אחר."
+  },
+  "viewerHelpAll": {
+    "message": "מאפשר לראות את כל הכרטיסיות שלך ולהשתמש בהן מיישום אחר, לא רק את אלה של הסוכן."
+  },
+  "pairHelp": {
+    "message": "הדביקו את הקוד ש-browsen setup מציג במסוף. צריך לעשות זאת פעם אחת בלבד."
+  },
+  "disconnectedHelp": {
+    "message": "פתחו את אפליקציית הסוכנים שלכם, כמו Claude או Codex, והשתמשו ב-Browsen מתוכה."
+  },
+  "pairNext": {
+    "message": "חזרו למסוף והריצו שוב את הפקודה browsen setup בתוספת: --resume --code"
+  },
+  "statusTaken": {
+    "message": "הסוכן כבר לא משתמש בכרטיסייה הזו. שתפו אותה כדי להחזיר אותה."
+  },
+  "logSearch": {
+    "message": "חיפוש לפי אתר או פעולה"
+  },
+  "logOlder": {
+    "message": "הצגת קודמות"
+  },
+  "logFilterAll": {
+    "message": "הכול"
+  },
+  "logFilterDelicate": {
+    "message": "רגיש"
+  },
+  "logFilterFailed": {
+    "message": "נכשלו"
+  },
+  "logNoMatch": {
+    "message": "אין תוצאות לחיפוש הזה."
+  },
+  "logByYou": {
+    "message": "אישרת את זה"
+  },
+  "logBySite": {
+    "message": "לפי הרשאת האתר"
+  },
+  "logByLevel": {
+    "message": "בלי לשאול, לפי הרמה שלך"
+  },
+  "logBySchedule": {
+    "message": "משימה מתוזמנת שאישרת"
+  },
+  "moreSettings": {
+    "message": "הגדרות נוספות"
+  },
+  "copy": {
+    "message": "העתקה"
+  },
+  "copied": {
+    "message": "הועתק."
   }
 }

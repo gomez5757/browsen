@@ -1,9 +1,9 @@
 {
   "permissionSite24h": {
-    "message": "Bu sitede 24 saat izin ver"
+    "message": "Bu sitede 24 saat her şeye izin ver, ödemeler dahil"
   },
   "permissionSiteAlways": {
-    "message": "Bu sitede her zaman izin ver"
+    "message": "Bu sitede her zaman her şeye izin ver, ödemeler dahil"
   },
   "permissionSites": {
     "message": "İzin verilen siteler"
@@ -121,6 +121,15 @@
   "permissionAction_check": {
     "message": "bir onay kutusunu değiştirmek"
   },
+  "permissionAction_type": {
+    "message": "yazmak"
+  },
+  "permissionAction_mouse": {
+    "message": "fareyi kullanmak"
+  },
+  "setShortcut": {
+    "message": "Kısayol ayarla"
+  },
   "permissionAction_press": {
     "message": "bir tuşa basmak"
   },
@@ -129,6 +138,9 @@
   },
   "permissionAction_upload": {
     "message": "bir dosya yüklemek"
+  },
+  "permissionAction_uploads": {
+    "message": "birden fazla dosya yüklemek"
   },
   "permissionAction_download": {
     "message": "indirmek"
@@ -194,7 +206,7 @@
     "message": "Sonra"
   },
   "logUnavailable": {
-    "message": "Günlük açılamadı."
+    "message": "Günlük açılamadı. Browsen menüsünden bağlantıyı kontrol edip yenileyin."
   },
   "languageTag": {
     "message": "tr"
@@ -202,14 +214,17 @@
   "cmdPanicStop": {
     "message": "Hemen durdur"
   },
+  "statusWaiting": {
+    "message": "Aracı yanıtınızı bekliyor"
+  },
+  "statusOwn": {
+    "message": "Aracı bu sekmeyi kullanıyor"
+  },
   "statusIdle": {
     "message": "Bu sekmede oturum yok"
   },
   "statusDisconnected": {
     "message": "Browsen bağlantısı kesildi"
-  },
-  "shortcutUnassigned": {
-    "message": "Kısayol atanmamış"
   },
   "statusUnavailable": {
     "message": "Durum kontrol edilemedi"
@@ -321,15 +336,158 @@
     "message": "kayıtlı bir oturumu geri yüklemek"
   },
   "viewerAccessLabel": {
-    "message": "Live viewer"
+    "message": "Canlı görüntüleyici"
   },
   "viewerAccess_off": {
-    "message": "Off"
+    "message": "Kapalı"
   },
   "viewerAccess_agent": {
-    "message": "Agent tabs only"
+    "message": "Yalnızca aracının sekmeleri"
   },
   "viewerAccess_all": {
-    "message": "All tabs"
+    "message": "Tüm sekmeler"
+  },
+  "statusShared": {
+    "message": "Bu sekme aracıyla paylaşılıyor"
+  },
+  "statusActive": {
+    "message": "Bağlı · arka planda çalışıyor"
+  },
+  "shareTab": {
+    "message": "Bu sekmeyi aracıyla paylaş"
+  },
+  "unshareTab": {
+    "message": "Bu sekmeyi paylaşmayı durdur"
+  },
+  "permissionNoAskWarning": {
+    "message": "Uyarı. Aracı size sormadan işlem yapabilir."
+  },
+  "logFailed": {
+    "message": "Tamamlanmadı"
+  },
+  "logDenied": {
+    "message": "İzin reddedildi"
+  },
+  "pairTitle": {
+    "message": "Pair this profile with Browsen"
+  },
+  "pairChallenge": {
+    "message": "Code from browsen setup"
+  },
+  "pairConfirm": {
+    "message": "Confirm and show local code"
+  },
+  "pairInvalid": {
+    "message": "That code is not valid. Copy the whole code shown in the terminal."
+  },
+  "updatePending": {
+    "message": "Browsen güncellendi. Yeni sürümü kullanmak için uzantılar sayfasında yeniden yükleyin."
+  },
+  "logTimeout": {
+    "message": "Süre doldu"
+  },
+  "logStopped": {
+    "message": "Durduruldu"
+  },
+  "logDialog": {
+    "message": "Sayfa bir iletişim kutusu gösteriyordu"
+  },
+  "logNotFound": {
+    "message": "Öğe bulunamadı"
+  },
+  "logRange": {
+    "message": "Yalnızca son 90 gün saklanır."
+  },
+  "logMissed": {
+    "message": "Yapılmadı: Browsen zamanında çalışmıyordu"
+  },
+  "logDisconnected": {
+    "message": "Tarayıcı bağlı değildi"
+  },
+  "logTabCut": {
+    "message": "Sekmenin denetimi tarayıcıdan kesildi"
+  },
+  "logNotOwned": {
+    "message": "Sekme artık aracıya ait değildi"
+  },
+  "permissionSiteUntil": {
+    "message": "$one$ tarihine kadar",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "goToTab": {
+    "message": "Sekmeye git"
+  },
+  "permissionHelpRead": {
+    "message": "Paylaştığınız sekmeleri okur. Hiçbir şeyi açmaz veya değiştirmez."
+  },
+  "permissionHelpAll": {
+    "message": "Sayfadaki her değişiklikten önce sorar."
+  },
+  "permissionHelpSites": {
+    "message": "İzin verilen sitelerde yalnızca kalıcı silme ve erişim değişikliklerinden önce sorar."
+  },
+  "permissionHelp": {
+    "message": "Göndermeden, ödemeden, silmeden veya yayınlamadan önce sorar."
+  },
+  "viewerHelp": {
+    "message": "Aracının sekmelerini başka bir uygulamadan görmenizi ve kullanmanızı sağlar."
+  },
+  "viewerHelpAll": {
+    "message": "Yalnızca aracınınkileri değil, tüm sekmelerinizi başka bir uygulamadan görmenizi ve kullanmanızı sağlar."
+  },
+  "pairHelp": {
+    "message": "browsen setup komutunun terminalde gösterdiği kodu yapıştırın. Bu yalnızca bir kez gerekir."
+  },
+  "disconnectedHelp": {
+    "message": "Claude veya Codex gibi aracı uygulamanızı açın ve Browsen’i oradan kullanın."
+  },
+  "pairNext": {
+    "message": "Terminale dönün ve browsen setup komutunu şunu ekleyerek yineleyin: --resume --code"
+  },
+  "statusTaken": {
+    "message": "Ajan bu sekmeyi artık kullanmıyor. Geri vermek için paylaşın."
+  },
+  "logSearch": {
+    "message": "Siteye veya işleme göre ara"
+  },
+  "logOlder": {
+    "message": "Öncekileri göster"
+  },
+  "logFilterAll": {
+    "message": "Tümü"
+  },
+  "logFilterDelicate": {
+    "message": "Hassas"
+  },
+  "logFilterFailed": {
+    "message": "Başarısız"
+  },
+  "logNoMatch": {
+    "message": "Bu aramayla eşleşen bir şey yok."
+  },
+  "logByYou": {
+    "message": "Siz izin verdiniz"
+  },
+  "logBySite": {
+    "message": "Site izniyle"
+  },
+  "logByLevel": {
+    "message": "Düzeyiniz gereği sorulmadan"
+  },
+  "logBySchedule": {
+    "message": "Onayladığınız zamanlanmış görev"
+  },
+  "moreSettings": {
+    "message": "Diğer ayarlar"
+  },
+  "copy": {
+    "message": "Kopyala"
+  },
+  "copied": {
+    "message": "Kopyalandı."
   }
 }

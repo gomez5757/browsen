@@ -1,4 +1,4 @@
-import { PROTOCOL_VERSION } from '@browsen/core-protocol';
+import { ownershipHandshake } from '../src/agent-space.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { readFile, connectBridge } = vi.hoisted(() => ({ readFile: vi.fn(), connectBridge: vi.fn() }));
@@ -11,7 +11,7 @@ vi.mock('node:url', async importOriginal => ({
   pathToFileURL: () => new URL('data:text/javascript,export const connectBridge = globalThis.browsenTestConnectBridge;'),
 }));
 
-function fakePeer(answerHandshake = true) {
+function fakePeer(answerHandshake = true, version = 3, features = ['ownership-v1']) {
   const inbox: unknown[] = [];
   let wake: (() => void) | undefined;
   let closed = false;
@@ -34,7 +34,7 @@ function fakePeer(answerHandshake = true) {
   }
   const send = vi.fn(async (message: { requestId?: string }) => {
     if (answerHandshake && !message.requestId) {
-      push({ ok: true, version: PROTOCOL_VERSION, capabilities: { features: [], security: [] } });
+      push({ ok: true, version, capabilities: { features, security: [] } });
     }
   });
   return {
@@ -79,6 +79,23 @@ afterEach(() => {
 });
 
 describe('bridge connection pool', () => {
+  it.each([[2, 'VERSION_INCOMPATIBLE'], [3, 'CAPABILITY_INCOMPATIBLE']] as const)(
+    'blocks browser commands after a v%i handshake without ownership', async (version, code) => {
+      const peer = fakePeer(true, version, []);
+      connectBridge.mockResolvedValueOnce(peer);
+      const state = status();
+      await peer.sent(2);
+      expect(peer.send.mock.calls[0]?.[0]).toMatchObject({ maxVersion: 3, capabilities: ownershipHandshake.capabilities });
+      peer.reply(1, {});
+      await state;
+      await expect(bridge.requestBridge({ type: 'cli:exec', action: 'tabs.list', args: {}, mode: 'strict_read' }))
+        .rejects.toThrow(code);
+      await expect(bridge.requestBridge({ type: 'cli:tool', name: 'browsen_tabs', arguments: {}, mode: 'strict_read' }))
+        .rejects.toThrow(code);
+      expect(peer.send).toHaveBeenCalledTimes(2);
+    },
+  );
+
   it.each([
     ['browsen_collect', 'c_0123456789'],
     ['browsen_recipe_run', '3f46cbb5-d5f5-4b61-84b5-ade5cc2f898a'],

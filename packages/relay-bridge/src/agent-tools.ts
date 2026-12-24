@@ -5,24 +5,32 @@ import type { Stats } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
-import { ExtractFieldsSchema } from '@browsen/core-protocol';
+import { EmulateSchema, ExtractFieldsSchema, RunInputSchema, WaterfallSchema, WaterfallViewSchema, type Flow } from '@browsen/core-protocol';
 import { fieldCandidates, formatFields } from './data/field-values.js';
 import { peekHydratedState } from './data/state-peek.js';
 import type { StateAllowlist, StateBlock } from './data/state-peek.js';
 import { TableStore } from './data/table-store.js';
 import { createSessionStore } from './session-store.js';
-import { createDpapiCodec } from './security/dpapi.js';
+import { createSecretCodec } from './security/codec.js';
 import { NetworkStore } from './data/network-store.js';
+import { aggregateMemory } from './diagnostics/memory.js';
+import { aggregateCoverage } from './diagnostics/coverage.js';
+import { buildAudit } from './diagnostics/audit.js';
 import { FileAccessError, uploadLocal } from './io/files.js';
 import { downloadsDirectory } from './io/pdf.js';
-import { inlineRecipe, isRecipeId, persistedRecipeSchema, recipeUpdateSchema, RecipeStore } from './recipes/store.js';
+import { inlineRecipe, isRecipeId, persistedRecipeSchema, recipeUpdateSchema, RecipeStore, usedParams, type Recipe } from './recipes/store.js';
 import { itemErrorPolicy, recipeItems, RecipeJobs } from './recipes/jobs.js';
 import { playRecipe, type Playback } from './recipes/playback.js';
 import { batchWait, delicateSteps, permissionLevel, recipeBatchFailure, RecipePlans } from './recipes/plans.js';
 import { liveRecordingSchema, recordRecipe } from './recipes/recorder.js';
 import { RecipeSchedules } from './recipes/schedules.js';
+import { spokenStep } from './activity-log.js';
 import { isSensitive, scrubText as scrubStateText } from './data/scrub.js';
 import { CollectJobs, type CollectChunk } from './data/collect-jobs.js';
+import { JobRunner, type Reservation } from './jobs/runner.js';
+import { containsEval, flowAdapter } from './jobs/flow.js';
+import { type BatchReads, unsupportedBatch } from './jobs/batch.js';
+import { ReceiptJournal, type ActionKey } from './jobs/receipts.js';
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type Result = { ok: true; result: Json } | { ok: false; error: string };
@@ -37,15 +45,21 @@ const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
 /** Tools the daemon handles itself; the value says whether they need interactive mode. */
 export const agentTools: Record<string, 'read' | 'interactive'> = {
+  browsen_run: 'interactive',
+  browsen_timings: 'read', browsen_diagnostics: 'read',
   browsen_state_peek: 'read', browsen_query: 'read', browsen_extract_table: 'read', browsen_page_cursor: 'read',
   browsen_reconcile_preview: 'read', browsen_wait_settled: 'read', browsen_extract_fields: 'read',
   browsen_act: 'interactive', browsen_batch_act: 'interactive', browsen_fetch_in_session: 'interactive',
   browsen_handover: 'interactive', browsen_download_watch: 'interactive', browsen_upload_local: 'interactive',
-  browsen_recipe_run: 'interactive', browsen_collect: 'interactive', browsen_network: 'interactive',
+  browsen_recipe_run: 'interactive', browsen_collect: 'interactive', browsen_network: 'read',
   browsen_webmcp: 'interactive', browsen_storage: 'interactive',
 };
 
 export interface AgentToolContext {
+  ownerId?: string;
+  batches?: BatchReads;
+  runner?: JobRunner;
+  receipts?: ReceiptJournal;
   tables: TableStore;
   network?: NetworkStore;
   collections?: CollectJobs;
@@ -57,22 +71,26 @@ export interface AgentToolContext {
   stagingDir?: string;
   sessions?: ReturnType<typeof createSessionStore>;
   recipeQueue?: Map<string, Promise<void>>;
+  ownedJobs?: Set<string>;
+  /** Batches some connected or past client of this daemon started: only that client may touch them. */
+  claimedJobs?: Set<string>;
 }
 
-export function createAgentToolContext(privateRoot?: string): AgentToolContext {
+export function createAgentToolContext(privateRoot?: string, ownerId?: string, codec = createSecretCodec()): AgentToolContext {
   const ctx: AgentToolContext = {
     tables: new TableStore(),
     network: new NetworkStore(),
-    recipes: new RecipeStore(),
+    recipes: new RecipeStore(undefined, codec),
     uploadDir: process.env.BROWSEN_UPLOAD_DIR || join(homedir(), 'Browsen', 'subidas'),
   };
   if (privateRoot) {
+    ctx.receipts = new ReceiptJournal(join(privateRoot, 'action-receipts'));
+    void ctx.receipts.prune().catch(() => undefined);
     ctx.stagingDir = join(privateRoot, '.browsen-staging');
-    // Saved site sessions hold cookies, so they are encrypted with DPAPI for this Windows user.
-    ctx.sessions = createSessionStore({ dir: join(privateRoot, 'sessions'), codec: {
-      protect: value => createDpapiCodec().protect(value), unprotect: value => createDpapiCodec().unprotect(value) } });
+    ctx.sessions = createSessionStore({ dir: join(privateRoot, 'sessions'), ...(ownerId && { ownerId }), codec });
   }
-  void cleanUploadStaging(ctx).catch(() => undefined);
+  if (ownerId) { ctx.ownerId = ownerId; ctx.ownedJobs = new Set(); }
+  else void cleanUploadStaging(ctx).catch(() => undefined);
   return ctx;
 }
 
@@ -167,7 +185,11 @@ const tableReply = z.union([
 ]);
 
 async function extractTable(ctx: AgentToolContext, call: CallExtension, args: Args): Promise<Result> {
-  const reply = await call('tab.tables', json(pick(args, ['tabId', 'ref', 'index', 'maxRows'])), LONG_EXEC_MS);
+  const read = (index: Args) => call('tab.tables', json({ ...pick(args, ['tabId', 'ref', 'index', 'maxRows']), ...index }), LONG_EXEC_MS);
+  let reply = await read({});
+  // The only table of the page needs no choice.
+  const listed = args.ref === undefined && args.index === undefined && reply.ok ? record(reply.result) : {};
+  if (Array.isArray(listed.tables) && listed.tables.length === 1 && listed.truncated !== true) reply = await read({ index: record(listed.tables[0]).index });
   if (!reply.ok) return reply;
   const parsed = tableReply.safeParse(reply.result);
   if (!parsed.success) return fail('INVALID_TABLE_RESULT');
@@ -292,12 +314,20 @@ function queueRecipe<T>(ctx: AgentToolContext, space: string, origin: string, pl
   return run;
 }
 
+/** What the first row to run writes, so the person approves the data and not only the number of rows. */
+const rowSample = (values: Args) => {
+  const shown = Object.entries(values).filter(([name]) => !isSensitive(name)).slice(0, 4)
+    .map(([name, value]) => `${name} = ${String(value).replace(/\s+/g, ' ').slice(0, 40)}`);
+  return shown.length ? ` · Datos: ${shown.join(', ')}` : '';
+};
+
 async function recipeRun(ctx: AgentToolContext, call: CallExtension, args: Args, signal?: AbortSignal,
   execution?: RecipeExecution): Promise<Result> {
   const isPlan = ['recipe', 'from', 'dryRun', 'planId', 'probe', 'paceMs', 'idempotent', 'report', 'wait'].some(key => args[key] !== undefined);
   try {
     return await runRecipe(ctx, call, args, signal, execution);
   } catch (error) {
+    if (error instanceof Error && error.message === 'EVAL_REQUIRES_NO_ASK') return fail(error);
     if (isPlan) return ok(recipeBatchFailure(error));
     throw error;
   }
@@ -313,12 +343,15 @@ async function runRecipe(ctx: AgentToolContext, call: CallExtension, args: Args,
     let level: Awaited<ReturnType<typeof permissionLevel>> | undefined;
     let token: string | undefined;
     let approvedRow: number | undefined;
+    // One read per batch: every row replays the recipe the batch started with.
+    let loaded: Promise<Recipe> | undefined;
     let privateRows = false;
     const run: Parameters<RecipeJobs['start']>[3] = async (job, values, tabId, beforeDispatch) => {
       let recipe;
       let materialized;
       try {
-        recipe = job.recipe ?? await ctx.recipes.load(job.recipeId);
+        recipe = job.recipe ?? await (loaded ??= ctx.recipes.load(job.recipeId));
+        await checkRecipeEval(recipe.steps, connection.call);
         materialized = ctx.recipes.materialize(recipe, values, !!job.batch);
         privateRows ||= materialized.privateUrl === true;
       } catch (error) {
@@ -342,9 +375,11 @@ async function runRecipe(ctx: AgentToolContext, call: CallExtension, args: Args,
               // The user answers in the browser: until then the job says so instead of looking stuck.
               job.reason = 'WAITING_FOR_USER_APPROVAL';
               const approval = await live('permissions.batch', json({ origin: batch.origin, planId: batch.planId,
-                summary: batch.summary, ...(item !== undefined && { row: item }) }), LONG_EXEC_MS)
+                // The notification shows four lines: the data goes before the steps.
+                summary: `${job.done ? `Quedan ${job.total - job.done} de ` : ''}${batch.summary.replace(' · ', () => `${rowSample(values)} · `)}`, ...(item !== undefined && { row: item }) }), LONG_EXEC_MS)
                 .finally(() => { if (job.reason === 'WAITING_FOR_USER_APPROVAL') delete job.reason; });
               if (!approval.ok) return { ok: false, error: approval.error, stop: true, attempts: 0 };
+              if (connection.signal?.aborted) return { ok: false, error: 'CANCELLED', stop: true, attempts: 0 };
               const received = record(approval.result).token;
               if (typeof received !== 'string') { level = undefined; continue; }
               token = received;
@@ -372,10 +407,11 @@ async function runRecipe(ctx: AgentToolContext, call: CallExtension, args: Args,
   };
   const jobs = () => ctx.jobs ??= new RecipeJobs(ctx.recipes);
   const plans = () => ctx.plans ??= new RecipePlans();
-  if (args.from !== undefined && args.dryRun !== true) throw new Error('DRY_RUN_REQUIRED');
+  if (args.from !== undefined && args.dryRun !== true && args.planId === undefined) throw new Error('DRY_RUN_REQUIRED');
   if (args.dryRun !== undefined) {
     const plan = await plans().prepare(args, ctx.recipes, ctx.tables);
     const level = await permissionLevel(call);
+    if (level !== 'no_ask' && plan.recipe.steps.some(step => step.do === 'eval')) return fail('EVAL_REQUIRES_NO_ASK');
     const count = plan.args.probe ?? 0;
     if (count && level === 'read_only') throw new Error('ACTION_NOT_ALLOWED');
     let probe: Args | undefined;
@@ -401,7 +437,7 @@ async function runRecipe(ctx: AgentToolContext, call: CallExtension, args: Args,
     plans().save(plan);
     const items = plan.items.length;
     const indices = [...delicate].sort((a, b) => a - b);
-    return ok({ planId: plan.planId, items, origin: plan.origin,
+    return ok({ planId: plan.planId, items, ...(plan.unparsed && { unparsed: plan.unparsed }), origin: plan.origin,
       steps: plan.steps.map((step, index) => indices.includes(index - 1) ? `${step} ⚠` : step),
       delicateSteps: indices, sample: plan.sample,
       approvals: { level, prompts: level === 'ask_all' ? items : level === 'ask_sensitive' ? 1 : 0 },
@@ -414,16 +450,18 @@ async function runRecipe(ctx: AgentToolContext, call: CallExtension, args: Args,
     const prepared = plans().get(args.planId);
     const connection = runner(prepared.args.browser ?? (typeof args.browser === 'string' ? args.browser : undefined));
     const level = await connection.checkPermission();
+    if (level !== 'no_ask' && prepared.recipe.steps.some(step => step.do === 'eval')) return fail('EVAL_REQUIRES_NO_ASK');
     if (level === 'read_only') throw new Error('ACTION_NOT_ALLOWED');
     if (signal?.aborted || connection.signal?.aborted) throw new Error('CANCELLED');
     const plan = plans().get(prepared.planId);
     const jobId = jobs().start(plan.recipe, plan.items, {
       recipe: persistedRecipeSchema.parse(plan.recipe), space: plan.args.space || 'agente', snapshot: snapshotOption(plan.args.snapshot, false),
       onError: plan.args.onError ?? 'skip', ...(connection.browser && { browser: connection.browser }),
-      batch: { planId: plan.planId, origin: plan.origin, rows: plan.rows, summary: `${plan.items.length} · ${plan.steps.join(' · ')}`,
+      batch: { planId: plan.planId, origin: plan.origin, rows: plan.rows, summary: `${plan.items.length} ${plan.items.length === 1 ? 'fila' : 'filas'} · ${plan.steps.map(spokenStep).join(' · ')}`,
         paceMs: plan.paceMs, idempotent: plan.args.idempotent ?? false },
     }, connection.run, connection.signal);
     plans().consume(plan.planId);
+    ctx.ownedJobs?.add(jobId); ctx.claimedJobs?.add(jobId);
     return ok({ jobId, ...(await jobs().waitForStatus(jobId, seconds ?? 100, signal)) });
   }
   if (args.jobId !== undefined || args.resume !== undefined) {
@@ -449,6 +487,7 @@ async function runRecipe(ctx: AgentToolContext, call: CallExtension, args: Args,
       if (planned && await permissionLevel(background(browser).call) === 'read_only')
         return ok(recipeBatchFailure('ACTION_NOT_ALLOWED'));
       jobs().resume(args.jobId, runner);
+      ctx.ownedJobs?.add(args.jobId); ctx.claimedJobs?.add(args.jobId);
     }
     const status = await jobs().waitForStatus(args.jobId, seconds ?? (planned ? 100 : 0), signal);
     return ok(!planned && seconds === undefined ? status : { jobId: args.jobId, ...status });
@@ -465,7 +504,7 @@ async function runRecipe(ctx: AgentToolContext, call: CallExtension, args: Args,
       const updated = { ...current, ...(steps && { steps }), ...(description !== undefined && { description }) };
       if (expect === null) delete updated.expect;
       else if (expect !== undefined) updated.expect = expect;
-      return updated;
+      return steps ? { ...updated, params: usedParams(updated) } : updated;
     });
     return ok({ recipeId: args.recipeId, updated: true });
   }
@@ -477,9 +516,15 @@ async function runRecipe(ctx: AgentToolContext, call: CallExtension, args: Args,
     throw new Error('RECIPE_INVALID');
   const recipe = args.recipe === undefined ? await ctx.recipes.load(String(args.recipeId))
     : inlineRecipe(args.recipe, `inline-${randomUUID()}`);
+  await checkRecipeEval(recipe.steps, call);
+  if (signal?.aborted) return fail('CANCELLED');
   const raw = args.space;
   const space = (typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim().slice(0, 40).trimEnd() : '') || 'agente';
   const snapshot = snapshotOption(args.snapshot, false);
+  const known = usedParams(recipe), rows = Array.isArray(args.items) ? args.items : [args.values];
+  const extra = [...new Set(rows.flatMap(row => Object.keys(record(row))))].filter(name => !Object.hasOwn(known, name) && !Object.hasOwn(recipe.params ?? {}, name));
+  // Found by the tester on 2026-12-24: a recipe without "importe" took one and answered that all went well.
+  if (extra.length) return fail(`RECIPE_PARAM_UNKNOWN: ${extra.slice(0, 10).join(', ')}. This recipe takes: ${Object.keys(known).join(', ') || 'none'}`);
   if (args.items !== undefined) {
     const items = recipeItems.safeParse(args.items);
     const onError = itemErrorPolicy.safeParse(args.onError ?? 'skip');
@@ -490,6 +535,7 @@ async function runRecipe(ctx: AgentToolContext, call: CallExtension, args: Args,
     const jobId = jobs.start(recipe, items.data, {
       space, snapshot, onError: onError.data, ...(connection.browser && { browser: connection.browser }),
     }, connection.run, connection.signal);
+    ctx.ownedJobs?.add(jobId); ctx.claimedJobs?.add(jobId);
     return ok(execution?.waitForJob ? { jobId, ...(await jobs.wait(jobId)) } :
       seconds === undefined ? { jobId } : { jobId, ...(await jobs.waitForStatus(jobId, seconds, signal)) });
   }
@@ -524,18 +570,22 @@ async function recipeRecord(ctx: AgentToolContext, call: CallExtension, args: Ar
     return fail('INVALID_REQUEST');
   }
   const input = pick(args, ['record', 'tabId', 'recipeId', 'description']);
+  // Said before the person does the task, not after.
+  if (args.record === 'start' && isRecipeId(args.recipeId) && await ctx.recipes.has(args.recipeId)) return fail('RECIPE_EXISTS');
   if (args.record === 'start') input.recipeId ??= `recording-${randomUUID()}`;
   const result = await call('tab.recipe_record', json(input));
-  if (!result.ok || args.record === 'start') return result;
+  if (result.ok && args.record === 'start')
+    return ok({ ...record(result.result), next: 'Ask the user to do the task once in this tab: their clicks and typing are recorded, not yours. Then call again with record:"stop".' });
+  if (!result.ok) return result;
   if (signal?.aborted) return fail('CANCELLED');
   const capture = liveRecordingSchema.safeParse(result.result);
   if (!capture.success) return fail('RECORDING_INVALID');
-  if (capture.data.steps.length === 0) return fail('RECORDING_EMPTY');
+  if (capture.data.steps.length === 0) return fail('RECIPE_EMPTY');
   const recipeId = args.recipeId ?? capture.data.recipeId;
   if (!isRecipeId(recipeId)) return fail('RECORDING_INVALID');
   const description = args.description ?? capture.data.description;
   const draft = recordRecipe(recipeId, { ...capture.data, ...(description !== undefined && { description }) });
-  if (draft.steps.length === 0) return fail('RECORDING_EMPTY');
+  if (draft.steps.length === 0) return fail('RECIPE_EMPTY');
   await ctx.recipes.save(draft, true);
   return ok({
     recipeId, steps: draft.steps, parameters: Object.keys(draft.params ?? {}), expect: draft.expect,
@@ -578,14 +628,163 @@ async function siteStorage(ctx: AgentToolContext, call: CallExtension, args: Arg
   }
 }
 
+async function checkRecipeEval(steps: { do: string }[], call: CallExtension) {
+  if (steps.some(step => step.do === 'eval') && await permissionLevel(call) !== 'no_ask')
+    throw new Error('EVAL_REQUIRES_NO_ASK');
+}
+
+/** Supplied by a trusted caller, never copied from tool arguments. */
+export interface ActionScope extends ActionKey {
+  panicLatched?: boolean;
+  modeEpoch?: number;
+  ownerId: string;
+  revision: number;
+  mode: Mode;
+  approve?: () => Promise<boolean>;
+}
+
+async function runAction(ctx: AgentToolContext, call: CallExtension, payload: Json,
+  signal: AbortSignal | undefined, mode: Mode | undefined, scope?: ActionScope, flow?: Flow): Promise<Result> {
+  if (mode === 'strict_read') return fail('ACTION_NOT_ALLOWED');
+  const runner = ctx.runner ??= new JobRunner();
+  const ownerId = scope?.ownerId ?? randomUUID(), revision = scope?.revision;
+  const context = { ownerId, signal, deadline: Date.now() + LONG_EXEC_MS };
+  const journal = ctx.receipts;
+  if (scope && !journal) return fail('RECEIPTS_UNAVAILABLE');
+  const epoch = scope?.modeEpoch;
+  const checkScope = () => {
+    if (scope?.panicLatched) throw new Error('PANIC_ACTIVE');
+    if (scope && (scope.ownerId !== ownerId || scope.revision !== revision ||
+      scope.modeEpoch !== epoch || scope.mode !== 'interactive')) throw new Error('CANCELLED');
+  };
+  const execute = async (reservation: Reservation, payload: Json, index?: number) => {
+    const check = () => { reservation.check(); checkScope(); };
+    const dispatch = () => {
+      check();
+      return call('tab.run', payload, reservation.deadline - Date.now());
+    };
+    if (!journal) return dispatch();
+    const key = scope ?? { sessionId: ownerId, jobId: reservation.jobId, actionId: 'tab.run' };
+    const id = index === undefined ? key : { ...key, actionId: `${key.actionId}:flow:${index}` };
+    const reply = await journal.execute(id, { ownerId, revision, payload }, {
+      signal: reservation.signal, check, dispatch,
+      approve: scope?.approve ?? (async () => true),
+      outcome: result => {
+        if (!result.ok) return /TIMEOUT|DISCONNECT|CANCELLED|PANIC|DEADLINE/.test(result.error) ? 'unknown' : 'failed';
+        const body = record(result.result);
+        if (Array.isArray(body.results) && body.results.some(item =>
+          /DISCONNECTED|DEADLINE|CANCELLED|EFFECT_UNKNOWN/.test(String(record(item).error)))) return 'unknown';
+        return body.ok === false ? 'failed' : 'ack';
+      },
+    });
+    if (flow && !reply.result && reply.receipt.state !== 'cancelled') return fail(reply.receipt.error ?? 'CONFLICT');
+    return reply.result ?? (reply.receipt.error ? fail(reply.receipt.error)
+      : reply.receipt.state === 'cancelled' ? fail('CANCELLED') : ok({ receipt: reply.receipt }));
+  };
+  let status = runner.submit(context, flow
+    ? flowAdapter(flow, (reservation, step, index) =>
+      execute(reservation, json({ ...record(payload), steps: [step] }), index), checkScope, record(payload).continueOnError === true)
+    : { next: (_, receipt) => receipt !== undefined ? { type: 'done', result: receipt }
+      : { type: 'command', execute: reservation => execute(reservation, payload) } }, {});
+  while (status.status === 'queued' || status.status === 'running' || status.status === 'waiting') {
+    status = await runner.wait(context, status.jobId, { afterVersion: status.version });
+  }
+  return status.status === 'done' ? status.result as Result : fail(status.error);
+}
+
+// Project raw CDP samples before returning a result or recording a run receipt.
+function diagnosticResult(reply: Result, owner: string | undefined, args: Args): Result {
+  if (!reply.ok) return reply;
+  const data = record(reply.result);
+  const performance = record(data.performance);
+  const nativeHeap = Object.hasOwn(performance, 'heap');
+  const nativeCoverage = Object.hasOwn(performance, 'cssCoverage');
+  for (const section of [data, performance, record(data.profile), record(data.diagnostics)]) {
+    if (section.ownerId !== undefined && section.ownerId !== owner) return fail('ACTION_NOT_ALLOWED');
+    delete section.ownerId;
+    if ('memory' in section || 'heap' in section) {
+      const input = section.heap ?? section.memory;
+      const memory = record(input);
+      if (memory.ownerId !== undefined && memory.ownerId !== owner) return fail('ACTION_NOT_ALLOWED');
+      section.memory = aggregateMemory(memory.samples ?? input);
+      delete section.heap;
+    }
+    if ('coverage' in section || 'cssCoverage' in section) {
+      const input = section.cssCoverage ?? section.coverage;
+      const coverage = record(input);
+      if (coverage.ownerId !== undefined && coverage.ownerId !== owner) return fail('ACTION_NOT_ALLOWED');
+      section.coverage = aggregateCoverage(coverage.ruleUsage ?? input, coverage.totalBytes);
+      delete section.cssCoverage;
+    }
+  }
+  if (args.memory === true) {
+    data.memory = performance.memory ?? data.memory;
+    if (!data.memory) return fail('UNSUPPORTED_CAPABILITY');
+    if (nativeHeap) delete performance.memory;
+  }
+  if (args.coverage === true) {
+    data.coverage = performance.coverage ?? data.coverage;
+    if (!data.coverage) return fail('UNSUPPORTED_CAPABILITY');
+    if (nativeCoverage) delete performance.coverage;
+  }
+  if (record(args.profile).coverage === true) {
+    const profile = record(data.profile);
+    const coverage = performance.coverage ?? profile.coverage;
+    const error = performance.cssCoverageError;
+    delete performance.cssCoverageError;
+    if (coverage) profile.coverage = coverage;
+    else profile.coverageError = error === 'TARGET_LOST' || error === 'CSS_COVERAGE_FAILED' ? error : 'UNSUPPORTED_CAPABILITY';
+    data.profile = profile;
+    if (nativeCoverage) delete performance.coverage;
+  }
+  if (args.audit) data.audit = buildAudit(data);
+  return ok(data);
+}
+
 /** Runs a daemon-side tool. Errors come back as codes, never as thrown exceptions. */
 export async function runAgentTool(
   ctx: AgentToolContext, name: string, rawArgs: unknown, call: CallExtension, signal?: AbortSignal, mode?: Mode,
-  execution?: RecipeExecution,
+  execution?: RecipeExecution, scope?: ActionScope,
 ): Promise<Result> {
   const args = record(rawArgs);
+  const owner = scope?.ownerId ?? ctx.ownerId;
+  const profiling = name === 'browsen_run' && record(args.profile).coverage === true;
+  if (profiling || name === 'browsen_timings' || name === 'browsen_diagnostics') {
+    if ((ctx.ownerId && ctx.ownerId !== owner) || (args.ownerId !== undefined && args.ownerId !== owner))
+      return fail('ACTION_NOT_ALLOWED');
+    if ((mode === 'strict_read' || scope?.mode === 'strict_read') &&
+        (args.profile !== undefined || args.traceMs !== undefined || args.coverage === true || args.cssCoverage === true))
+      return fail('ACTION_NOT_ALLOWED');
+  }
+  if ((mode === 'strict_read' || scope?.mode === 'strict_read') && Object.hasOwn(args, 'emulate'))
+    return fail('ACTION_NOT_ALLOWED');
+  // A batch from before a daemon restart, or from a schedule, has no client here: its random id is what proves the caller knows it.
+  if (name === 'browsen_recipe_run' && ctx.ownedJobs && typeof args.jobId === 'string' &&
+      !ctx.ownedJobs.has(args.jobId) && (!ctx.claimedJobs || ctx.claimedJobs.has(args.jobId))) return fail('INVALID_RECIPE_JOB');
   try {
     switch (name) {
+      case 'browsen_timings':
+      case 'browsen_diagnostics': {
+        const timings = name === 'browsen_timings';
+        const { ownerId: _owner, memory: _memory, audit: _audit, coverage: _coverage, ...request } = args;
+        if (timings && args.memory === true) request.heap = true;
+        if (!timings && args.coverage === true) request.cssCoverage = true;
+        if (timings && args.audit && request.vitals === undefined) request.vitals = true;
+        const reply = await call(timings ? 'tab.timings' : 'tab.diagnostics', json(request), LONG_EXEC_MS);
+        const projected = diagnosticResult(reply, owner, args);
+        if (timings && args.audit && projected.ok && !signal?.aborted && !scope?.panicLatched &&
+            !('accessibility' in record(projected.result)) && typeof args.tabId === 'number') {
+          const access = await call('tab.accessibility', { tabId: args.tabId });
+          if (access.ok) {
+            const data = record(projected.result);
+            data.audit = buildAudit({ ...data, accessibility: access.result });
+          }
+        }
+        return projected;
+      }
+      case 'browsen_tree':
+        if (!scope || !ctx.batches) return fail(unsupportedBatch);
+        return ok(await ctx.batches.run(scope.ownerId, args, call, mode === 'interactive', signal));
       case 'browsen_state_peek': return await statePeek(call, args, mode);
       case 'browsen_extract_table': return await extractTable(ctx, call, args);
       case 'browsen_extract_fields': {
@@ -603,7 +802,7 @@ export async function runAgentTool(
         const filter = pick(args, ['field', 'equals', 'contains', 'gt', 'lt', 'after', 'before', 'rows', 'columns']);
         if (args.export === 'jsonl' || args.export === 'csv') {
           if (mode !== 'interactive') return fail('ACTION_NOT_ALLOWED');
-          return ok(await ctx.tables.export(String(args.snapshotId), args.export, filter));
+          return ok(await ctx.tables.export(String(args.snapshotId), args.export, filter, typeof args.limit === 'number' ? args.limit : undefined));
         }
         return ok(ctx.tables.query(String(args.snapshotId), filter, typeof args.limit === 'number' ? args.limit : undefined));
       }
@@ -621,14 +820,70 @@ export async function runAgentTool(
         if (!steps.length) steps.push({ do: 'wait', idle: true, ...pick(args, ['idleMs', 'timeoutMs']) });
         return await call('tab.wait', runArgs(args, steps, { snapshot: snapshotOption(args.snapshot, false) }), LONG_EXEC_MS);
       }
+      case 'browsen_run': {
+        if (mode === 'strict_read' || scope?.mode === 'strict_read') return fail('ACTION_NOT_ALLOWED');
+        const { profile, ...run } = args;
+        if (profile !== undefined && !z.strictObject({ coverage: z.boolean().optional() }).safeParse(profile).success)
+          return fail('INVALID_REQUEST');
+        if (profiling) {
+          const extension = call;
+          call = async (action, input, timeout, stream) => {
+            const reply = await extension(action, input, timeout, stream);
+            return action === 'tab.run' ? diagnosticResult(reply, owner, { profile }) : reply;
+          };
+        }
+        const diagnostic = record(args.capture).diagnostic === true;
+        if (args.emulate !== undefined || diagnostic) {
+          const parsed = EmulateSchema.safeParse(args.emulate === undefined ? {} : args.emulate);
+          if (!parsed.success) return fail('INVALID_EMULATION');
+          const { cpuRate, network } = parsed.data;
+          if (cpuRate !== undefined || typeof network === 'object' || diagnostic) {
+            const epoch = scope?.modeEpoch;
+            if (scope?.panicLatched) return fail('PANIC_ACTIVE');
+            const reply = await call('permissions.get', {});
+            if (scope?.panicLatched) return fail('PANIC_ACTIVE');
+            if (signal?.aborted || epoch !== scope?.modeEpoch) return fail('CANCELLED');
+            if (!reply.ok) return reply.error === 'UNSUPPORTED_ACTION' ? fail('UNSUPPORTED_CAPABILITY') : reply;
+            const methods = record(reply.result).methods;
+            if (!Array.isArray(methods) ||
+                (diagnostic && !methods.includes('Network.enable')) ||
+                (cpuRate !== undefined && !methods.includes('Emulation.setCPUThrottlingRate')) ||
+                (network !== undefined && !methods.includes('Network.emulateNetworkConditions')))
+              return fail('UNSUPPORTED_CAPABILITY');
+          }
+        }
+        if (!Object.hasOwn(args, 'flow') && !(Array.isArray(args.steps) && args.steps.some(s => record(s).do === 'eval')))
+          return await call('tab.run', json(args));
+        const parsed = RunInputSchema.safeParse(diagnostic
+          ? { ...run, capture: pick(record(run.capture), ['full', 'urlContains']) } : run);
+        if (!parsed.success) return fail('INVALID_REQUEST');
+        const epoch = scope?.modeEpoch;
+        if (scope?.panicLatched) return fail('PANIC_ACTIVE');
+        if (containsEval('flow' in parsed.data ? parsed.data.flow : parsed.data.steps) &&
+            await permissionLevel(call) !== 'no_ask') return fail('EVAL_REQUIRES_NO_ASK');
+        if (scope?.panicLatched) return fail('PANIC_ACTIVE');
+        if (signal?.aborted || epoch !== scope?.modeEpoch) return fail('CANCELLED');
+        const input = { ...parsed.data, ...(profiling && { profile }),
+          ...(diagnostic && { capture: { ...record(parsed.data.capture), diagnostic: true } }) };
+        if ('steps' in input) return await call('tab.run', json(input));
+        const { flow, ...options } = input;
+        return await runAction(ctx, call, json(options), signal, mode, scope, flow);
+      }
       case 'browsen_act':
-        return await call('tab.run', runArgs(args, [args.step], { snapshot: snapshotOption(args.snapshot, false) }), LONG_EXEC_MS);
       case 'browsen_batch_act':
-        return await call('tab.run', runArgs(args, args.steps, {
-          snapshot: snapshotOption(args.snapshot, false), ...pick(args, ['continueOnError']),
-        }), LONG_EXEC_MS);
+        return await runAction(ctx, call, runArgs(args, name === 'browsen_act' ? [args.step] : args.steps, {
+          snapshot: snapshotOption(args.snapshot, false), ...(name === 'browsen_batch_act' && pick(args, ['continueOnError'])),
+        }), signal, mode, scope);
       case 'browsen_fetch_in_session': return await call('tab.fetch', json(pick(args, ['tabId', 'url', 'maxChars'])), LONG_EXEC_MS);
-      case 'browsen_handover': return await call('user.handover', json(pick(args, ['tabId', 'reason', 'message', 'ref', 'handoverId', 'timeoutMs', 'end'])), LONG_EXEC_MS);
+      // The link reaches the user only once this call returns, so the first one does not wait.
+      case 'browsen_handover': {
+        const reply = await call('user.handover', json(pick({ ...(args.handoverId === undefined && { timeoutMs: 0 }), ...args }, ['tabId', 'reason', 'message', 'ref', 'handoverId', 'timeoutMs', 'end'])), LONG_EXEC_MS);
+        if (!reply.ok || record(reply.result).status !== 'done') return reply;
+        // Where the person left the page, or the agent has to ask again.
+        const listed = await call('tabs.list', {});
+        const tab = listed.ok && Array.isArray(listed.result) ? listed.result.map(record).find(row => row.id === (args.tabId ?? record(reply.result).tabId)) : undefined;
+        return tab ? { ok: true, result: json({ ...record(reply.result), ...pick(tab, ['title', 'url']) }) } : reply;
+      }
       case 'browsen_download_watch':
         return await call('download.watch', json(pick(args, ['downloadId', 'urlContains', 'timeoutMs'])), LONG_EXEC_MS);
       case 'browsen_upload_local': return await uploadFiles(ctx, call, args, signal);
@@ -637,10 +892,39 @@ export async function runAgentTool(
         : await call('tab.webmcp_list', json(pick(args, ['tabId', 'expectedOrigin'])), LONG_EXEC_MS);
       case 'browsen_storage': return await siteStorage(ctx, call, args);
       case 'browsen_network': {
+        if (scope && ctx.ownerId && scope.ownerId !== ctx.ownerId) return fail('NETWORK_NOT_FOUND');
         const network = ctx.network ??= new NetworkStore();
+        if (args.view === 'waterfall') {
+          const parsed = WaterfallViewSchema.safeParse(args);
+          if (!parsed.success) return fail('INVALID_REQUEST');
+          const { captureId, networkId, cursor } = parsed.data;
+          const id = networkId ?? captureId!;
+          if (cursor && !cursor.startsWith(id + ':')) return fail('NETWORK_NOT_FOUND');
+          // The daemon creates one store per authenticated owner. Its captures carry a
+          // browser session and tab, while a shared store needs an explicit owner.
+          const store = network as NetworkStore & { waterfall?: (id: string, options: {
+            offset: number; ownerId?: string;
+          }) => { total: number; requests: unknown[]; next?: number; slowest: string[] } };
+          if (!store.waterfall) {
+            network.list(id, { limit: 1 });
+            return fail('UNSUPPORTED_CAPABILITY');
+          }
+          const page = store.waterfall(id, { offset: cursor ? Number(cursor.split(':')[1]) : 0,
+            ...(!ctx.ownerId && scope && { ownerId: scope.ownerId }) });
+          const requests = page.requests.map(value => {
+            const row = record(value);
+            return { ...pick(row, ['id', 'method', 'url', 'status', 'startedAt', 'totalMs', 'fromCache',
+              'connectionReused', 'protocol', 'redirectHop']), ...WaterfallSchema.parse(pick(row, Object.keys(WaterfallSchema.shape))) };
+          });
+          return ok({ captureId: id, total: page.total, requests, slowest: page.slowest,
+            ...(page.next && { cursor: id + ':' + page.next }) });
+        }
+        if (mode === 'strict_read' || scope?.mode === 'strict_read') return fail('ACTION_NOT_ALLOWED');
+        if (args.view !== undefined || args.cursor !== undefined || args.captureId !== undefined) return fail('INVALID_REQUEST');
         const networkId = String(args.networkId);
         if (args.har === true) return ok(await network.har(networkId, join(await downloadsDirectory(), 'Browsen', 'red')));
-        if (typeof args.id === 'string') return ok(network.get(networkId, args.id, typeof args.maxChars === 'number' ? args.maxChars : undefined));
+        if (typeof args.id === 'string') return ok(network.get(networkId, args.id, typeof args.maxChars === 'number' ? args.maxChars : undefined,
+          undefined, typeof args.offset === 'number' ? args.offset : undefined));
         return ok(network.list(networkId, pick(args, ['urlContains', 'offset'])));
       }
       case 'browsen_recipe_run':

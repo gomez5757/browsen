@@ -1,9 +1,9 @@
 {
   "permissionSite24h": {
-    "message": "السماح على هذا الموقع لمدة 24 ساعة"
+    "message": "السماح بكل شيء على هذا الموقع لمدة 24 ساعة، بما في ذلك المدفوعات"
   },
   "permissionSiteAlways": {
-    "message": "السماح دائمًا على هذا الموقع"
+    "message": "السماح دائمًا بكل شيء على هذا الموقع، بما في ذلك المدفوعات"
   },
   "permissionSites": {
     "message": "المواقع المسموح بها"
@@ -121,6 +121,15 @@
   "permissionAction_check": {
     "message": "يغيّر مربع الاختيار"
   },
+  "permissionAction_type": {
+    "message": "يكتب"
+  },
+  "permissionAction_mouse": {
+    "message": "يستخدم الفأرة"
+  },
+  "setShortcut": {
+    "message": "تعيين اختصار"
+  },
   "permissionAction_press": {
     "message": "يضغط مفتاحا"
   },
@@ -129,6 +138,9 @@
   },
   "permissionAction_upload": {
     "message": "يرفع ملفا"
+  },
+  "permissionAction_uploads": {
+    "message": "يرفع عدة ملفات"
   },
   "permissionAction_download": {
     "message": "ينزّل"
@@ -194,7 +206,7 @@
     "message": "بعد"
   },
   "logUnavailable": {
-    "message": "تعذّر فتح السجل."
+    "message": "تعذّر فتح السجل. تحقق من الاتصال في قائمة Browsen ثم حدّث."
   },
   "languageTag": {
     "message": "ar"
@@ -202,14 +214,17 @@
   "cmdPanicStop": {
     "message": "إيقاف الآن"
   },
+  "statusWaiting": {
+    "message": "الوكيل في انتظارك"
+  },
+  "statusOwn": {
+    "message": "يستخدم الوكيل علامة التبويب هذه"
+  },
   "statusIdle": {
     "message": "لا توجد جلسة في علامة التبويب هذه"
   },
   "statusDisconnected": {
     "message": "انقطع اتصال Browsen"
-  },
-  "shortcutUnassigned": {
-    "message": "لم يُعيّن اختصار"
   },
   "statusUnavailable": {
     "message": "تعذّر التحقق من الحالة"
@@ -321,15 +336,158 @@
     "message": "استعادة جلسة محفوظة"
   },
   "viewerAccessLabel": {
-    "message": "Live viewer"
+    "message": "العرض المباشر"
   },
   "viewerAccess_off": {
-    "message": "Off"
+    "message": "إيقاف"
   },
   "viewerAccess_agent": {
-    "message": "Agent tabs only"
+    "message": "علامات تبويب الوكيل فقط"
   },
   "viewerAccess_all": {
-    "message": "All tabs"
+    "message": "كل علامات التبويب"
+  },
+  "statusShared": {
+    "message": "تتم مشاركة علامة التبويب هذه مع الوكيل"
+  },
+  "statusActive": {
+    "message": "متصل · يعمل في الخلفية"
+  },
+  "shareTab": {
+    "message": "مشاركة علامة التبويب هذه مع الوكيل"
+  },
+  "unshareTab": {
+    "message": "إيقاف مشاركة علامة التبويب هذه"
+  },
+  "permissionNoAskWarning": {
+    "message": "تحذير. يمكن للوكيل التصرف دون سؤالك."
+  },
+  "logFailed": {
+    "message": "لم يكتمل"
+  },
+  "logDenied": {
+    "message": "تم رفض الإذن"
+  },
+  "pairTitle": {
+    "message": "Pair this profile with Browsen"
+  },
+  "pairChallenge": {
+    "message": "Code from browsen setup"
+  },
+  "pairConfirm": {
+    "message": "Confirm and show local code"
+  },
+  "pairInvalid": {
+    "message": "That code is not valid. Copy the whole code shown in the terminal."
+  },
+  "updatePending": {
+    "message": "تم تحديث Browsen. أعد تحميله من صفحة الإضافات لاستخدام الإصدار الجديد."
+  },
+  "logTimeout": {
+    "message": "انتهى الوقت"
+  },
+  "logStopped": {
+    "message": "تم الإيقاف"
+  },
+  "logDialog": {
+    "message": "كانت الصفحة تعرض مربع حوار"
+  },
+  "logNotFound": {
+    "message": "لم يتم العثور على العنصر"
+  },
+  "logRange": {
+    "message": "يُحتفظ بآخر 90 يومًا فقط."
+  },
+  "logMissed": {
+    "message": "لم يتم التنفيذ: لم يكن Browsen يعمل في الوقت المحدد"
+  },
+  "logDisconnected": {
+    "message": "المتصفح غير متصل"
+  },
+  "logTabCut": {
+    "message": "تم قطع التحكم في علامة التبويب من المتصفح"
+  },
+  "logNotOwned": {
+    "message": "لم تعد علامة التبويب تابعة للوكيل"
+  },
+  "permissionSiteUntil": {
+    "message": "حتى $one$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "goToTab": {
+    "message": "الانتقال إلى علامة التبويب"
+  },
+  "permissionHelpRead": {
+    "message": "يقرأ علامات التبويب التي تشاركها. لا يفتح شيئًا ولا يغيّره."
+  },
+  "permissionHelpAll": {
+    "message": "يسأل قبل كل تغيير في الصفحة."
+  },
+  "permissionHelpSites": {
+    "message": "في المواقع المسموح بها، يسأل فقط قبل الحذف النهائي أو تغيير الوصول."
+  },
+  "permissionHelp": {
+    "message": "يسأل قبل الإرسال أو الدفع أو الحذف أو النشر."
+  },
+  "viewerHelp": {
+    "message": "يتيح لك رؤية علامات تبويب الوكيل واستخدامها من تطبيق آخر."
+  },
+  "viewerHelpAll": {
+    "message": "يتيح لك رؤية كل علامات تبويبك واستخدامها من تطبيق آخر، لا علامات تبويب الوكيل فقط."
+  },
+  "pairHelp": {
+    "message": "الصق الرمز الذي يعرضه browsen setup في الطرفية. يلزم ذلك مرة واحدة فقط."
+  },
+  "disconnectedHelp": {
+    "message": "افتح تطبيق الوكيل لديك، مثل Claude أو Codex، واستخدم Browsen منه."
+  },
+  "pairNext": {
+    "message": "عد إلى الطرفية وكرر أمر browsen setup مع إضافة: --resume --code"
+  },
+  "statusTaken": {
+    "message": "الوكيل لا يستخدم هذه التبويبة الآن. شاركها لإعادتها إليه."
+  },
+  "logSearch": {
+    "message": "ابحث بالموقع أو بالإجراء"
+  },
+  "logOlder": {
+    "message": "عرض الأقدم"
+  },
+  "logFilterAll": {
+    "message": "الكل"
+  },
+  "logFilterDelicate": {
+    "message": "حساس"
+  },
+  "logFilterFailed": {
+    "message": "فاشل"
+  },
+  "logNoMatch": {
+    "message": "لا شيء يطابق هذا البحث."
+  },
+  "logByYou": {
+    "message": "سمحت به أنت"
+  },
+  "logBySite": {
+    "message": "بموجب إذن الموقع"
+  },
+  "logByLevel": {
+    "message": "دون سؤال، حسب مستواك"
+  },
+  "logBySchedule": {
+    "message": "مهمة مجدولة وافقت عليها"
+  },
+  "moreSettings": {
+    "message": "إعدادات أخرى"
+  },
+  "copy": {
+    "message": "نسخ"
+  },
+  "copied": {
+    "message": "تم النسخ."
   }
 }

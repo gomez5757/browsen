@@ -4,6 +4,13 @@ import type { TabSession } from '../src/mv3/cdp-session.js';
 import { readPageArticle } from '../src/mv3/page-read.js';
 import { listTabRefs, readPageTree } from '../src/mv3/page-tree.js';
 import * as urls from '../src/mv3/urls.js';
+import { searchLines } from '../../relay-bridge/src/data/page-search.js';
+
+// The daemon searches what the extension read.
+const searched = async (session: Parameters<typeof readPageArticle>[0], opts: { search: string }) => {
+  const page = await readPageArticle(session, opts);
+  return { ...page, ...searchLines(page.text, opts.search) };
+};
 
 const URL = 'https://reader.test/guide';
 const LONG = 'The guide describes a repeatable process for preparing shipments and checking their status from the dispatch screen.';
@@ -72,7 +79,7 @@ class TestDocument {
   }
 }
 
-type Page = { id: string; loaderId?: string; document: TestDocument; refs?: Record<number, TestElement>; children?: Page[] };
+type Page = { id: string; loaderId?: string; document: TestDocument; refs?: Record<number, TestElement>; hidden?: boolean; children?: Page[] };
 type FrameTree = { frame: { id: string; url: string; loaderId?: string }; childFrames?: FrameTree[] };
 
 it('omits text hidden by zero opacity, tiny boxes, fonts, clipping or transparent colors', async () => {
@@ -85,6 +92,12 @@ it('omits text hidden by zero opacity, tiny boxes, fonts, clipping or transparen
   });
   const { session } = setUp({ id: 'main', document: new TestDocument(el('body', el('p', 'Visible'), ...invisible)) });
   expect((await readPageArticle(session)).text).toBe('Visible');
+});
+
+it('reads only the chosen option of a list', async () => {
+  const select = Object.assign(el('select', el('option', 'abierto'), el('option', 'cerrado')), { selectedOptions: [{ label: 'cerrado' }] });
+  const { session } = setUp({ id: 'main', document: new TestDocument(el('body', el('p', 'Estado: ', select, ' hoy'))) });
+  expect((await readPageArticle(session)).text).toBe('Estado: cerrado hoy');
 });
 
 it.each([
@@ -107,13 +120,13 @@ function setUp(main: Page, cross: Page[] = []) {
     targetId: page.id, sessionId: `session-${page.id}`, url: page.document.url,
   }]));
   const session: TabSession = {
-    tabId, root, children, target(frameKey) {
-      if (!frameKey) return root;
-      const child = children.get(frameKey);
+    tabId, root, children, target(fk) {
+      if (!fk) return root;
+      const child = children.get(fk);
       if (!child) throw new Error('FRAME_GONE');
       return { tabId, sessionId: child.sessionId };
     },
-    check() {}, remaining: () => Infinity, inflight: new Map(), networkTracked: false, loading: false,
+    check() {}, left: () => Infinity, reqs: new Map(), netOn: false, loading: false,
   };
   const pages = new Map<string, { page: Page; id: number; context: ReturnType<typeof createContext> }>();
   const register = (page: Page) => {
@@ -121,6 +134,7 @@ function setUp(main: Page, cross: Page[] = []) {
     const { document } = page;
     pages.set(page.id, { page, id: pages.size + 1, context: createContext({
       document, location: { href: document.url }, getComputedStyle: (node: TestElement) => node.style,
+      window: { top: page.id }, innerWidth: page.hidden ? 0 : 800, innerHeight: 600,
     }) });
     page.children?.forEach(register);
   };
@@ -197,27 +211,32 @@ it('falls back to the body and skips structural boilerplate, consent notices and
   expect(await readPageArticle(session)).toMatchObject({ text: 'Short intro\n\nVisible text\nNext line\n\nORD123', links: [] });
 });
 
+it('shows the Korean words it found in a long line', async () => {
+  const { session } = setUp({ id: 'main', document: new TestDocument(el('body', el('main', el('p', `${'가나다라 '.repeat(200)}배송완료 ${'마바사아 '.repeat(200)}`)))) });
+  expect(await searched(session, { search: '배송완료' })).toMatchObject({ matches: 1, text: expect.stringContaining('배송완료') });
+});
+
 it('searches the whole page, sidebars included, and returns only matching lines with one line of context', async () => {
   const { session } = setUp({ id: 'main', document: new TestDocument(el('body',
     el('main', el('p', LONG), el('p', 'Line before'), el('p', 'Envío programado para el lunes'), el('p', 'Line after'), el('p', 'Far away')),
     el('aside', el('p', 'Released: Jul 1, 2024'), attr('a', { href: '/history' }, 'Release history')),
   )) });
   // Accents and case are ignored; the sidebar is read although the article reader skips it.
-  expect(await readPageArticle(session, { search: 'ENVIO' })).toMatchObject({
+  expect(await searched(session, { search: 'ENVIO' })).toMatchObject({
     text: 'Line before\nEnvío programado para el lunes\nLine after', matches: 1, links: [],
   });
-  expect(await readPageArticle(session, { search: 'released' })).toMatchObject({ text: expect.stringContaining('Released: Jul 1, 2024'), matches: 1 });
+  expect(await searched(session, { search: 'released' })).toMatchObject({ text: expect.stringContaining('Released: Jul 1, 2024'), matches: 1 });
   // No exact phrase: lines holding all the words still match, and matching links are kept.
-  expect(await readPageArticle(session, { search: 'history release' })).toMatchObject({
+  expect(await searched(session, { search: 'history release' })).toMatchObject({
     matches: 1, links: [{ href: 'https://reader.test/history', text: 'Release history' }],
   });
-  expect(await readPageArticle(session, { search: 'nothing like this' })).toMatchObject({ text: '', matches: 0 });
+  expect(await searched(session, { search: 'nothing like this' })).toMatchObject({ text: '', matches: 0 });
 });
 
 it('cuts a very long matching line down to the text around each match', async () => {
   const filler = 'x'.repeat(400);
   const { session } = setUp({ id: 'main', document: new TestDocument(el('body', el('main', el('p', `${filler} 244 points by ollin ${filler}`)))) });
-  const { text } = await readPageArticle(session, { search: 'points' });
+  const { text } = await searched(session, { search: 'points' });
   // 120 characters either side of the match, marked as cut on both ends.
   expect(text).toBe(`…${'x'.repeat(115)} 244 points by ollin ${'x'.repeat(110)}…`);
 });
@@ -236,6 +255,15 @@ it('combines same-process and cross-origin frames of a frameset once, in frame o
   expect(calls('Page.createIsolatedWorld').map(([target, , params]) => [target.sessionId, params?.frameId])).toEqual([
     [undefined, 'main'], [undefined, 'local'], ['session-cross', 'cross'], ['session-cross', 'nested'], ['session-extra', 'extra'],
   ]);
+});
+
+it('reads the frames of a page with only a title of its own, and not those of a page with text', async () => {
+  const child = () => ({ id: 'inner', document: new TestDocument(el('body', el('p', 'Pedido 7 listo'))) });
+  const short = setUp({ id: 'main', document: new TestDocument(el('body', el('p', 'Portal'))), children: [child(),
+    { id: 'unseen', hidden: true, document: new TestDocument(el('body', el('p', 'Cargando datos'))) }] });
+  expect((await readPageArticle(short.session)).text).toBe('Portal\n\nPedido 7 listo');
+  const long = setUp({ id: 'main', document: new TestDocument(el('body', el('p', 'texto '.repeat(50)))), children: [child()] });
+  expect((await readPageArticle(long.session)).text).not.toContain('Pedido');
 });
 
 it('reads at most twelve child frames', async () => {
@@ -448,5 +476,11 @@ it('reads text inside open shadow roots and what their slots show', async () => 
   for (const node of [...shadow, slot]) node.ownerDocument = document;
   const { session } = setUp({ id: 'main', document });
   expect(await readPageArticle(session)).toMatchObject({ text: 'Light intro\n\nBloque Shadow visible\n\nOwner: Slotted name' });
-  expect(await readPageArticle(session, { search: 'bloque shadow' })).toMatchObject({ matches: 1 });
+  expect(await searched(session, { search: 'bloque shadow' })).toMatchObject({ matches: 1 });
+});
+
+it.each([['कमरा खाली नहीं है ', 'रद्द'], ['مُحَمَّدٌ رَسُولٌ كَرِيمٌ ', 'شحنة']])('shows what it found in a long line of %s', async (filler, word) => {
+  const { session } = setUp({ id: 'main', document: new TestDocument(el('body', el('main', el('p', `${filler.repeat(60)}${word} ${filler.repeat(60)}`)))) });
+  const { matches, text } = await searched(session, { search: word });
+  expect([matches, text.includes(word), text.length < 500]).toEqual([1, true, true]);
 });

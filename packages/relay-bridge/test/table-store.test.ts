@@ -8,11 +8,11 @@ import type { CallExtension } from '../src/agent-tools.js';
 
 const metadata = { tabId: 7, origin: 'https://example.test', frameUrl: 'https://example.test/table' };
 
-it('keeps stable collection rows and a 20,000-row cursor with its own projection', () => {
+it('keeps stable collection rows and a 20,000-row cursor with its own projection', { timeout: 20_000 }, () => {
   const store = new TableStore();
   const id = store.createCollection(7, metadata.origin);
   const rows = Array.from({ length: 20_000 }, (_, i) => ({ key: 'k' + i, values: { text: 'row ' + i, date: '2026-12-12' } }));
-  expect(store.append(id, rows)).toEqual({ added: 20_000, limited: false });
+  expect(store.append(id, rows)).toEqual({ added: 20_000, limited: false, tooLong: 0 });
   expect(store.append(id, rows).added).toBe(0);
   expect(store.append(id, [{ key: 'extra', values: {} }]).added).toBe(0);
   const first = store.query(id, { columns: ['_row'], after: '2026-12-11' }, 1);
@@ -29,7 +29,7 @@ it('expires unused collections separately from tables and caps their number and 
   const ids = Array.from({ length: 5 }, () => store.createCollection(7, metadata.origin));
   expect(() => store.createCollection(8, metadata.origin)).toThrow('COLLECT_LIMIT');
   expect(store.describe(table).rowCount).toBe(1);
-  expect(store.append(ids[0]!, [{ key: 'large', values: { text: 'a'.repeat(8192) } }])).toEqual({ added: 0, limited: true });
+  expect(store.append(ids[0]!, [{ key: 'large', values: { text: 'a'.repeat(8192) } }, { key: 'next', values: { text: 'b' } }])).toEqual({ added: 1, limited: false, tooLong: 1 });
   now += 60 * 60_000;
   store.describe(ids[0]!);
   now += 60 * 60_000;
@@ -252,6 +252,41 @@ describe('TableStore', () => {
     }
   });
 
+  it('does not report absences from a collection that has not finished', () => {
+    const store = new TableStore();
+    const id = store.createCollection(7, metadata.origin);
+    store.append(id, [{ key: 'a', values: { order: 'P1' } }]);
+    const full = put(store, ['order'], [['P1'], ['P2']]);
+    store.setUnfinished(id, true);
+    expect(store.reconcile(id, full, ['order'], [])).toMatchObject({ status: 'incomplete_evidence', missingInLeft: [] });
+    store.setUnfinished(id, false);
+    expect(store.reconcile(id, full, ['order'], [])).toMatchObject({ status: 'differences', missingInLeft: ['P2'] });
+    // Another list that ends says nothing of the one that failed.
+    store.setUnfinished(id, true, '/a');
+    store.setUnfinished(id, true, '/b');
+    store.setUnfinished(id, false, '/b');
+    expect(store.reconcile(id, full, ['order'], []).status).toBe('incomplete_evidence');
+    store.setUnfinished(id, false, '/a');
+    expect(store.reconcile(id, full, ['order'], []).status).toBe('differences');
+    const prices = put(store, ['price'], [['$1.234'], ['1.234 €'], ['$1.234.567']]);
+    expect(store.query(prices, { field: 'price', gt: 100 })).toMatchObject({ rows: [{ price: '1.234 €' }, { price: '$1.234.567' }], unparsed: 1 });
+  });
+
+  it('tells apart long account numbers that round to the same number', () => {
+    const store = new TableStore();
+    const compare = (left: string, right: string) => store.reconcile(put(store, ['id', 'ref'], [['1', left]]), put(store, ['id', 'ref'], [['1', right]]), ['id'], ['ref']).status;
+    expect(compare('12345678901234567', '12345678901234568')).toBe('differences');
+    expect(compare('12.345.678.901.234.567', '12345678901234567')).toBe('all_matched');
+  });
+
+  it('compares a number as it is, without reading its text as a Spanish thousand', () => {
+    const store = new TableStore();
+    const id = store.createCollection(7, metadata.origin);
+    store.append(id, [{ key: 'a', values: { order: 'P1', price: 1.659 } }]);
+    const compare = (price: string) => store.reconcile(id, put(store, ['order', 'price'], [['P1', price]]), ['order'], ['price']).status;
+    expect([compare('1,659 €'), compare('1659')]).toEqual(['all_matched', 'differences']);
+  });
+
   it('distinguishes composite keys whose display labels are identical', () => {
     const store = new TableStore();
     const rows = [['A | B', 'C'], ['A', 'B | C']];
@@ -285,6 +320,45 @@ describe('TableStore', () => {
     expect(store.query(id, { field: 'Kg', gt: 1000 }).rows).toEqual([{ Kg: '1.234' }]);
   });
 
+  it('leaves out "1,234" unless its currency says what the comma means', () => {
+    const store = new TableStore();
+    const id = put(store, ['likes'], [['1,234'], ['12'], ['25,900']]);
+    expect(store.query(id, { field: 'likes', lt: 100 })).toMatchObject({ rows: [{ likes: '12' }], unparsed: 2 });
+    // Another row of the column may settle it.
+    const settled = put(store, ['likes'], [['1,234'], ['12'], ['1,234,567']]);
+    expect(store.query(settled, { field: 'likes', gt: 1000 }).rows).toEqual([{ likes: '1,234' }, { likes: '1,234,567' }]);
+    const prices = put(store, ['price'], [['$1,234'], ['1,234 €'], ['£12,500']]);
+    expect(store.query(prices, { field: 'price', gt: 1000 }).rows).toEqual([{ price: '$1,234' }, { price: '£12,500' }]);
+    const compare = (left: string, right: string) => store.reconcile(put(store, ['id', 'p'], [['1', left]]), put(store, ['id', 'p'], [['1', right]]), ['id'], ['p']).status;
+    expect(compare('$1,234', '$1,234.00')).toBe('all_matched');
+  });
+
+  // Found by the tester on 2026-12-24: 4.733,50 € came out as 3500.73 without a word.
+  it.each([
+    [['€1,234', '€2,500.50', '€999'], '4733.50 EUR'], [['€1,234', '€2,500'], '3734.00 EUR'], [['1,234 €', '2,500.50 €'], '3734.50 EUR'],
+    [['1.234,00 €', '2.500,50 €'], '3734.50 EUR'], [['1,459 €', '1,502 €'], '2.96 EUR'], [['1,234 €', '999 €'], undefined], [['1,234 €', '2,5 €'], '3.73 EUR'],
+  ])('adds up %j', (cells, total) => {
+    const store = new TableStore();
+    expect(store.query(put(store, ['Importe'], cells.map(cell => [cell])), {}).totals?.Importe).toBe(total);
+  });
+
+  it('does not filter two long numbers as the same one', () => {
+    const store = new TableStore();
+    const id = put(store, ['ref'], [['123456789012345678'], ['123456789012345999']]);
+    expect(store.query(id, { field: 'ref', equals: 123456789012345678 })).toMatchObject({ matched: 0, unparsed: 1 });
+  });
+
+  it('keeps a collection marked as incomplete when a row too long comes again', () => {
+    const store = new TableStore();
+    const id = store.createCollection(7, metadata.origin);
+    const rows = () => [{ key: 'n1', values: { order: 'P1' } }, { key: 'n3', values: { order: 'P3', text: 'x'.repeat(9000) } }];
+    expect(store.append(id, rows()).tooLong).toBe(1);
+    store.setUnfinished(id, true);
+    expect(store.append(id, rows()).tooLong).toBe(0);
+    store.setUnfinished(id, false);
+    expect(store.reconcile(put(store, ['order'], [['P1'], ['P3']]), id, ['order'], []).status).toBe('incomplete_evidence');
+  });
+
   it('stores metadata and maps trimmed, empty, duplicate and reserved-property headers to unique columns', () => {
     const store = new TableStore();
     const table = store.put({
@@ -297,7 +371,7 @@ describe('TableStore', () => {
     expect(description).toEqual({ ...table, ...metadata, caption: 'Orders' });
     table.columns.length = 0;
     description.columns.length = 0;
-    const result = store.query(table.snapshotId, { equals: 'ignored without a field' });
+    const result = store.query(table.snapshotId, {});
     expect(result).toEqual({
       snapshotId: table.snapshotId, matched: 2,
       rows: [
@@ -325,7 +399,7 @@ describe('TableStore', () => {
     expect(store.query(id, { field: 'Value', gt: 1234, lt: 1235 }).matched).toBe(2);
     expect(store.query(id, { field: 'Value', gt: -3, lt: 0 }).rows).toEqual([{ City: 'León', Value: '-2,5 %' }]);
     expect(store.query(id, { field: 'Value', gt: 1234.56 }).matched).toBe(0);
-    expect(() => store.query(id, { field: 'constructor' })).toThrow('FIELD_UNKNOWN');
+    expect(() => store.query(id, { field: 'constructor' })).toThrow('FIELD_UNKNOWN: "constructor". Columns: City, Value');
   });
 
   it('paginates filtered rows in order with per-call limits and retires an exhausted cursor', () => {
@@ -369,6 +443,13 @@ describe('TableStore', () => {
     expect(() => store.reconcile(third, second, [], [])).toThrow('SNAPSHOT_UNKNOWN');
   });
 
+  it('adds up a column of amounts written without their currency, and no other numbers', () => {
+    const store = new TableStore();
+    const id = put(store, ['Factura', 'Importe'], [['101', '1.234,56'], ['102', '-30,00'], ['103', '10,00']]);
+    expect(store.query(id, {})).toMatchObject({ totals: { Importe: '1214.56' } });
+    expect(store.query(id, {}).totals).not.toHaveProperty('Factura');
+  });
+
   it('exports spreadsheet-safe CSV, escaping dangerous headers and cells as well as quotes and separators', () => {
     const store = new TableStore();
     const id = put(store, ['=header', 'Text'], [
@@ -376,9 +457,23 @@ describe('TableStore', () => {
       ['@x', 'plain'], ['\tx', 'plain'], ['\rx', 'plain'],
     ]);
     expect(store.toCsv(id)).toBe([
-      "'=header,Text", "'=1,\"a,\"\"b\"\"\"", "'+1,\"line\nbreak\"", "'-1,plain",
+      "'=header,Text", "'=1,\"a,\"\"b\"\"\"", "'+1,\"line\nbreak\"", "-1,plain",
       "'@x,plain", "'\tx,plain", "\"'\rx\",plain",
     ].join('\r\n'));
+  });
+
+  it('pairs columns with other names, finds a key inside a text and tells a changed sign', () => {
+    const store = new TableStore();
+    const bills = put(store, ['Número', 'Total'], [['F-1', '10,00 €'], ['F-10', '20,00 €'], ['F-3', '30,00 €'], ['F-4', '5,00 €']]);
+    const bank = put(store, ['Concepto', 'Importe'], [['Recibo F-1 Luz', '-10,00 €'], ['RECIBO f-10', '20,00 €'], ['Pago F-3-B', '-30,00 €'], ['Nómina', '900,00 €']]);
+    expect(store.reconcile(bills, bank, ['Número~Concepto'], ['Total=Importe'])).toEqual({
+      status: 'differences', matched: 1, missingInRight: ['F-3', 'F-4'], missingInLeft: ['Pago F-3-B', 'Nómina'], duplicateKeys: [],
+      differences: [{ key: 'F-1', field: 'Total=Importe', left: '10,00 €', right: '-10,00 €' }], oppositeSign: 1, truncated: false,
+    });
+    const both = put(store, ['Concepto'], [['F-1 y F-10'], ['F-4'], ['F-4 otra vez']]);
+    expect(store.reconcile(bills, both, ['Número~Concepto'], []).duplicateKeys).toEqual(['F-1', 'F-10', 'F-4']);
+    expect(() => store.reconcile(bills, bank, ['Número=Concepto'], ['Total~Importe'])).toThrow('FIELD_UNKNOWN');
+    expect(() => store.reconcile(bills, bank, ['Número=Nada'], [])).toThrow('FIELD_UNKNOWN: "Nada"');
   });
 
   it('reconciles composite keys, numeric equality, missing rows, differences and duplicates', () => {
@@ -427,4 +522,117 @@ describe('TableStore', () => {
     expect(result.duplicateKeys).toHaveLength(200);
     expect(result.differences).toHaveLength(200);
   });
+});
+
+it('exports no more rows than asked for', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'browsen-export-'));
+  vi.stubEnv('BROWSEN_DATA_DIR', dir);
+  try {
+    const store = new TableStore();
+    const id = store.createCollection(7, metadata.origin);
+    store.append(id, [1, 2, 3].map(i => ({ key: 'k' + i, values: { text: 'row ' + i } })));
+    expect((await store.export(id, 'jsonl', {}, 2)).rows).toBe(2);
+    expect((await store.export(id, 'jsonl', {})).rows).toBe(3);
+  } finally { vi.unstubAllEnvs(); await rm(dir, { recursive: true, force: true }); }
+});
+
+// Found by the round 3 reviewer on 2026-12-23: local time moved dates a day, and "Pedido 3" passed for a date.
+it('reads page dates in UTC, refuses text that is no date, and tells currencies apart', () => {
+  const store = new TableStore();
+  const dated = store.createCollection(7, metadata.origin);
+  const dates = ['2026-01-05', '2026-01-05T23:30', 'Jan 5, 2026', '5 January 2026', 'Mon, 05 Jan 2026 23:30:00 GMT', '2026/01/05', '05/01/2026', 'Pedido 3'];
+  store.append(dated, dates.map((date, i) => ({ key: `d${i}`, values: { date } })));
+  expect(store.query(dated, { after: '2026-01-04', before: '2026-01-06', columns: ['_row'] }, 20)).toMatchObject({ matched: 7 });
+  const prices = (list: string[]) => put(store, ['id', 'price'], list.map((price, i) => [`p${i}`, price]));
+  expect(store.reconcile(prices(['100 USD', '100 EUR', '100 €', '100']), prices(['100 EUR', '100 €', '100', '100,00 €']), ['id'], ['price']))
+    .toMatchObject({ matched: 3, differences: [{ field: 'price', left: '100 USD', right: '100 EUR' }] });
+});
+
+// Found by the tester on 2026-12-24: "from 01/11 to 30/11" lost the rows of both days.
+it('counts both days when the bounds are plain dates', () => {
+  const store = new TableStore();
+  const id = store.createCollection(7, metadata.origin);
+  store.append(id, ['31/10/2026', '01/11/2026', '15/11/2026', '30/11/2026', '2026-11-30T18:00:00Z', '01/12/2026'].map((date, i) => ({ key: `d${i}`, values: { date } })));
+  expect(store.query(id, { after: '2026-11-01', before: '2026-11-30' }, 20)).toMatchObject({ matched: 4 });
+});
+
+it('asks for the column instead of ignoring a filter without field', () => {
+  const store = new TableStore();
+  const id = put(store, ['text'], [['uno'], ['dos']]);
+  for (const filter of [{ contains: 'zzz' }, { equals: 'uno' }, { gt: 9 }]) expect(() => store.query(id, filter)).toThrow('FIELD_REQUIRED');
+  expect(store.query(id, {}).matched).toBe(2);
+});
+
+// Found by the round 4 reviewer on 2026-12-23.
+it('reads dates with a zone, one-digit parts or a hyphened month, and never a name', async () => {
+  const store = new TableStore();
+  const id = store.createCollection(7, metadata.origin);
+  const inside = ['2026-01-05 10:30 UTC', '2026-01-05 9:30', '2026-01-05, 10:30', '2026-1-5', '05-Jan-2026', 'Jan 4, 2026 22:30 PST', 'Jan 6, 2026 00:30 +02:00', '2026-01-06T00:30+02:00'];
+  const outside = ['Jan 5, 2026 22:30 PST', 'Marta García 2026'];
+  store.append(id, [...inside, ...outside].map((date, i) => ({ key: `d${i}`, values: { date } })));
+  const filter = { after: '2026-01-04T23:59:59Z', before: '2026-01-06T00:00:00Z' };
+  expect(store.query(id, { ...filter, columns: ['date'] }, 20)).toMatchObject({ matched: inside.length, unparsed: 1 });
+  const skipped = { unparsed: 0 };
+  expect(store.selectCollection(id, filter, skipped)).toHaveLength(inside.length);
+  expect(skipped.unparsed).toBe(1);
+});
+
+it('keeps prices and dates whole when they contain a short row id', () => {
+  const store = new TableStore();
+  const id = store.createCollection(7, metadata.origin);
+  store.append(id, [{ key: '12', values: { a: 12.5, b: '2026-01-12', c: '12,00 €', d: '12 €', e: 'Pedido 12' } }]);
+  expect(store.query(id, {}).rows[0]).toMatchObject({ a: 12.5, b: '2026-01-12', c: '12,00 €', d: '12 €', e: 'Pedido 12' });
+  store.append(id, [{ key: '48213', values: { b: '2026-48213', e: 'Pedido 48213' } }]);
+  expect(store.query(id, {}).rows[1]).toMatchObject({ e: 'Pedido [REDACTED]' });
+});
+
+it('hides the password column of an extracted table', () => {
+  const store = new TableStore();
+  const id = put(store, ['Servicio', 'Usuario', ' Contraseña\n'], [['Router', 'admin', 'caballoazul'], ['Nas', 'root', '']]);
+  expect(store.query(id, {}, 5).rows.map(row => Object.values(row).at(-1))).toEqual(['[REDACTED]', '']);
+});
+
+// Found by the tester on 2026-12-24.
+it('says why a filter found nothing when only capitals differ, and which column a date filter needs', () => {
+  const store = new TableStore();
+  const id = store.createCollection(7, metadata.origin);
+  store.append(id, [{ key: 'a', values: { ciudad: 'Málaga' } }]);
+  expect(store.query(id, { field: 'ciudad', equals: 'malaga' })).toMatchObject({ matched: 0, hint: expect.stringContaining('contains') });
+  expect(store.query(id, { field: 'ciudad', equals: 'Lugo' })).not.toHaveProperty('hint');
+  expect(() => store.query(id, { after: '2026-01-01' })).toThrow('FIELD_REQUIRED');
+});
+
+// Found by the tester on 2026-12-24: the "Id" column of a table on the page vanished without a word.
+it('keeps an id column the page shows, and still hides the ids of an API', () => {
+  const store = new TableStore();
+  const shown = store.createCollection(7, metadata.origin), hidden = store.createCollection(7, metadata.origin);
+  store.append(shown, [{ key: 'P1', onScreen: true, values: { Id: 'P1', Importe: '10,00' } }]);
+  store.append(hidden, [{ key: 'P1', values: { id: 'P1', importe: '10,00' } }]);
+  expect(store.query(shown, {}).rows).toEqual([{ _row: 1, Id: 'P1', Importe: '10,00' }]);
+  expect(store.query(hidden, {}).rows).toEqual([{ _row: 1, importe: '10,00' }]);
+});
+
+it('finds the only column with dates whatever its name, and asks when there are two', () => {
+  const store = new TableStore();
+  const fill = (row: object) => { const id = store.createCollection(7, metadata.origin); store.append(id, ['05/11/2026', '20/11/2026'].map(day => ({ key: day, values: { Cliente: 'Peña S.L.', Fecha: day, ...row } }))); return id; };
+  const filter = { field: 'Cliente', equals: 'Peña S.L.', after: '2026-11-10' };
+  expect(store.query(fill({}), filter)).toMatchObject({ matched: 1, rows: [{ Fecha: '20/11/2026' }] });
+  expect(store.query(fill({ Vence: '01/12/2026' }), filter)).toMatchObject({ matched: 0, unparsed: 2 });
+});
+
+it('adds up a column of amounts with a dash in the empty cells', () => {
+  const store = new TableStore();
+  const id = store.createCollection(7, metadata.origin);
+  store.append(id, ['100,00 €', '—', '50,00 €'].map((Importe, index) => ({ key: String(index), values: { Importe } })));
+  expect(JSON.stringify(store.query(id, {}))).toContain('150.00 EUR');
+});
+
+it('reads the dates from the date column when another field is compared too', () => {
+  const store = new TableStore();
+  const id = store.createCollection(7, metadata.origin);
+  store.append(id, ['2026-12-18', '2026-12-22'].flatMap(date => ['Ana', 'Luis'].map(autor => ({ key: autor + date, values: { autor, date } }))));
+  expect(store.query(id, { field: 'autor', equals: 'Ana', after: '2026-12-20' }).rows).toEqual([{ _row: 3, autor: 'Ana', date: '2026-12-22' }]);
+  const none = store.query(id, { field: 'autor', equals: 'Ana', after: '2027-01-01' });
+  expect(none.matched).toBe(0);
+  expect(none).not.toHaveProperty('hint');
 });

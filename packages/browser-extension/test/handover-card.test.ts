@@ -39,10 +39,10 @@ it('installs the card in an isolated world, reports only its own buttons and cle
   const card = await showHandoverCard(3, text, onAction, { backendNodeId: 9 });
   expect(attach).toHaveBeenCalledExactlyOnceWith({ tabId: 3 }, '1.3');
   const methods = sendCommand.mock.calls.map(call => call[1]);
-  expect(methods).toEqual(['Runtime.enable', 'Runtime.addBinding', 'DOM.resolveNode', 'Runtime.callFunctionOn', 'Page.addScriptToEvaluateOnNewDocument']);
-  const binding = (sendCommand.mock.calls[1]![2] as { name: string; executionContextName: string });
+  expect(methods).toEqual(['Runtime.enable', 'Page.enable', 'Runtime.addBinding', 'DOM.resolveNode', 'Runtime.callFunctionOn', 'Page.addScriptToEvaluateOnNewDocument']);
+  const binding = (sendCommand.mock.calls[2]![2] as { name: string; executionContextName: string });
   expect(binding.executionContextName).toBe('browsen-handover');
-  const script = sendCommand.mock.calls[4]![2] as { source: string; worldName: string; runImmediately: boolean };
+  const script = sendCommand.mock.calls[5]![2] as { source: string; worldName: string; runImmediately: boolean };
   expect(script).toMatchObject({ worldName: 'browsen-handover', runImmediately: true });
   const token = binding.name.replace('__browsenHandover', '');
   expect(script.source).toContain(JSON.stringify(token));
@@ -50,7 +50,7 @@ it('installs the card in an isolated world, reports only its own buttons and cle
   const element = () => ({
     append() {}, setAttribute() {}, addEventListener(type: string, handler: typeof clicks[number]) {
       if (type === 'click') clicks.push(handler);
-    }, attachShadow: () => ({ append() {} }), isConnected: false,
+    }, attachShadow: () => ({ append() {} }), isConnected: true, style: {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 10, height: 10 }),
   });
   const report = vi.fn();
   // A fake IntersectionObserver v2: the test decides what the browser guarantees about each button.
@@ -61,14 +61,17 @@ it('installs the card in an isolated world, reports only its own buttons and cle
       expect(options.trackVisibility).toBe(true);
       observerCallback = callback;
     }
+    disconnect() {}
     observe(target: object) { observed.push(target); }
   }
   let now = 1_000;
   const FakeDate = { now: () => now };
-  runInNewContext(script.source, { [binding.name]: report, IntersectionObserver: FakeObserver, Date: FakeDate, document: {
-    querySelector: () => null, createElement: element, body: element(), readyState: 'complete',
+  const host = element();
+  runInNewContext(script.source, { innerWidth: 800, innerHeight: 600, MutationObserver: class { observe() {} }, [binding.name]: report, IntersectionObserver: FakeObserver, Date: FakeDate, document: {
+    querySelector: () => null, addEventListener() {}, elementFromPoint: () => host, createElement: (tag: string) => tag === 'browsen-handover' ? host : element(), body: element(), readyState: 'complete',
   } });
-  const doneButton = observed[0]!;
+  const doneButton = observed[1]!;
+  const visible = [observed[0], doneButton].map(target => ({ target, isIntersecting: true, intersectionRatio: 1, isVisible: true }));
   clicks[0]!({ isTrusted: true });
   expect(report).not.toHaveBeenCalled();
   // Transparent, transformed or covered: the browser does not vouch for it.
@@ -76,7 +79,7 @@ it('installs the card in an isolated world, reports only its own buttons and cle
   now += 2_000;
   clicks[0]!({ isTrusted: true });
   expect(report).not.toHaveBeenCalled();
-  observerCallback!([{ target: doneButton, isIntersecting: true, isVisible: true }]);
+  observerCallback!(visible);
   now += 100;
   clicks[0]!({ isTrusted: true });
   expect(report).not.toHaveBeenCalled();
@@ -84,8 +87,10 @@ it('installs the card in an isolated world, reports only its own buttons and cle
   clicks[0]!({ isTrusted: false });
   expect(report).not.toHaveBeenCalled();
   clicks[0]!({ isTrusted: true });
+  expect(report).not.toHaveBeenCalled();
+  observerCallback!(visible);
   expect(report).toHaveBeenCalledExactlyOnceWith(JSON.stringify({ token, action: 'done' }));
-  expect(sendCommand.mock.calls[3]![2]).toMatchObject({ objectId: 'O1', arguments: [{ value: 'data-browsen-handover' }, { value: token }] });
+  expect(sendCommand.mock.calls[4]![2]).toMatchObject({ objectId: 'O1', arguments: [{ value: 'data-browsen-handover' }, { value: token }] });
 
   emit({ tabId: 3 }, { name: 'other', payload: JSON.stringify({ token, action: 'done' }) });
   emit({ tabId: 3 }, { name: binding.name, payload: JSON.stringify({ token: 'forged', action: 'done' }) });
@@ -99,7 +104,7 @@ it('installs the card in an isolated world, reports only its own buttons and cle
   await card.close();
   // Only the session module's own global listener stays.
   expect(listeners.size).toBe(1);
-  const cleanup = sendCommand.mock.calls.slice(5).map(call => call[1]);
+  const cleanup = sendCommand.mock.calls.slice(6).map(call => call[1]);
   expect(cleanup.sort()).toEqual(['Page.removeScriptToEvaluateOnNewDocument', 'Runtime.evaluate', 'Runtime.removeBinding']);
   expect(detach).toHaveBeenCalledExactlyOnceWith({ tabId: 3 });
 });

@@ -203,6 +203,9 @@ it('says a batch waits for the user approval and names extra planId arguments', 
   const preview = contents(await plan(call));
   expect(await invoke(call, { planId: preview.planId, paceMs: 100, space: 'x' })).toMatchObject({ result: {
     ok: false, error: 'PLAN_EXTRA_ARGS', next: expect.stringContaining('paceMs, space') } });
+  // Repeating the dry run's own data with the plan used to ask for the dry run again, forever.
+  expect(await invoke(call, { planId: preview.planId, recipe, from: { snapshotId } })).toMatchObject({ result: {
+    ok: false, error: 'PLAN_EXTRA_ARGS' } });
   const started = contents(await invoke(call, { planId: preview.planId, wait: 0 }));
   await vi.waitFor(() => expect(call.mock.calls.some(([action]) => action === 'permissions.batch')).toBe(true));
   expect(ctx.jobs!.status(String(started.jobId))).toMatchObject({ status: 'running', done: 0,
@@ -286,7 +289,7 @@ it.each([
     const requests = call.mock.calls.filter(([action]) => action === 'permissions.batch').map(([, args]) => record(args));
     expect(requests).toHaveLength(prompts);
     for (const [index, request] of requests.entries()) {
-      expect(request).toMatchObject({ origin, planId: preview.planId, summary: '3 · open · click More · click Delete' });
+      expect(request).toMatchObject({ origin, planId: preview.planId, summary: expect.stringMatching(/^(?:Quedan \d de )?3 filas(?: · Datos: .+)? · Abrir la página · Pulsar «More» · Pulsar «Delete»$/) });
       if (level === 'ask_all') expect(request.row).toBe(index + 1);
       else expect(request).not.toHaveProperty('row');
     }
@@ -370,11 +373,10 @@ it('reports every item beyond the failure preview and exposes no collection keys
 });
 
 it.each([false, true])('resumes an inline batch from persisted in-flight state after a daemon restart (idempotent: %s)', async idempotent => {
-  let crashState = '';
+  const crashState: Record<string, string> = {};
   const first = extension('ask_sensitive', async (action, args) => {
     if (action === 'tab.run' && record(record(args).__daemon).row === 2) {
-      const file = (await readdir(dir)).find(name => name.startsWith('.job-'))!;
-      crashState = await readFile(join(dir, file), 'utf8');
+      for (const name of await readdir(dir)) if (name.startsWith('.job-')) crashState[name] = await readFile(join(dir, name), 'utf8');
       return { ok: false, error: 'EXTENSION_DISCONNECTED' };
     }
     return passed;
@@ -383,10 +385,14 @@ it.each([false, true])('resumes an inline batch from persisted in-flight state a
   const started = contents(await invoke(first, { planId: preview.planId, wait: 0 }));
   const jobId = String(started.jobId);
   await ctx.jobs!.wait(jobId);
-  expect(JSON.parse(crashState)).toMatchObject({ status: 'running', done: 1, inFlight: true,
-    recipe: { url: recipe.url }, batch: { planId: preview.planId, idempotent } });
+  expect(JSON.parse(crashState[`.job-${jobId}.json`]!)).toMatchObject({ status: 'running', recipe: { url: recipe.url }, batch: { planId: preview.planId, idempotent } });
+  // The whole job is written once. Each element only adds its own line.
+  const steps = crashState[`.job-${jobId}.steps`]!.trim().split('\n').map(line => JSON.parse(line) as object);
+  expect(steps).toHaveLength(3);
+  expect(steps.at(-1)).toMatchObject({ state: { done: 1, inFlight: true } });
+  expect(JSON.stringify(steps)).not.toContain(recipe.url);
   // Restore exactly what was durable when the second write was dispatched, as an abrupt exit would leave it.
-  await writeFile(join(dir, `.job-${jobId}.json`), crashState);
+  for (const [name, text] of Object.entries(crashState)) await writeFile(join(dir, name), name.endsWith('.steps') ? text + '{"state":{"do' : text);
   ctx = { tables: new TableStore(), recipes: new RecipeStore(dir), uploadDir: dir };
   const resumed = extension();
   expect(await invoke(resumed, { jobId })).toMatchObject({ result: {
@@ -408,4 +414,29 @@ it.each([false, true])('resumes an inline batch from persisted in-flight state a
   })));
   const visible = JSON.stringify(report) + await readFile(join(dir, `.job-${jobId}.json`), 'utf8');
   for (const key of keys) expect(visible).not.toContain(key);
+});
+
+it('does not repeat a row whose click finished before the origin changed', async () => {
+  const call = extension('no_ask', async action => action === 'tab.run' ? { ok: true, result: { ok: false, error: 'ORIGIN_CHANGED',
+    results: [{ step: 1, do: 'click', ok: false, error: 'ORIGIN_CHANGED', performed: true }] } } : passed);
+  const preview = contents(await plan(call));
+  const started = contents(await invoke(call, { planId: preview.planId, wait: 0 }));
+  expect(await ctx.jobs!.wait(String(started.jobId))).toMatchObject({ status: 'stopped', done: 1, failed: [{ item: 0 }] });
+});
+
+it('does not repeat a row when the browser is lost during its final check', async () => {
+  const call = extension('no_ask', async action => action === 'tab.wait' ? { ok: false, error: 'EXTENSION_DISCONNECTED' } : passed);
+  const preview = contents(await invoke(call, { recipe: { ...recipe, expect: { text: 'Saved' } }, from: { snapshotId }, dryRun: true, paceMs: 0 }));
+  const started = contents(await invoke(call, { planId: preview.planId, wait: 0 }));
+  expect(await ctx.jobs!.wait(String(started.jobId))).toMatchObject({ status: 'stopped', done: 1,
+    failed: [{ item: 0, error: 'RECIPE_ITEM_UNCERTAIN' }] });
+});
+
+it('refuses to guess whether 12.345 means thousands before writing it', async () => {
+  snapshotId = ctx.tables.createCollection(21, origin);
+  ctx.tables.append(snapshotId, [{ key: keys[0]!, values: { amount: '12.345' } }]);
+  await ctx.recipes!.save({ id: 'amounts', url: `${origin}/status/{{key}}`, params: { key: { type: 'string' }, amount: { type: 'number' } },
+    steps: [{ do: 'fill', find: { role: 'textbox', name: 'Amount' }, value: '{{amount}}' }] });
+  const reply = await plan(extension('no_ask'), { recipe: undefined, recipeId: 'amounts' });
+  expect(JSON.stringify(reply)).toContain('NUMBER_AMBIGUOUS');
 });

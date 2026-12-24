@@ -1,9 +1,9 @@
 {
   "permissionSite24h": {
-    "message": "Autoriser sur ce site pendant 24 h"
+    "message": "Tout autoriser sur ce site pendant 24 h, paiements compris"
   },
   "permissionSiteAlways": {
-    "message": "Toujours autoriser sur ce site"
+    "message": "Toujours tout autoriser sur ce site, paiements compris"
   },
   "permissionSites": {
     "message": "Sites autorisés"
@@ -121,6 +121,15 @@
   "permissionAction_check": {
     "message": "modifier une case à cocher"
   },
+  "permissionAction_type": {
+    "message": "écrire"
+  },
+  "permissionAction_mouse": {
+    "message": "utiliser la souris"
+  },
+  "setShortcut": {
+    "message": "Définir un raccourci"
+  },
   "permissionAction_press": {
     "message": "appuyer sur une touche"
   },
@@ -129,6 +138,9 @@
   },
   "permissionAction_upload": {
     "message": "importer un fichier"
+  },
+  "permissionAction_uploads": {
+    "message": "importer plusieurs fichiers"
   },
   "permissionAction_download": {
     "message": "télécharger"
@@ -194,7 +206,7 @@
     "message": "Après"
   },
   "logUnavailable": {
-    "message": "Impossible d’ouvrir le journal."
+    "message": "Impossible d’ouvrir le journal. Vérifiez dans le menu Browsen qu’il est connecté, puis actualisez."
   },
   "languageTag": {
     "message": "fr"
@@ -202,14 +214,17 @@
   "cmdPanicStop": {
     "message": "Arrêter maintenant"
   },
+  "statusWaiting": {
+    "message": "L’agent attend votre réponse"
+  },
+  "statusOwn": {
+    "message": "L’agent utilise cet onglet"
+  },
   "statusIdle": {
     "message": "Aucune session dans cet onglet"
   },
   "statusDisconnected": {
     "message": "Browsen est déconnecté"
-  },
-  "shortcutUnassigned": {
-    "message": "Aucun raccourci défini"
   },
   "statusUnavailable": {
     "message": "Impossible de vérifier l’état"
@@ -321,15 +336,158 @@
     "message": "restaurer une session enregistrée"
   },
   "viewerAccessLabel": {
-    "message": "Live viewer"
+    "message": "Vue en direct"
   },
   "viewerAccess_off": {
-    "message": "Off"
+    "message": "Désactivée"
   },
   "viewerAccess_agent": {
-    "message": "Agent tabs only"
+    "message": "Onglets de l’agent uniquement"
   },
   "viewerAccess_all": {
-    "message": "All tabs"
+    "message": "Tous les onglets"
+  },
+  "statusShared": {
+    "message": "Cet onglet est partagé avec l’agent"
+  },
+  "statusActive": {
+    "message": "Connecté · travail en arrière-plan"
+  },
+  "shareTab": {
+    "message": "Partager cet onglet avec l’agent"
+  },
+  "unshareTab": {
+    "message": "Ne plus partager cet onglet"
+  },
+  "permissionNoAskWarning": {
+    "message": "Attention. L’agent peut agir sans vous demander."
+  },
+  "logFailed": {
+    "message": "Non terminé"
+  },
+  "logDenied": {
+    "message": "Autorisation refusée"
+  },
+  "pairTitle": {
+    "message": "Pair this profile with Browsen"
+  },
+  "pairChallenge": {
+    "message": "Code from browsen setup"
+  },
+  "pairConfirm": {
+    "message": "Confirm and show local code"
+  },
+  "pairInvalid": {
+    "message": "That code is not valid. Copy the whole code shown in the terminal."
+  },
+  "updatePending": {
+    "message": "Browsen a été mis à jour. Rechargez-le sur la page des extensions pour utiliser la nouvelle version."
+  },
+  "logTimeout": {
+    "message": "Temps écoulé"
+  },
+  "logStopped": {
+    "message": "Arrêté"
+  },
+  "logDialog": {
+    "message": "La page affichait un message"
+  },
+  "logNotFound": {
+    "message": "Élément introuvable"
+  },
+  "logRange": {
+    "message": "Seuls les 90 derniers jours sont conservés."
+  },
+  "logMissed": {
+    "message": "Non effectué : Browsen n'était pas lancé à l'heure prévue"
+  },
+  "logDisconnected": {
+    "message": "Navigateur non connecté"
+  },
+  "logTabCut": {
+    "message": "Le contrôle de l’onglet a été interrompu depuis le navigateur"
+  },
+  "logNotOwned": {
+    "message": "L’onglet n’appartenait plus à l’agent"
+  },
+  "permissionSiteUntil": {
+    "message": "jusqu’au $one$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "goToTab": {
+    "message": "Aller à l’onglet"
+  },
+  "permissionHelpRead": {
+    "message": "Lit les onglets que vous partagez. N’ouvre et ne modifie rien."
+  },
+  "permissionHelpAll": {
+    "message": "Demande avant chaque modification sur une page."
+  },
+  "permissionHelpSites": {
+    "message": "Sur les sites autorisés, il ne demande qu'avant une suppression définitive ou un changement d'accès."
+  },
+  "permissionHelp": {
+    "message": "Demande avant d’envoyer, payer, supprimer ou publier."
+  },
+  "viewerHelp": {
+    "message": "Permet de voir et d'utiliser les onglets de l'agent depuis une autre application."
+  },
+  "viewerHelpAll": {
+    "message": "Permet de voir et d'utiliser tous vos onglets depuis une autre application, pas seulement ceux de l'agent."
+  },
+  "pairHelp": {
+    "message": "Collez le code affiché par browsen setup dans le terminal. Une seule fois suffit."
+  },
+  "disconnectedHelp": {
+    "message": "Ouvrez votre application d’agents, comme Claude ou Codex, et utilisez Browsen depuis celle-ci."
+  },
+  "pairNext": {
+    "message": "Retournez dans le terminal et relancez la commande browsen setup en ajoutant : --resume --code"
+  },
+  "statusTaken": {
+    "message": "L'agent n'utilise plus cet onglet. Partagez-le pour le lui rendre."
+  },
+  "logSearch": {
+    "message": "Rechercher par site ou par action"
+  },
+  "logOlder": {
+    "message": "Voir les précédentes"
+  },
+  "logFilterAll": {
+    "message": "Tout"
+  },
+  "logFilterDelicate": {
+    "message": "Sensible"
+  },
+  "logFilterFailed": {
+    "message": "En échec"
+  },
+  "logNoMatch": {
+    "message": "Aucun résultat pour cette recherche."
+  },
+  "logByYou": {
+    "message": "Vous l'avez autorisé"
+  },
+  "logBySite": {
+    "message": "Par l'autorisation du site"
+  },
+  "logByLevel": {
+    "message": "Sans demander, selon votre niveau"
+  },
+  "logBySchedule": {
+    "message": "Tâche programmée que vous avez approuvée"
+  },
+  "moreSettings": {
+    "message": "Autres réglages"
+  },
+  "copy": {
+    "message": "Copier"
+  },
+  "copied": {
+    "message": "Copié."
   }
 }

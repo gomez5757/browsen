@@ -66,10 +66,12 @@ describe('hydrated state', () => {
 
 describe('typed values and table CSV', () => {
   it('quotes formula cells in safe mode while literal mode and inputs keep the original values', () => {
-    const cells = ['=1', '+2', '-3', '@x', ' \t=4', '\t5', 'a,"b"', ''];
-    expect(extractTableToCsv([cells], { mode: 'spreadsheet_safe' })).toBe("'=1,'+2,'-3,'@x,' \t=4,'\t5,\"a,\"\"b\"\"\",");
-    expect(extractTableToCsv([cells], { mode: 'literal' })).toBe('=1,+2,-3,@x, \t=4,\t5,"a,""b""",');
+    const cells = ['=1', '+2+1', '-3', '-1.234,56 €', '-3-cmd', '@x', ' \t=4', '\t5', 'a,"b"', ''];
+    expect(extractTableToCsv([cells], { mode: 'spreadsheet_safe' })).toBe("'=1,'+2+1,-3,\"-1.234,56 €\",'-3-cmd,'@x,' \t=4,'\t5,\"a,\"\"b\"\"\",");
+    expect(extractTableToCsv([cells], { mode: 'literal' })).toBe('=1,+2+1,-3,"-1.234,56 €",-3-cmd,@x, \t=4,\t5,"a,""b""",');
     fc.assert(fc.property(fc.constantFrom('=', '+', '-', '@'), fc.string(), (prefix, payload) => {
+      // A negative amount stays a number.
+      fc.pre(prefix !== '-' || !/^[\d.,]/.test(payload));
       const raw = `${prefix}${payload}`;
       const cell = { raw };
       expect(extractTableToCsv([[cell]], { mode: 'spreadsheet_safe' })).toMatch(/^"?'/);
@@ -138,4 +140,8 @@ describe('virtual windows', () => {
       });
     }));
   });
+});
+
+it.each(['＝1+1', '＋1', '－1', '＠x', '\u200B=1+1'])('neutralizes the formula %j', cell => {
+  expect(extractTableToCsv([[cell, 'x']], { mode: 'spreadsheet_safe' })).toBe(`'${cell},x`);
 });

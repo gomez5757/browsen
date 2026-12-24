@@ -8,60 +8,104 @@ const translations = {
   es: {
     navLabel: "Principal",
     navDemo: "Demo",
-    navOpenSource: "Licencia",
+    navInstall: "Instalar",
+    heroNote: "Gratis y de código abierto. Se ejecuta en tu equipo.",
+    installAction: "Instalar Browsen",
+    sceneTitle: "Factura 00126",
+    sceneDue: "Vence el 31 de diciembre",
+    scenePay: "Pagar factura",
+    sceneAsk: "El agente quiere pulsar «Pagar factura» en proveedor.example.",
+    sceneAllow: "Permitir",
+    sceneCancel: "Cancelar",
+    sceneCaption: "Antes de un pago, Browsen se para y te pregunta.",
+    pointsTitle: "Tú sigues al mando",
+    point1Title: "Trabaja detrás",
+    point1: "El agente usa sus propias pestañas, en un grupo plegado. No te quita la que estás mirando.",
+    point2Title: "Pregunta lo delicado",
+    point2: "Pagar, borrar o enviar necesita tu permiso. Tú eliges cuánto pregunta.",
+    point3Title: "Lo apunta todo",
+    point3: "Un registro en tu equipo guarda qué hizo, dónde y quién lo permitió.",
+    demoTitle: "Un cierre de mes de ejemplo",
+    installTitle: "Instalar en cuatro pasos",
+    step1Title: "Descarga y prepara",
+    step2Title: "Carga la extensión",
+    step2: "Abre chrome://extensions, activa el modo de desarrollador y elige «Cargar descomprimida». Selecciona la carpeta packages/browser-extension/dist/chrome y copia el ID de 32 letras.",
+    step3Title: "Une la extensión con tu equipo",
+    step3: "Cambia ID por el que has copiado.",
+    step4Title: "Conecta tu asistente",
+    step4: "Este ejemplo usa Claude Code. También valen codex, cursor, opencode y otros.",
+    recipe1: "Le dices a tu asistente: «Graba cómo descargo la factura del mes».",
+    recipe2: "Haces la tarea una vez en la pestaña y pulsas Detener.",
+    recipe3: "Otro día le pides: «Descarga la factura de noviembre», y repite los mismos pasos con ese mes.",
     navPrivacy: "Privacidad",
     themeLabel: "Cambiar tema",
     heroTitle: "Cuadra tus portales. Comprueba cada diferencia.",
-    heroDescription: "Browsen permite que tu asistente de IA trabaje con las pestañas que eliges. Compara dos portales, comprueba el origen de cada resultado y conserva el control de las acciones sensibles.",
-    tryExample: "Probar este caso",
+    heroDescription: "Browsen permite que tu asistente de IA use tu navegador en sus propias pestañas, y en las tuyas solo si las compartes. Compara dos portales, comprueba el origen de cada resultado y conserva el control de las acciones sensibles.",
+    tryExample: "Probar un ejemplo",
     trustTitle: "Licencia MIT",
-    trustDescription: "La extensión y el resto de los paquetes tienen licencia MIT y pueden ejecutarse en local sin coste. El acceso al código está limitado mientras el repositorio sea privado.",
+    trustDescription: "La extensión y el resto de los paquetes tienen licencia MIT y pueden ejecutarse en local sin coste.",
     demoDescription: "Dos portales ficticios y un cierre de mes. Concilia por referencia e importe.",
     reference: "Referencia",
     amount: "Importe",
     reconcile: "Conciliar portales",
     recipeAction: "Ver cómo se guardan las recetas",
-    benchmarks: "Pruebas de rendimiento",
-    acceptanceTargets: "Objetivos de aceptación",
-    acceptanceDescription: "15 de 15 casos con resultados correctos. Cero referencias alteradas y cero conciliaciones falsas con tablas parciales.",
-    benchmarkResults: "Resultados",
-    benchmarkDescription: "Sin resultados publicados. El ahorro de tokens se mide entre tareas completadas con resultados equivalentes.",
     privacyPolicy: "Política de privacidad",
     recipeTitle: "Cómo se guardan las recetas",
-    recipeDescription: "En Browsen puedes guardar pares de portales, reglas de comparación y recetas locales en tu equipo sin suscripciones de pago. Este ejemplo de página usa datos ficticios y no guarda nada.",
+    recipeDescription: "La receta se guarda en tu equipo. Esta página es una demostración y no guarda nada.",
     close: "Cerrar",
-    quickStart: "Inicio rápido desde el código fuente",
-    quickStartRequirements: "Necesitas Windows, Git, Node.js 24 LTS con npm y acceso al repositorio mientras sea privado.",
-    quickStartSetup: "Completa la instalación de la extensión y el host nativo con la guía de Windows del README.",
+    quickStartRequirements: "Necesitas Windows, macOS o Linux, Git y Node.js 24 LTS con npm. En macOS y Linux, también un compilador de C, como gcc.",
+    quickStartSetup: "Guía completa y solución de problemas",
   },
   en: {
     navLabel: "Main navigation",
     navDemo: "Demo",
-    navOpenSource: "License",
+    navInstall: "Install",
+    heroNote: "Free and open source. Runs on your computer.",
+    installAction: "Install Browsen",
+    sceneTitle: "Invoice 00126",
+    sceneDue: "Due on December 31",
+    scenePay: "Pay invoice",
+    sceneAsk: "The agent wants to click “Pay invoice” on supplier.example.",
+    sceneAllow: "Allow",
+    sceneCancel: "Cancel",
+    sceneCaption: "Before a payment, Browsen stops and asks you.",
+    pointsTitle: "You stay in charge",
+    point1Title: "Works in the background",
+    point1: "The agent uses its own tabs, in a collapsed group. It never takes the one you are looking at.",
+    point2Title: "Asks before it matters",
+    point2: "Paying, deleting or sending needs your permission. You choose how often it asks.",
+    point3Title: "Writes it all down",
+    point3: "A log on your computer keeps what it did, where, and who allowed it.",
+    demoTitle: "A sample month-end close",
+    installTitle: "Install in four steps",
+    step1Title: "Download and build",
+    step2Title: "Load the extension",
+    step2: "Open chrome://extensions, turn on Developer mode and choose Load unpacked. Select the folder packages/browser-extension/dist/chrome and copy the 32-letter ID.",
+    step3Title: "Link the extension to your computer",
+    step3: "Replace ID with the one you copied.",
+    step4Title: "Connect your assistant",
+    step4: "This example uses Claude Code. It also takes codex, cursor, opencode and others.",
+    recipe1: "You tell your assistant: “Record how I download the monthly invoice”.",
+    recipe2: "You do the task once in the tab and press Stop.",
+    recipe3: "Another day you ask: “Download the November invoice”, and it repeats the same steps with that month.",
     navPrivacy: "Privacy",
     themeLabel: "Toggle theme",
     heroTitle: "Reconcile your portals. Check every difference.",
-    heroDescription: "Browsen lets your AI assistant work with the browser tabs you choose. Compare two portals, trace each finding to its source and stay in control of sensitive actions.",
-    tryExample: "Try this example",
+    heroDescription: "Browsen lets your AI assistant use your browser in its own tabs, and in yours only when you share them. Compare two portals, trace each finding to its source and stay in control of sensitive actions.",
+    tryExample: "Try an example",
     trustTitle: "MIT license",
-    trustDescription: "The extension and other packages are MIT-licensed and free to run locally. Access to the source is limited while the repository is private.",
+    trustDescription: "The extension and other packages are MIT-licensed and free to run locally.",
     demoDescription: "Two fictional portals, one month-end close. Reconcile by reference and amount.",
     reference: "Reference",
     amount: "Amount",
     reconcile: "Reconcile portals",
     recipeAction: "See how recipes are saved",
-    benchmarks: "Benchmarks",
-    acceptanceTargets: "Acceptance targets",
-    acceptanceDescription: "15 of 15 scenarios with correct results. Zero altered references and zero false matches on partial tables.",
-    benchmarkResults: "Results",
-    benchmarkDescription: "No published results. Token savings are measured across completed tasks with equivalent outcomes.",
     privacyPolicy: "Privacy policy",
     recipeTitle: "How recipes are saved",
-    recipeDescription: "In Browsen you can save portal pairs, matching rules and reusable local recipes in your own folder without paid subscriptions. This page example uses fictional data and saves nothing.",
+    recipeDescription: "The recipe stays on your computer. This page is a demonstration and saves nothing.",
     close: "Close",
-    quickStart: "Quick start from source",
-    quickStartRequirements: "You need Windows, Git, Node.js 24 LTS with npm, and access to the repository while it is private.",
-    quickStartSetup: "Follow the Windows walkthrough in the README to finish setting up the extension and native host.",
+    quickStartRequirements: "You need Windows, macOS or Linux, Git, and Node.js 24 LTS with npm. macOS and Linux also need a C compiler, such as gcc.",
+    quickStartSetup: "Full guide and troubleshooting",
   },
 };
 const languageKey = 'browsen-language';
@@ -161,6 +205,23 @@ function initialLanguage() {
   }
 }
 
+document.querySelectorAll('.steps pre').forEach((block) => {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'copy';
+  button.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(block.textContent);
+      button.textContent = text('Copiado', 'Copied');
+    } catch {
+      getSelection().selectAllChildren(block);
+      button.textContent = text('Seleccionado', 'Selected');
+    }
+    setTimeout(() => { button.textContent = text('Copiar', 'Copy'); }, 2000);
+  });
+  block.after(button);
+});
+
 function setLanguage(language) {
   english = language === 'en';
   document.documentElement.lang = language;
@@ -173,6 +234,8 @@ function setLanguage(language) {
   languageButton.setAttribute('aria-label', languageButton.textContent);
   languageButton.lang = text('en', 'es');
   const copy = translations[language];
+  byId('scene-site').textContent = text('proveedor.example', 'supplier.example');
+  document.querySelectorAll('.copy').forEach((button) => { button.textContent = text('Copiar', 'Copy'); });
   document.querySelectorAll('[data-i18n]').forEach((element) => {
     element.textContent = copy[element.dataset.i18n];
   });
@@ -185,6 +248,7 @@ function setLanguage(language) {
   document.querySelectorAll('tr[data-cents]').forEach((row) => {
     row.cells[1].textContent = currency(Number(row.dataset.cents));
   });
+  document.querySelector('.scene [data-cents]')?.replaceChildren(currency(21000));
   if (result) renderResult();
 }
 

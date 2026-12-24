@@ -16,13 +16,13 @@ function verifyOperationBoundaries(source) {
 }
 
 /**
- * Bundles src/page/scripts.ts with the worker's minification and returns { name: function source }, the content of
+ * Bundles src/page/scripts.ts, or another entry, with the worker's minification and returns { name: function source }, the content of
  * page/scripts.json. Each export must stand alone: a shared top-level helper would be lost by toString, so any code
  * besides the exported functions fails the build.
  */
-export async function buildPageScripts(root) {
+export async function buildPageScripts(root, entry = './src/page/scripts.ts') {
   const bundle = await rolldown({
-    cwd: root, input: './src/page/scripts.ts', platform: 'browser',
+    cwd: root, input: entry, platform: 'browser',
     treeshake: { moduleSideEffects: false }, tsconfig: resolve(root, 'tsconfig.build.json'),
   });
   const temp = await mkdtemp(resolve(tmpdir(), 'browsen-page-'));

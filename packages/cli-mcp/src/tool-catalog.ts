@@ -16,37 +16,37 @@ const objectSchema = (
 // Argument validation remains in tools.ts; this is the same public wire contract.
 export const toolCatalog = {
   browsen_tabs: {
-    description: "List tabs (id,title,url,active) in background.",
-    inputSchema: objectSchema({ browser: choices("chrome", "brave", "edge", "opera", "vivaldi", "firefox") }),
+    description: "Session/shared tabs.",
+    inputSchema: objectSchema({ browser: str }),
     readOnly: true,
   },
   browsen_spaces: {
-    description: "List agent tab groups (\"Browsen · <name>\") and their tabs.",
+    description: "Agent groups.",
     inputSchema: objectSchema({ browser: str }),
     readOnly: true,
   },
   browsen_tree: {
-    description: "Compact multi-frame accessibility tree, [eN] refs, secrets redacted; interactiveOnly/filter/scope/diff. For highlighted code use interactiveOnly and browsen_read.",
+    description: "Redacted [eN] tree. Batch 1–10/jobId/cancel disabled. Highlighted code: interactiveOnly, then browsen_read.",
     inputSchema: objectSchema({ tabId: int, maxChars: num, interactiveOnly: bool, filter: str, scope: str, diff: bool, browser: str }, ["tabId"]),
     readOnly: true,
   },
   browsen_read: {
-    description: "Read main article in background; scope by ref, includeLinks:false omits links. search returns matching lines from the whole page, including menus.",
+    description: "Article/search.",
     inputSchema: objectSchema({ tabId: int, maxChars: num, scope: str, search: str, includeLinks: bool, browser: str }, ["tabId"]),
     readOnly: true,
   },
   browsen_timings: {
-    description: "Per-frame load timings/slowest requests; query strings stripped. vitals: Web Vitals (INP over listenMs); metrics: renderer counters; traceMs: long tasks.",
-    inputSchema: objectSchema({ tabId: int, limit: num, vitals: bool, metrics: bool, traceMs: num, listenMs: num, browser: str }, ["tabId"]),
+    description: "Performance",
+    inputSchema: objectSchema({ tabId: int, limit: num, vitals: bool, metrics: bool, memory: bool, audit: bool, traceMs: num, listenMs: num, browser: str }, ["tabId"]),
     readOnly: true,
   },
   browsen_accessibility: {
-    description: "Audit alt/labels/names/lang/contrast/headings; redacted examples.",
+    description: "Accessibility.",
     inputSchema: objectSchema({ tabId: int, limit: num, browser: str }, ["tabId"]),
     readOnly: true,
   },
   browsen_screenshot: {
-    description: "Background screenshot; secrets masked by default. annotate: [eN] labels; maxWidth: default 800, 0=native. region{x,y,width,height}: zoom in viewport CSS pixels. Viewport point=(image pixel+offset)/scale.",
+    description: "Masked CSS region{x,y,width,height}.",
     inputSchema: objectSchema({
       tabId: int,
       format: choices("webp", "png", "jpeg"),
@@ -55,16 +55,8 @@ export const toolCatalog = {
       ref: str,
       find: object,
       maskSensitive: bool,
-      region: objectSchema({ x: num, y: num, width: num, height: num }, ["x", "y", "width", "height"]),
-      emulate: objectSchema({
-        width: int,
-        height: int,
-        mobile: bool,
-        colorScheme: choices("dark", "light"),
-        reducedMotion: bool,
-        network: choices("offline", "slow3g", "fast3g"),
-        geolocation: objectSchema({ latitude: num, longitude: num, accuracy: num }, ["latitude", "longitude"])
-      }),
+      region: object,
+      emulate: object,
       annotate: bool,
       maxWidth: num,
       browser: str
@@ -72,7 +64,7 @@ export const toolCatalog = {
     readOnly: true,
   },
   browsen_diagnostics: {
-    description: "Console errors/warnings, including earlier until reload; redacted failed/slow requests. requests:true: fetch/XHR. Console filters: search/sinceLastCall/allLevels (log/info/debug).",
+    description: "Console/network/CSS",
     inputSchema: objectSchema({
       tabId: int,
       listenMs: num,
@@ -83,16 +75,17 @@ export const toolCatalog = {
       search: str,
       sinceLastCall: bool,
       allLevels: bool,
+      coverage: bool,
       browser: str
     }, ["tabId"]),
     readOnly: true,
   },
   browsen_snapshot: {
-    description: "Sanitized snapshot by tabId or origin-guarded target.",
+    description: "Origin-checked.",
     inputSchema: objectSchema({
       tabId: { type: "integer", minimum: 0 },
       target: objectSchema({
-        document: objectSchema({ profileId: str, tabId: int, frameId: int, documentId: str, generation: int }, ["profileId", "tabId", "frameId", "documentId", "generation"]),
+        document: object,
         origin: str
       }, ["document", "origin"]),
       browser: choices("chrome", "brave", "edge", "opera", "vivaldi", "firefox"),
@@ -102,17 +95,17 @@ export const toolCatalog = {
     readOnly: true,
   },
   browsen_state_peek: {
-    description: "List embedded state sources/paths (Next,Nuxt,Apollo,React Query,JSON-LD), or read scalar dot-paths.",
+    description: "Embedded JSON.",
     inputSchema: objectSchema({ tabId: int, fields: array(str), sources: array(choices("next", "nuxt", "react_query", "apollo", "json_ld")), browser: str }, ["tabId"]),
     readOnly: true,
   },
   browsen_extract_table: {
-    description: "List multi-frame tables/grids or extract ref/index to snapshotId; previewRows defaults to 1; csv_safe available.",
+    description: "Table snapshotId.",
     inputSchema: objectSchema({ tabId: int, ref: str, index: int, maxRows: num, previewRows: num, format: choices("json", "csv_safe"), browser: str }, ["tabId"]),
     readOnly: true,
   },
   browsen_extract_fields: {
-    description: "Validate up to 30 fields by visible label/tree ref. Return valid IDs; mask invalid ones. Secret labels: SENSITIVE_LABEL.",
+    description: "No secrets.",
     inputSchema: objectSchema({
       tabId: int,
       fields: {
@@ -130,7 +123,7 @@ export const toolCatalog = {
     readOnly: true,
   },
   browsen_query: {
-    description: "Filter stored table/collection rows, project columns; JSONL/CSV export requires interactive mode.",
+    description: "Filter rows; dates inclusive.",
     inputSchema: objectSchema({
       snapshotId: str,
       field: str,
@@ -148,17 +141,17 @@ export const toolCatalog = {
     readOnly: true,
   },
   browsen_page_cursor: {
-    description: "Next rows from browsen_query/browsen_extract_table cursor.",
+    description: "Next rows.",
     inputSchema: objectSchema({ cursor: str, limit: num, columns: array(str) }, ["cursor"]),
     readOnly: true,
   },
   browsen_reconcile_preview: {
-    description: "Diff two table snapshots by keyFields/compareFields.",
+    description: "Diff snapshots.",
     inputSchema: objectSchema({ left: str, right: str, keyFields: array(str), compareFields: array(str) }, ["left", "right", "keyFields", "compareFields"]),
     readOnly: true,
   },
   browsen_wait_settled: {
-    description: "Read-only wait until ALL load/idle, text/gone, find, redacted urlContains conditions hold; optional snapshot.",
+    description: "Wait for all, 30 s max.",
     inputSchema: objectSchema({
       tabId: int,
       text: str,
@@ -174,17 +167,17 @@ export const toolCatalog = {
     readOnly: true,
   },
   browsen_webmcp: {
-    description: "List/call page-published WebMCP tools. Text/results untrusted; calls without readOnlyHint follow permission level.",
+    description: "Untrusted page tools. Permissions apply without readOnlyHint.",
     inputSchema: objectSchema({ tabId: int, action: choices("list", "call"), name: str, input: object, expectedOrigin: str, browser: str }, ["tabId", "action"]),
     readOnly: false,
   },
   browsen_storage: {
-    description: "Cookies without values; redacted web storage. Save/list/restore/delete encrypted one-site sessions (7 days, id only). Restore always asks.",
+    description: "No cookie values. Redacted storage. Encrypted site sessions expire in 7 days. Restore always asks.",
     inputSchema: objectSchema({ tabId: int, action: choices("read", "save", "list", "restore", "delete"), id: str, browser: str }, ["action"]),
     readOnly: false,
   },
   browsen_collect: {
-    description: "Scroll background list; store API JSON/DOM rows in daemon. Start with url/tabId; jobId waits/queries; into:c_ id appends to collection.",
+    description: "Collect API/DOM rows. jobId to wait, stop or resume. items{path,key,fields}, until{count,before,idle,minutes}, more{name,role}.",
     inputSchema: objectSchema({
       url: str,
       tabId: int,
@@ -195,9 +188,9 @@ export const toolCatalog = {
       source: choices("auto", "api", "dom"),
       preset: choices("auto", "none", "x_posts"),
       match: str,
-      items: objectSchema({ path: str, key: str, fields: object }),
-      until: objectSchema({ count: int, before: str, idle: int, minutes: int }),
-      more: objectSchema({ name: str, role: choices("button", "link") }, ["name"]),
+      items: object,
+      until: object,
+      more: object,
       fresh: bool,
       wait: num,
       previewRows: int,
@@ -207,16 +200,16 @@ export const toolCatalog = {
     readOnly: false,
   },
   browsen_open: {
-    description: "Open background URL in session agent space; reuse same-site space tab; same URL reloads; never touches user tabs. A query or a 32+ character path segment asks the user once per new site.",
-    inputSchema: objectSchema({ url: str, space: str, browser: choices("chrome", "brave", "edge", "opera", "vivaldi", "firefox") }, ["url"]),
+    description: "Reuses own tab by origin unless reuseExisting:false. A query or a 32+ character path segment asks the user once per new site.",
+    inputSchema: objectSchema({ url: str, reuseExisting: bool, space: str, browser: choices("chrome", "brave", "edge", "opera", "vivaldi", "firefox") }, ["url"]),
     readOnly: false,
   },
   browsen_run: {
-    description: "Run up to 50 steps; default final diff tree (full unless an earlier browsen_tree had no filter, interactiveOnly or scope; snapshot:\"full\"|\"none\"|bool); a last step {do:\"tree\",interactiveOnly:true} replaces it with controls only (code-heavy pages). Target: ref or find{role?,name?,exact?,nth?,within?{link}}; click/hover/scroll/drag also accept at{x,y} viewport CSS pixels for canvas; drag:toAt. type{text,at?}: keys at focus; click:modifiers, clickCount:3; press:holdMs; mouse{action:down|up}: gestures; expectedOrigin: origin lock; dialog: alerts; force: DOM events. capture:true|urlSubstring: fetch/XHR, bodies redacted; capture:{full:true}: all requests for browsen_network. record:true: video file. emulate{width,height,mobile,colorScheme,reducedMotion,network,geolocation}: this call only. Secrets hidden: read/copy-button click saveSecret{name,envFile} writes .env; fill fromEnv{name,envFile}, newPassword{username} or samePassword:true.",
+    description: "1–50 steps or flow (if, loop≤5, read retry≤3, depth≤3). eval only no_ask. Set expectedOrigin for mutations. Default diff (full unless an earlier browsen_tree had no filter, interactiveOnly or scope). A last step {do:\"tree\",interactiveOnly:true} replaces it. CSS at{x,y}. capture{full:true} for network. saveSecret{name,envFile} writes .env.",
     inputSchema: objectSchema({
       tabId: int,
       steps: array(objectSchema({
-        do: choices("tree", "click", "fill", "select", "choose", "check", "press", "type", "mouse", "read", "wait", "goto", "back", "forward", "reload", "scroll", "hover", "download", "drag", "pdf"),
+        do: choices("tree", "click", "fill", "select", "choose", "check", "press", "type", "mouse", "read", "wait", "goto", "back", "forward", "reload", "scroll", "hover", "download", "drag", "pdf", "eval"), code: str, world: choices("ISOLATED", "MAIN"),
         ref: str,
         find: object,
         value: str,
@@ -257,51 +250,44 @@ export const toolCatalog = {
         fromEnv: object,
         newPassword: object,
         samePassword: bool
-      }, ["do"])),
+      }, ["do"])), flow: array(object),
       expectedOrigin: str,
       continueOnError: bool,
       snapshot: { type: ["boolean", "string"] },
       maxChars: num,
-      capture: { anyOf: [bool, str, objectSchema({ full: { const: true }, urlContains: str }, ["full"])] },
+      capture: { type: ["boolean", "string", "object"] },
       record: bool,
-      emulate: objectSchema({
-        width: int,
-        height: int,
-        mobile: bool,
-        colorScheme: choices("dark", "light"),
-        reducedMotion: bool,
-        network: choices("offline", "slow3g", "fast3g"),
-        geolocation: objectSchema({ latitude: num, longitude: num, accuracy: num }, ["latitude", "longitude"])
-      }),
+      profile: objectSchema({ coverage: bool }),
+      emulate: objectSchema({ cpuRate: { enum: [1, 2, 4, 6] }, network: objectSchema({ latencyMs: num, downBps: num, upBps: num }, [], { type: ['object', 'string'] }) }),
       browser: str
-    }, ["tabId", "steps"]),
+    }, ["tabId"]),
     readOnly: false,
   },
   browsen_network: {
-    description: "Read capture:{full:true} by networkId: list with urlContains/offset, request id for response headers/body, har:true for HAR file path only. Redacted; no request headers/cookies.",
-    inputSchema: objectSchema({ networkId: str, id: str, urlContains: str, offset: int, maxChars: num, har: { const: true }, browser: str }, ["networkId"]),
+    description: "capture{full:true,diagnostic:true}",
+    inputSchema: objectSchema({ networkId: str, captureId: str, view: { const: 'waterfall' }, cursor: str, id: str, urlContains: str, offset: int, maxChars: num, har: { const: true }, browser: str }),
     readOnly: false,
   },
   browsen_space_close: {
-    description: "Close all agent-space tabs; defaults to session space.",
+    description: "Close space.",
     inputSchema: objectSchema({ space: str, browser: str }),
     readOnly: false,
   },
   browsen_tab_close: {
-    description: "Close one agent-space tab.",
+    description: "Close agent tab.",
     inputSchema: objectSchema({ tabId: int, browser: str }, ["tabId"]),
     readOnly: false,
   },
   browsen_act: {
-    description: "One browsen_run step; snapshot only when truthy.",
-    inputSchema: objectSchema({ tabId: int, step: objectSchema({ do: str }, ["do"]), expectedOrigin: str, snapshot: { type: ["boolean", "string"] }, maxChars: num, browser: str }, ["tabId", "step"]),
+    description: "One run step.",
+    inputSchema: objectSchema({ tabId: int, step: object, expectedOrigin: str, snapshot: { type: ["boolean", "string"] }, maxChars: num, browser: str }, ["tabId", "step"]),
     readOnly: false,
   },
   browsen_batch_act: {
-    description: "Several browsen_run steps; per-step results; snapshot only when truthy.",
+    description: "1–50 steps with results.",
     inputSchema: objectSchema({
       tabId: int,
-      steps: array(objectSchema({ do: str }, ["do"])),
+      steps: array(object),
       expectedOrigin: str,
       continueOnError: bool,
       snapshot: { type: ["boolean", "string"] },
@@ -311,12 +297,12 @@ export const toolCatalog = {
     readOnly: false,
   },
   browsen_fetch_in_session: {
-    description: "Same-origin session-cookie GET; no redirects; text/HTML to text only.",
+    description: "Same-origin cookie GET. No redirects. Text only.",
     inputSchema: objectSchema({ tabId: int, url: str, maxChars: num, browser: str }, ["tabId", "url"]),
     readOnly: false,
   },
   browsen_handover: {
-    description: "Ask user for sign-in/2FA/captcha/manual step: notification + page card by ref; agent writes blocked meanwhile. \"waiting\" returns handoverId/link: send link to user, call again with handoverId (max 15 min). sign_in ends on leaving login pages. handoverId+end:true frees tab if already done.",
+    description: "Blocks writes. Send link to user, wait with handoverId (15 min max) or end.",
     inputSchema: objectSchema({
       tabId: int,
       reason: choices("sign_in", "confirmation", "browser_prompt", "manual_step"),
@@ -330,17 +316,17 @@ export const toolCatalog = {
     readOnly: false,
   },
   browsen_download_watch: {
-    description: "Wait for do:\"download\" by downloadId or urlContains.",
+    description: "Wait for download.",
     inputSchema: objectSchema({ downloadId: int, urlContains: str, timeoutMs: num, browser: str }),
     readOnly: false,
   },
   browsen_upload_local: {
-    description: "Attach BROWSEN_UPLOAD_DIR files (%USERPROFILE%\\Browsen\\subidas) to file input; drop:true targets zone via ref/find{name}/at{x,y}.",
+    description: "Attach BROWSEN_UPLOAD_DIR files. Drop by ref/find/at.",
     inputSchema: objectSchema({ tabId: int, ref: str, find: object, at: objectSchema({ x: num, y: num }, ["x", "y"]), files: array(str), drop: bool, browser: str }, ["tabId", "files"], { anyOf: [{ required: ["ref"] }, { required: ["find"] }, { required: ["at"] }] }),
     readOnly: false,
   },
   browsen_recipe_run: {
-    description: "Run saved/inline recipes. Collection rows: recipe/recipeId + from + dryRun:true, then execute planId. Wait/resume/report by jobId. Also list/record/update/schedule recipes.",
+    description: "Record user demos; {{name}} params. dryRun then planId. Resume/report by jobId.",
     inputSchema: objectSchema({
       recipeId: str,
       values: object,
@@ -368,7 +354,7 @@ export const toolCatalog = {
       from: objectSchema({
         snapshotId: str,
         rows: array(int),
-        where: objectSchema({ field: str, equals: { type: ["string", "number"] }, contains: str, gt: num, lt: num, after: str, before: str }, ["field"])
+        where: object
       }, ["snapshotId"]),
       dryRun: { const: true },
       probe: int,
@@ -385,11 +371,39 @@ export const toolCatalog = {
 
 export type ToolName = keyof typeof toolCatalog;
 
-export function listTools(mode: AuthorityMode) {
+function compactSchema(schema: ReturnType<typeof objectSchema>, readOnly: boolean) {
+  const required = 'required' in schema ? schema.required as string[] : [];
+  const options = readOnly ? ['memory', 'audit', 'coverage'] : ['expectedOrigin', 'flow', 'steps', 'emulate', 'profile', 'networkId', 'view', 'cursor'];
+  const keys = options.filter(key => key in schema.properties);
+  if (readOnly && !keys.length) return { type: 'object', ...(required.length && { required }) };
+  keys.unshift(...required);
+  return objectSchema(Object.fromEntries(keys.map(key => [key, key === 'steps' || key === 'flow'
+    ? array(object) : schema.properties[key]])), required);
+}
+
+export function listTools(mode: AuthorityMode, catalogMode: 'normal' | 'compact' = 'normal') {
   return Object.entries(toolCatalog)
-    .filter(([, tool]) => mode === 'interactive' || tool.readOnly)
+    .filter(([name, tool]) => mode === 'interactive' || tool.readOnly || name === 'browsen_network')
+    .map(([name, tool]) => {
+      if (mode === 'strict_read' && name === 'browsen_network')
+        return [name, { description: 'Passive waterfall.', readOnly: true,
+          inputSchema: objectSchema({ networkId: str, captureId: str, view: { const: 'waterfall' }, cursor: str }, ['view']) }] as const;
+      if (mode === 'strict_read' && name === 'browsen_screenshot') {
+        const { emulate, maskSensitive, ...properties } = tool.inputSchema.properties;
+        return [name, { ...tool, inputSchema: objectSchema(properties, ['tabId']) }] as const;
+      }
+      if (mode === 'strict_read' && name === 'browsen_query') {
+        const { export: exportFormat, ...properties } = tool.inputSchema.properties;
+        return [name, { ...tool, inputSchema: objectSchema(properties, ['snapshotId']) }] as const;
+      }
+      return [name, tool] as const;
+    })
     .map(([name, { description, inputSchema, readOnly }]) => ({
-      name, description, inputSchema: structuredClone(inputSchema),
+      name, description: ['browsen_spaces', 'browsen_accessibility', 'browsen_timings', 'browsen_page_cursor', 'browsen_reconcile_preview'].includes(name)
+        ? undefined : catalogMode === 'compact' && name === 'browsen_run'
+        ? '1–50 steps or flow (if, loop≤5, read retry≤3, depth≤3). eval{code,world?} only no_ask. Set expectedOrigin for mutations.'
+        : description,
+      inputSchema: catalogMode === 'compact' && name !== 'browsen_network' ? compactSchema(inputSchema, readOnly) : structuredClone(inputSchema),
       ...(readOnly ? { annotations: { readOnlyHint: true } } : {}),
     }));
 }

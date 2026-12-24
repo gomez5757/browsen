@@ -116,7 +116,8 @@ export function extractTableToCsv(
 ): string {
   return rows.map(row => row.map(cell => {
     const raw = typeof cell === 'string' ? cell : cell.raw;
-    const formula = /^[\s\p{Cf}]*[\t\r\n=+\-@＝＋－＠]/u.test(raw);
+    // A negative amount, "-30,00" or "-1.234,56 €", is a number and not a formula.
+    const formula = !/^-\d+(?:[.,]\d+)*(?:\s?(?:[€$£%]|EUR|USD|GBP))?$/.test(raw) && /^[\s\p{Cf}]*[\t\r\n=+\-@＝＋－＠]/u.test(raw);
     const text = mode === 'spreadsheet_safe' && formula ? `'${raw}` : raw;
     return /[",\r\n]/.test(text) || (text === '' && row.length === 1) ? `"${text.replace(/"/g, '""')}"` : text;
   }).join(',')).join('\r\n');

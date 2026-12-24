@@ -96,9 +96,9 @@ function tableDocument(rows: { text?: string; input?: { type: string; name: stri
     tagName: 'TABLE',
     caption: { innerText: 'Records' },
     rows: [
-      { cells: rows[0]!.map((_, index) => ({ tagName: 'TH', innerText: `Field ${index + 1}`, querySelectorAll: () => [] })) },
+      { cells: rows[0]!.map((_, index) => ({ tagName: 'TH', innerText: `Field ${index + 1}`, childNodes: [], querySelectorAll: () => [] })) },
       ...rows.map(row => ({ cells: row.map(({ text, input }) => ({
-        tagName: 'TD', innerText: text ?? '', querySelectorAll: () => input ? [input] : [],
+        tagName: 'TD', innerText: text ?? '', childNodes: [{ nodeType: 3, nodeValue: text ?? '' }], querySelectorAll: () => input ? [input] : [],
       })) })),
     ],
     querySelector: () => null,
@@ -110,7 +110,7 @@ const frame = { id: 'main', url: 'https://example.test/records' };
 const root = { tabId: 7 };
 const session: TabSession = {
   tabId: 7, root, children: new Map(), target: () => root, check: () => {},
-  remaining: () => Infinity, inflight: new Map(), networkTracked: false, loading: false,
+  left: () => Infinity, reqs: new Map(), netOn: false, loading: false,
 };
 const tableScripts = new Map<string, Script>();
 

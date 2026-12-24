@@ -1,9 +1,9 @@
 {
   "permissionSite24h": {
-    "message": "このサイトで24時間許可"
+    "message": "このサイトで24時間すべて許可（支払いを含む）"
   },
   "permissionSiteAlways": {
-    "message": "このサイトで常に許可"
+    "message": "このサイトで常にすべて許可（支払いを含む）"
   },
   "permissionSites": {
     "message": "許可済みのサイト"
@@ -121,6 +121,15 @@
   "permissionAction_check": {
     "message": "チェックボックスを変更する"
   },
+  "permissionAction_type": {
+    "message": "文字を入力する"
+  },
+  "permissionAction_mouse": {
+    "message": "マウスを使う"
+  },
+  "setShortcut": {
+    "message": "ショートカットを設定"
+  },
   "permissionAction_press": {
     "message": "キーを押す"
   },
@@ -129,6 +138,9 @@
   },
   "permissionAction_upload": {
     "message": "ファイルをアップロードする"
+  },
+  "permissionAction_uploads": {
+    "message": "複数のファイルをアップロードする"
   },
   "permissionAction_download": {
     "message": "ダウンロードする"
@@ -194,7 +206,7 @@
     "message": "操作後"
   },
   "logUnavailable": {
-    "message": "ログを開けませんでした。"
+    "message": "ログを開けませんでした。Browsen のメニューで接続を確認し、更新してください。"
   },
   "languageTag": {
     "message": "ja"
@@ -202,14 +214,17 @@
   "cmdPanicStop": {
     "message": "今すぐ停止"
   },
+  "statusWaiting": {
+    "message": "エージェントが返答を待っています"
+  },
+  "statusOwn": {
+    "message": "エージェントがこのタブを使用中です"
+  },
   "statusIdle": {
     "message": "このタブにセッションはありません"
   },
   "statusDisconnected": {
     "message": "Browsen は接続されていません"
-  },
-  "shortcutUnassigned": {
-    "message": "ショートカット未設定"
   },
   "statusUnavailable": {
     "message": "状態を確認できませんでした"
@@ -321,15 +336,158 @@
     "message": "保存したセッションを復元する"
   },
   "viewerAccessLabel": {
-    "message": "Live viewer"
+    "message": "ライブビューアー"
   },
   "viewerAccess_off": {
-    "message": "Off"
+    "message": "オフ"
   },
   "viewerAccess_agent": {
-    "message": "Agent tabs only"
+    "message": "エージェントのタブのみ"
   },
   "viewerAccess_all": {
-    "message": "All tabs"
+    "message": "すべてのタブ"
+  },
+  "statusShared": {
+    "message": "このタブはエージェントと共有中です"
+  },
+  "statusActive": {
+    "message": "接続済み · バックグラウンドで作業中"
+  },
+  "shareTab": {
+    "message": "このタブをエージェントと共有"
+  },
+  "unshareTab": {
+    "message": "このタブの共有を停止"
+  },
+  "permissionNoAskWarning": {
+    "message": "注意: エージェントは確認なしで操作できます。"
+  },
+  "logFailed": {
+    "message": "未完了"
+  },
+  "logDenied": {
+    "message": "権限が拒否されました"
+  },
+  "pairTitle": {
+    "message": "Pair this profile with Browsen"
+  },
+  "pairChallenge": {
+    "message": "Code from browsen setup"
+  },
+  "pairConfirm": {
+    "message": "Confirm and show local code"
+  },
+  "pairInvalid": {
+    "message": "That code is not valid. Copy the whole code shown in the terminal."
+  },
+  "updatePending": {
+    "message": "Browsen が更新されました。新しいバージョンを使うには、拡張機能ページで再読み込みしてください。"
+  },
+  "logTimeout": {
+    "message": "時間切れ"
+  },
+  "logStopped": {
+    "message": "停止しました"
+  },
+  "logDialog": {
+    "message": "ページにダイアログが表示されていました"
+  },
+  "logNotFound": {
+    "message": "要素が見つかりません"
+  },
+  "logRange": {
+    "message": "保存されるのは直近 90 日分だけです。"
+  },
+  "logMissed": {
+    "message": "実行されませんでした: 予定時刻に Browsen が起動していませんでした"
+  },
+  "logDisconnected": {
+    "message": "ブラウザーが接続されていません"
+  },
+  "logTabCut": {
+    "message": "ブラウザーからタブの操作が中断されました"
+  },
+  "logNotOwned": {
+    "message": "このタブはすでにエージェントのものではありませんでした"
+  },
+  "permissionSiteUntil": {
+    "message": "$one$ まで",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "goToTab": {
+    "message": "タブへ移動"
+  },
+  "permissionHelpRead": {
+    "message": "共有したタブを読むだけです。開くことも変更もしません。"
+  },
+  "permissionHelpAll": {
+    "message": "ページを変更する前に毎回確認します。"
+  },
+  "permissionHelpSites": {
+    "message": "許可したサイトでは、完全な削除とアクセス権の変更の前だけ確認します。"
+  },
+  "permissionHelp": {
+    "message": "送信、支払い、削除、公開の前に確認します。"
+  },
+  "viewerHelp": {
+    "message": "別のアプリからエージェントのタブを表示して操作できます。"
+  },
+  "viewerHelpAll": {
+    "message": "エージェントのタブだけでなく、すべてのタブを別のアプリから表示して操作できます。"
+  },
+  "pairHelp": {
+    "message": "ターミナルで browsen setup が表示するコードを貼り付けてください。必要なのは一度だけです。"
+  },
+  "disconnectedHelp": {
+    "message": "Claude や Codex などのエージェントアプリを開き、そこから Browsen を使ってください。"
+  },
+  "pairNext": {
+    "message": "ターミナルに戻り、次を付けて browsen setup コマンドをもう一度実行してください: --resume --code"
+  },
+  "statusTaken": {
+    "message": "エージェントはこのタブを使用していません。戻すには共有してください。"
+  },
+  "logSearch": {
+    "message": "サイトや操作で検索"
+  },
+  "logOlder": {
+    "message": "以前の記録を表示"
+  },
+  "logFilterAll": {
+    "message": "すべて"
+  },
+  "logFilterDelicate": {
+    "message": "重要な操作"
+  },
+  "logFilterFailed": {
+    "message": "失敗"
+  },
+  "logNoMatch": {
+    "message": "一致する記録はありません。"
+  },
+  "logByYou": {
+    "message": "あなたが許可"
+  },
+  "logBySite": {
+    "message": "サイトの許可による"
+  },
+  "logByLevel": {
+    "message": "設定レベルにより確認なし"
+  },
+  "logBySchedule": {
+    "message": "承認済みの予約タスク"
+  },
+  "moreSettings": {
+    "message": "その他の設定"
+  },
+  "copy": {
+    "message": "コピー"
+  },
+  "copied": {
+    "message": "コピーしました。"
   }
 }

@@ -8,7 +8,7 @@ import { z } from 'zod';
 
 const clients = ['claude-code', 'codex', 'cursor', 'paseo', 't3-code', 'opencode', 'antigravity'] as const;
 export type Client = typeof clients[number];
-const clientSchema = z.enum(clients);
+export const clientSchema = z.enum(clients);
 function object(value: unknown): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('Expected an object.');
   return value as Record<string, unknown>;
@@ -16,7 +16,7 @@ function object(value: unknown): Record<string, unknown> {
 const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 
 const binPath = fileURLToPath(new URL('./bin.js', import.meta.url));
-const launcher = { command: process.execPath, args: [binPath, 'mcp'] };
+const launcherFor = (interactive: boolean) => ({ command: process.execPath, args: [binPath, 'mcp', ...(interactive ? ['--mode', 'interactive'] : [])] });
 
 function collidesWithBrowsen(source: string): boolean {
   const key = String.raw`(?:[A-Za-z0-9_-]+|"(?:\\.|[^"\\])*"|'[^']*')`;
@@ -78,7 +78,8 @@ function parseSettings(source: string, jsonc: boolean) {
   return { config, insert };
 }
 
-function configuration(client: Client) {
+export function configuration(client: Client, interactive = false) {
+  const launcher = launcherFor(interactive);
   const home = homedir();
   const codexHome = process.env.CODEX_HOME || join(home, '.codex');
   switch (client) {
@@ -100,8 +101,8 @@ function configuration(client: Client) {
   }
 }
 
-function proposed(client: Client, file: string, before: string | null) {
-  const { key, entry, toml } = configuration(client);
+function proposed(client: Client, file: string, before: string | null, interactive = false) {
+  const { key, entry, toml } = configuration(client, interactive), launcher = launcherFor(interactive);
   if (toml) {
     const block = `[mcp_servers.browsen]\ncommand = ${JSON.stringify(launcher.command)}\nargs = ${JSON.stringify(launcher.args)}\n`;
     const source = before ?? '';
@@ -172,6 +173,8 @@ export async function configureClient(options: {
   file?: string;
   undo?: boolean;
   dryRun?: boolean;
+  /** Lets the agent open pages and act. Without it the client only gets the reading tools. */
+  interactive?: boolean;
   print: (line: string) => void;
 }): Promise<'changed' | 'unchanged' | 'preview'> {
   const { client, print } = options;
@@ -203,7 +206,7 @@ export async function configureClient(options: {
       await unlink(backupPath);
       return 'changed';
     }
-    const proposal = proposed(client, file, before);
+    const proposal = proposed(client, file, before, options.interactive);
     if (!proposal) return 'unchanged';
     print(proposal.preview);
     if (options.dryRun) return 'preview';
@@ -238,18 +241,24 @@ export async function configureClient(options: {
 export async function main(args: string[]): Promise<void> {
   const configIndex = args.indexOf('--config');
   const file = configIndex < 0 ? undefined : args[configIndex + 1];
-  const positional = args.filter((_, index) => configIndex < 0 || (index !== configIndex && index !== configIndex + 1))
+  const modeIndex = args.indexOf('--mode'), mode = modeIndex < 0 ? 'strict_read' : args[modeIndex + 1];
+  const positional = args.filter((_, index) => [configIndex, modeIndex].every(option => option < 0 || (index !== option && index !== option + 1)))
     .filter(value => value !== '--undo' && value !== '--dry-run');
   const client = clientSchema.safeParse(positional[0]);
-  if (!client.success || positional.length !== 1 || (configIndex >= 0 && (!file || file.startsWith('--')))) {
-    throw new Error(`Usage: browsen init <${clients.join('|')}> [--config <file>] [--dry-run] [--undo]`);
+  if (!client.success || positional.length !== 1 || (mode !== 'strict_read' && mode !== 'interactive') || (configIndex >= 0 && (!file || file.startsWith('--')))) {
+    const usage = `Uso: browsen init <${clients.join('|')}> [--mode interactive] [--config <file>] [--dry-run] [--undo]`;
+    if (!args.some(arg => arg === '--help' || arg === '-h')) throw new Error(usage);
+    console.log(usage);
+    return;
   }
   if (client.data === 'paseo' || client.data === 't3-code') {
     console.log('Esta instalación usa la configuración MCP del proveedor Codex.');
   }
   const result = await configureClient({
     client: client.data, ...(file === undefined ? {} : { file }),
-    undo: args.includes('--undo'), dryRun: args.includes('--dry-run'), print: console.log,
+    undo: args.includes('--undo'), dryRun: args.includes('--dry-run'), interactive: mode === 'interactive', print: console.log,
   });
+  if (result !== 'unchanged' && mode === 'strict_read' && !args.includes('--undo'))
+    console.log('El agente solo podrá leer páginas. Para que también las abra y actúe, usa --undo y repite con --mode interactive.');
   if (result === 'unchanged') console.log('Sin cambios en la configuración de Browsen.');
 }

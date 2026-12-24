@@ -27,7 +27,7 @@ function setUp(evaluate: (expression: string, contextId: number) => unknown, chi
   const session: TabSession = {
     tabId: 7, root, children: new Map([['X', { targetId: 'X', sessionId: 'S1', url: childUrl }]]),
     target: key => (key ? { tabId: 7, sessionId: 'S1' } : root),
-    check: () => {}, remaining: () => Infinity, inflight: new Map(), networkTracked: false, loading: false,
+    check: () => {}, left: () => Infinity, reqs: new Map(), netOn: false, loading: false,
   };
   return { session, evaluated };
 }

@@ -1,9 +1,9 @@
 {
   "permissionSite24h": {
-    "message": "Allow on this site for 24 hours"
+    "message": "Allow everything on this site for 24 hours, payments included"
   },
   "permissionSiteAlways": {
-    "message": "Always allow on this site"
+    "message": "Always allow everything on this site, payments included"
   },
   "permissionSites": {
     "message": "Sites with permission"
@@ -99,7 +99,7 @@
     }
   },
   "permissionSchedule": {
-    "message": "Allow the recipe “$one$” to run on its own, including its sensitive steps?",
+    "message": "“$one$” will run on its own, without asking at its sensitive steps.",
     "placeholders": {
       "one": {
         "content": "$1"
@@ -121,6 +121,15 @@
   "permissionAction_check": {
     "message": "change a checkbox"
   },
+  "permissionAction_type": {
+    "message": "type"
+  },
+  "permissionAction_mouse": {
+    "message": "use the mouse"
+  },
+  "setShortcut": {
+    "message": "Set a shortcut"
+  },
   "permissionAction_press": {
     "message": "press a key"
   },
@@ -129,6 +138,9 @@
   },
   "permissionAction_upload": {
     "message": "upload a file"
+  },
+  "permissionAction_uploads": {
+    "message": "upload files"
   },
   "permissionAction_download": {
     "message": "download"
@@ -194,7 +206,7 @@
     "message": "After"
   },
   "logUnavailable": {
-    "message": "Couldn't open the log."
+    "message": "Couldn't open the log. Check in the Browsen menu that it is connected, then refresh."
   },
   "languageTag": {
     "message": "en"
@@ -202,14 +214,17 @@
   "cmdPanicStop": {
     "message": "Stop now"
   },
+  "statusWaiting": {
+    "message": "The agent is waiting for you"
+  },
+  "statusOwn": {
+    "message": "The agent is using this tab"
+  },
   "statusIdle": {
-    "message": "No session in this tab"
+    "message": "The agent is not using this tab"
   },
   "statusDisconnected": {
     "message": "Browsen is disconnected"
-  },
-  "shortcutUnassigned": {
-    "message": "No shortcut assigned"
   },
   "statusUnavailable": {
     "message": "Could not check the status"
@@ -331,5 +346,148 @@
   },
   "viewerAccess_all": {
     "message": "All tabs"
+  },
+  "statusShared": {
+    "message": "This tab is shared with the agent"
+  },
+  "statusActive": {
+    "message": "Connected · working in background"
+  },
+  "shareTab": {
+    "message": "Share this tab with the agent"
+  },
+  "unshareTab": {
+    "message": "Stop sharing this tab"
+  },
+  "permissionNoAskWarning": {
+    "message": "Warning. The agent can act without asking you."
+  },
+  "logFailed": {
+    "message": "Not completed"
+  },
+  "logDenied": {
+    "message": "Permission denied"
+  },
+  "pairTitle": {
+    "message": "Pair this profile with Browsen"
+  },
+  "pairChallenge": {
+    "message": "Code from browsen setup"
+  },
+  "pairConfirm": {
+    "message": "Confirm and show local code"
+  },
+  "pairInvalid": {
+    "message": "That code is not valid. Copy the whole code shown in the terminal."
+  },
+  "updatePending": {
+    "message": "Browsen was updated. Reload it on the extensions page to use the new version."
+  },
+  "logTimeout": {
+    "message": "Ran out of time"
+  },
+  "logStopped": {
+    "message": "Stopped"
+  },
+  "logDialog": {
+    "message": "The page showed a dialog"
+  },
+  "logNotFound": {
+    "message": "Element not found"
+  },
+  "logRange": {
+    "message": "Only the last 90 days are kept."
+  },
+  "logMissed": {
+    "message": "Not done: Browsen was not running at its time"
+  },
+  "logDisconnected": {
+    "message": "Browser not connected"
+  },
+  "logTabCut": {
+    "message": "Control of the tab was cut off from the browser"
+  },
+  "logNotOwned": {
+    "message": "The tab no longer belonged to the agent"
+  },
+  "permissionSiteUntil": {
+    "message": "until $one$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "goToTab": {
+    "message": "Go to the tab"
+  },
+  "permissionHelpRead": {
+    "message": "Reads the tabs you share. Opens and changes nothing."
+  },
+  "permissionHelpAll": {
+    "message": "Asks before every change on a page."
+  },
+  "permissionHelpSites": {
+    "message": "On sites with permission it only asks before permanent deletions and access changes."
+  },
+  "permissionHelp": {
+    "message": "Asks before sending, paying, deleting or publishing."
+  },
+  "viewerHelp": {
+    "message": "Lets you watch and use the agent's tabs from another app."
+  },
+  "viewerHelpAll": {
+    "message": "Lets you watch and use all your tabs from another app, not only the agent's."
+  },
+  "pairHelp": {
+    "message": "Paste the code shown by browsen setup in the terminal. You only need this once."
+  },
+  "disconnectedHelp": {
+    "message": "Open your agent app, such as Claude or Codex, and use Browsen from it."
+  },
+  "pairNext": {
+    "message": "Go back to the terminal and repeat the browsen setup command, adding: --resume --code"
+  },
+  "statusTaken": {
+    "message": "The agent no longer uses this tab. Share it to give it back."
+  },
+  "logSearch": {
+    "message": "Search by site or by what it did"
+  },
+  "logOlder": {
+    "message": "Show earlier"
+  },
+  "logFilterAll": {
+    "message": "All"
+  },
+  "logFilterDelicate": {
+    "message": "Sensitive"
+  },
+  "logFilterFailed": {
+    "message": "Failed"
+  },
+  "logNoMatch": {
+    "message": "Nothing matches this search."
+  },
+  "logByYou": {
+    "message": "You allowed it"
+  },
+  "logBySite": {
+    "message": "Allowed by the site permission"
+  },
+  "logByLevel": {
+    "message": "Not asked, because of your level"
+  },
+  "logBySchedule": {
+    "message": "Scheduled task you approved"
+  },
+  "moreSettings": {
+    "message": "More settings"
+  },
+  "copy": {
+    "message": "Copy"
+  },
+  "copied": {
+    "message": "Copied."
   }
 }

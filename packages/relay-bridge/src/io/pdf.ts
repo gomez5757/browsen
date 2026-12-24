@@ -1,5 +1,7 @@
+import { writeVerifiedFile } from './verified-file.js';
+import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { lstat, mkdir, open, unlink } from 'node:fs/promises';
+import { link, lstat, mkdir, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -41,19 +43,21 @@ export async function savePdf({ data, name, folder }: { data: string; name: stri
     if (!(await lstat(directory)).isDirectory()) throw new Error('PDF_SAVE_FAILED');
   }
   const stem = datedFileStem(name.replace(/\.pdf$/i, ''), '.pdf');
-  for (let index = 1; ; index++) {
-    const suffix = index === 1 ? '' : `-${index}`;
-    const file = join(directory, stem.slice(0, 116 - suffix.length) + suffix + '.pdf');
-    const handle = await open(file, 'wx', 0o600).catch(error => {
-      if (error.code !== 'EEXIST') throw error;
-    });
-    if (!handle) continue;
-    try {
-      try { await handle.writeFile(bytes); } finally { await handle.close(); }
-      return file;
-    } catch (error) {
-      await unlink(file).catch(() => undefined);
-      throw error;
+  const staged = join(directory, `.${randomUUID()}.pdf`);
+  await writeVerifiedFile(staged, bytes, MAX_PDF_BYTES);
+  try {
+    // Publish without overwriting a download created by another writer.
+    for (let index = 1; ; index++) {
+      const suffix = index === 1 ? '' : `-${index}`;
+      const file = join(directory, stem.slice(0, 116 - suffix.length) + suffix + '.pdf');
+      try {
+        await link(staged, file);
+        return file;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      }
     }
+  } finally {
+    await unlink(staged);
   }
 }

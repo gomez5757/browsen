@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import type { CallExtension } from '../agent-tools.js';
-import { trackScopedSecrets } from '../pii/scrubber.js';
+import { registerSessionSecret, trackScopedSecrets } from '../pii/scrubber.js';
 import { sanitizeOutput } from '../security/log-sanitizer.js';
 import type { Recipe, RecipeStore } from './store.js';
 
@@ -12,7 +12,7 @@ export const asRecord = (value: unknown): Fields =>
 export const json = (value: unknown): Json => JSON.parse(JSON.stringify(value));
 const findSchema = z.strictObject({ name: z.string().min(1), role: z.string().optional(), exact: z.boolean().optional(),
   nth: z.int().optional(), within: z.strictObject({ link: z.string().min(1).max(200) }).optional() });
-const navActions = new Set(['click', 'press', 'upload', 'choose', 'check', 'select', 'download']);
+const navActions = new Set(['click', 'press', 'upload', 'choose', 'check', 'select', 'download', 'eval', 'mouse']);
 export const couldChangeData = (steps: Recipe['steps']) => steps.some(step =>
   navActions.has(step.do) || step.do === 'drag' || step.do === 'fill' || step.dialog !== undefined);
 const transient = /^(?:(?:NO_EXTENSION_CONNECTED|EXTENSION_DISCONNECTED|TAB_DISCONNECTED|RUN_DEADLINE|WAIT_TIMEOUT|HTTP_5XX)(?:$|:)|net::ERR_[A-Z_]+)/;
@@ -91,6 +91,8 @@ async function play(options: Options): Promise<Playback> {
   const { recipes, recipe, call, space, snapshot, signal } = options;
   const { url, origin, steps, expect, secrets: boundSecrets } = options.materialized;
   const secrets = secretForms(boundSecrets);
+  // A form that sends its password in the address leaves it in the tab, where later replies would show it.
+  for (const secret of secrets) if (secret.length >= 6) registerSessionSecret(secret);
   const canChangeData = couldChangeData(steps);
   let tabId = options.tabId;
   const finish = (result: Playback): Playback => {
@@ -110,7 +112,7 @@ async function play(options: Options): Promise<Playback> {
     if (wait) await delay(wait, undefined, { signal }).catch(() => undefined);
     if (signal?.aborted) return finish({ ok: false, error: 'CANCELLED', attempts: index });
     const attempts = index + 1;
-    const openArgs = { url, space, reuseExactUrl: !options.batch && index === 0,
+    const openArgs = { url, space, reuseExactUrl: !options.batch && index === 0, ...(!options.batch && index === 0 && { fresh: true }),
       ...(options.daemon && { __daemon: { ...options.daemon, ...(options.materialized.privateUrl && { privateUrl: true }) } }) };
     let opened = await call('tabs.open', json({ ...openArgs, ...(tabId !== undefined && { tabId }) }));
     if (!opened.ok && tabId !== undefined && /^(?:TAB_NOT_FOUND|TAB_NOT_IN_AGENT_SPACE|TAB_NOT_AUTHORIZED|STALE_REF)\b/.test(opened.error)) {
@@ -130,7 +132,7 @@ async function play(options: Options): Promise<Playback> {
     tabId = id;
     if (signal?.aborted) return finish({ ok: false, error: 'CANCELLED', attempts });
     if (canChangeData) options.beforeDispatch?.();
-    const run = await call('tab.run', json({ tabId, steps, expectedOrigin: origin, snapshot,
+    const run = await call('tab.run', json({ tabId, steps: steps.map(step => step.do === 'wait' && step.idle ? { ...step, __daemon: true } : step), expectedOrigin: origin, snapshot,
       __daemon: { recipe: true, folder: recipe.id, ...options.daemon } }), 118_000);
     const contents = run.ok ? asRecord(run.result) : {};
     if (options.daemon?.probe === true && contents.probe === 'stopped_before_delicate')

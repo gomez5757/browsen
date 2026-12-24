@@ -36,3 +36,15 @@ it('sends one complete operation with its helpers, arguments and receiver', asyn
   expect(runInNewContext(`(${last}).call({title:"example"}, 25)`)).toBe('example');
   await expect(pageScript(17)).rejects.toThrow('PAGE_SCRIPT_MISSING');
 });
+
+it('reads what a field holds, but not a password or a card', async () => {
+  const { readText } = await import('../src/page/steps.js');
+  const field = (values: object) => ({ tagName: 'INPUT', type: 'text', name: '', id: '', autocomplete: '', placeholder: '', labels: [], getAttribute: () => null, innerText: '', textContent: '', ...values });
+  const read = (values: object) => readText.call(field(values) as never);
+  expect(read({ value: 'Ana', name: 'nombre' })).toBe('Ana');
+  expect(read({ value: 'hunter2', type: 'password' })).toBe('[REDACTED]');
+  expect(read({ value: 'hunter2', labels: [{ textContent: 'Clave de acceso' }] })).toBe('[REDACTED]');
+  expect(read({ value: '4111', autocomplete: 'cc-number' })).toBe('[REDACTED]');
+  expect(read({ tagName: 'SELECT', selectedOptions: [{ text: 'España' }] })).toBe('España');
+  expect(read({ tagName: 'P', innerText: 'Hola' })).toBe('Hola');
+});

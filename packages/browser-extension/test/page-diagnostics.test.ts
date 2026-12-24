@@ -34,13 +34,13 @@ function setUp(options: {
   });
   vi.stubGlobal('chrome', { debugger: { sendCommand, onEvent: { addListener, removeListener } } });
   const session: TabSession = {
-    tabId: root.tabId, root, children: new Map(), target: () => root, inflight: new Map(), networkTracked: false, loading: false,
+    tabId: root.tabId, root, children: new Map(), target: () => root, reqs: new Map(), netOn: false, loading: false,
     ...(options.signal ? { signal: options.signal } : {}),
     check() {
       if (options.signal?.aborted) throw new Error('CANCELLED');
-      if (session.remaining() === 0) throw new Error('RUN_DEADLINE');
+      if (session.left() === 0) throw new Error('RUN_DEADLINE');
     },
-    remaining: () => Math.max(0, (options.deadline ?? Infinity) - Date.now()),
+    left: () => Math.max(0, (options.deadline ?? Infinity) - Date.now()),
   };
   const expectCleanup = () => {
     expect(listeners.size).toBe(0);
@@ -282,9 +282,9 @@ it('cleans up if the deadline expires during CDP setup', async () => {
 });
 
 it.each([
-  { attachedExternally: true, networkTracked: false },
-  { attachedExternally: false, networkTracked: true },
-])('preserves domains in use with attachedExternally=$attachedExternally and networkTracked=$networkTracked', async flags => {
+  { attachedExternally: true, netOn: false },
+  { attachedExternally: false, netOn: true },
+])('preserves domains in use with attachedExternally=$attachedExternally and netOn=$netOn', async flags => {
   const { session, sendCommand } = setUp();
   Object.assign(session, flags);
   await readPageDiagnostics(session, { listenMs: 0 });

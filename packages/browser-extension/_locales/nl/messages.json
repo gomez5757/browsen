@@ -1,9 +1,9 @@
 {
   "permissionSite24h": {
-    "message": "Op deze site 24 uur toestaan"
+    "message": "Op deze site 24 uur alles toestaan, ook betalingen"
   },
   "permissionSiteAlways": {
-    "message": "Op deze site altijd toestaan"
+    "message": "Op deze site altijd alles toestaan, ook betalingen"
   },
   "permissionSites": {
     "message": "Sites met toestemming"
@@ -121,6 +121,15 @@
   "permissionAction_check": {
     "message": "een selectievakje wijzigen"
   },
+  "permissionAction_type": {
+    "message": "typen"
+  },
+  "permissionAction_mouse": {
+    "message": "de muis gebruiken"
+  },
+  "setShortcut": {
+    "message": "Sneltoets instellen"
+  },
   "permissionAction_press": {
     "message": "een toets indrukken"
   },
@@ -129,6 +138,9 @@
   },
   "permissionAction_upload": {
     "message": "een bestand uploaden"
+  },
+  "permissionAction_uploads": {
+    "message": "meerdere bestanden uploaden"
   },
   "permissionAction_download": {
     "message": "downloaden"
@@ -194,7 +206,7 @@
     "message": "Na"
   },
   "logUnavailable": {
-    "message": "Het logboek kon niet worden geopend."
+    "message": "Het logboek kon niet worden geopend. Controleer in het Browsen-menu of het verbonden is en vernieuw."
   },
   "languageTag": {
     "message": "nl"
@@ -202,14 +214,17 @@
   "cmdPanicStop": {
     "message": "Nu stoppen"
   },
+  "statusWaiting": {
+    "message": "De agent wacht op je antwoord"
+  },
+  "statusOwn": {
+    "message": "De agent gebruikt dit tabblad"
+  },
   "statusIdle": {
     "message": "Geen sessie in dit tabblad"
   },
   "statusDisconnected": {
     "message": "Browsen is niet verbonden"
-  },
-  "shortcutUnassigned": {
-    "message": "Geen sneltoets ingesteld"
   },
   "statusUnavailable": {
     "message": "Status kon niet worden gecontroleerd"
@@ -321,15 +336,158 @@
     "message": "een opgeslagen sessie herstellen"
   },
   "viewerAccessLabel": {
-    "message": "Live viewer"
+    "message": "Liveweergave"
   },
   "viewerAccess_off": {
-    "message": "Off"
+    "message": "Uit"
   },
   "viewerAccess_agent": {
-    "message": "Agent tabs only"
+    "message": "Alleen tabbladen van de agent"
   },
   "viewerAccess_all": {
-    "message": "All tabs"
+    "message": "Alle tabbladen"
+  },
+  "statusShared": {
+    "message": "Dit tabblad wordt gedeeld met de agent"
+  },
+  "statusActive": {
+    "message": "Verbonden · werkt op de achtergrond"
+  },
+  "shareTab": {
+    "message": "Dit tabblad delen met de agent"
+  },
+  "unshareTab": {
+    "message": "Dit tabblad niet meer delen"
+  },
+  "permissionNoAskWarning": {
+    "message": "Let op. De agent kan handelen zonder het je te vragen."
+  },
+  "logFailed": {
+    "message": "Niet voltooid"
+  },
+  "logDenied": {
+    "message": "Toestemming geweigerd"
+  },
+  "pairTitle": {
+    "message": "Pair this profile with Browsen"
+  },
+  "pairChallenge": {
+    "message": "Code from browsen setup"
+  },
+  "pairConfirm": {
+    "message": "Confirm and show local code"
+  },
+  "pairInvalid": {
+    "message": "That code is not valid. Copy the whole code shown in the terminal."
+  },
+  "updatePending": {
+    "message": "Browsen is bijgewerkt. Laad het opnieuw op de extensiepagina om de nieuwe versie te gebruiken."
+  },
+  "logTimeout": {
+    "message": "Tijd verstreken"
+  },
+  "logStopped": {
+    "message": "Gestopt"
+  },
+  "logDialog": {
+    "message": "De pagina toonde een melding"
+  },
+  "logNotFound": {
+    "message": "Element niet gevonden"
+  },
+  "logRange": {
+    "message": "Alleen de laatste 90 dagen worden bewaard."
+  },
+  "logMissed": {
+    "message": "Niet uitgevoerd: Browsen draaide niet op het geplande tijdstip"
+  },
+  "logDisconnected": {
+    "message": "Browser niet verbonden"
+  },
+  "logTabCut": {
+    "message": "De besturing van het tabblad is vanuit de browser gestopt"
+  },
+  "logNotOwned": {
+    "message": "Het tabblad was niet meer van de agent"
+  },
+  "permissionSiteUntil": {
+    "message": "tot $one$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "goToTab": {
+    "message": "Naar het tabblad"
+  },
+  "permissionHelpRead": {
+    "message": "Leest de tabbladen die je deelt. Opent en wijzigt niets."
+  },
+  "permissionHelpAll": {
+    "message": "Vraagt het vóór elke wijziging op een pagina."
+  },
+  "permissionHelpSites": {
+    "message": "Op sites met toestemming vraagt hij alleen vóór definitief verwijderen en het wijzigen van toegang."
+  },
+  "permissionHelp": {
+    "message": "Vraagt het vóór verzenden, betalen, verwijderen of publiceren."
+  },
+  "viewerHelp": {
+    "message": "Laat je de tabbladen van de agent bekijken en bedienen vanuit een andere app."
+  },
+  "viewerHelpAll": {
+    "message": "Laat je al je tabbladen bekijken en bedienen vanuit een andere app, niet alleen die van de agent."
+  },
+  "pairHelp": {
+    "message": "Plak de code die browsen setup in de terminal toont. Dit hoeft maar één keer."
+  },
+  "disconnectedHelp": {
+    "message": "Open je agent-app, zoals Claude of Codex, en gebruik Browsen daar."
+  },
+  "pairNext": {
+    "message": "Ga terug naar de terminal en herhaal de opdracht browsen setup met toevoeging van: --resume --code"
+  },
+  "statusTaken": {
+    "message": "De agent gebruikt dit tabblad niet meer. Deel het om het terug te geven."
+  },
+  "logSearch": {
+    "message": "Zoek op site of actie"
+  },
+  "logOlder": {
+    "message": "Eerdere tonen"
+  },
+  "logFilterAll": {
+    "message": "Alles"
+  },
+  "logFilterDelicate": {
+    "message": "Gevoelig"
+  },
+  "logFilterFailed": {
+    "message": "Mislukt"
+  },
+  "logNoMatch": {
+    "message": "Niets gevonden voor deze zoekopdracht."
+  },
+  "logByYou": {
+    "message": "Jij stond het toe"
+  },
+  "logBySite": {
+    "message": "Door de toestemming van de site"
+  },
+  "logByLevel": {
+    "message": "Zonder te vragen, door je niveau"
+  },
+  "logBySchedule": {
+    "message": "Geplande taak die je goedkeurde"
+  },
+  "moreSettings": {
+    "message": "Meer instellingen"
+  },
+  "copy": {
+    "message": "Kopiëren"
+  },
+  "copied": {
+    "message": "Gekopieerd."
   }
 }

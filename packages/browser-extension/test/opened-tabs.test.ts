@@ -1,8 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { TabSession } from '../src/mv3/cdp-session.js';
-import { trackOpenedTabs, watchOpenedTabs } from '../src/mv3/opened-tabs.js';
-import { runSteps } from '../src/mv3/run-steps.js';
-import { isOwnedAgentTab, listOwnedTabIds, listSpaces, releaseSpaces } from '../src/mv3/spaces.js';
 
 function event<T>() {
   const listeners: ((value: T) => void)[] = [];
@@ -12,11 +9,12 @@ function event<T>() {
   };
 }
 
-function setUp(savedActive?: number) {
-  type Tab = { id: number; windowId: number; groupId: number; active?: boolean; openerTabId?: number; pendingUrl?: string };
+async function setUp(savedActive?: number) {
+  vi.resetModules();
+  type Tab = { id: number; windowId: number; groupId: number; active?: boolean; openerTabId?: number; pendingUrl?: string; lastAccessed?: number };
   const tabById = new Map<number, Tab>([
     [1, { id: 1, windowId: 10, groupId: 30 }],
-    [2, { id: 2, windowId: 10, groupId: -1, active: true }],
+    [2, { id: 2, windowId: 10, groupId: -1, active: true, lastAccessed: 2 }],
     [3, { id: 3, windowId: 11, groupId: -1, active: true }],
   ]);
   const state: Record<string, unknown> = {
@@ -41,6 +39,7 @@ function setUp(savedActive?: number) {
       for (const id of tabIds) tabById.get(id)!.groupId = groupId;
       return groupId;
     }),
+    move: vi.fn(async (id: number, { windowId }: { windowId: number }) => { Object.assign(tabById.get(id)!, { windowId, active: false }); }),
     update: vi.fn(async (id: number, patch: { active: boolean }) => { if (patch.active) activate(id); }),
     ungroup: vi.fn(async (ids: number[]) => { for (const id of ids) tabById.get(id)!.groupId = -1; }),
   };
@@ -54,29 +53,39 @@ function setUp(savedActive?: number) {
     tabGroups: { query: vi.fn(async () => [{ id: 30, title: 'Browsen · informe', windowId: 10 }]) },
     storage: { session },
   });
+  const { enforceOwnership, ownership, register } = await import('../src/mv3/ownership.js');
+  const { clickedAt, reopened, trackOpenedTabs, watchOpenedTabs } = await import('../src/mv3/opened-tabs.js');
+  const { isOwnedAgentTab, listOwnedTabIds, listSpaces, releaseSpaces } = await import('../src/mv3/spaces.js');
+  enforceOwnership(vi.fn());
+  function registerParent() {
+    register(1, 10, 'owner', 'informe');
+    ownership(1)!.groupId = 30;
+  }
   watchOpenedTabs();
-  return { tabById, activate, tabs, windows, state, navigation };
+  return { tabById, activate, tabs, windows, navigation, registerParent, trackOpenedTabs, clickedAt, reopened,
+    isOwnedAgentTab, listOwnedTabIds, listSpaces, releaseSpaces };
 }
 
 afterEach(() => vi.unstubAllGlobals());
 
-it('adopts a navigation target with no opener and restores its own window selection after worker wake', async () => {
-  const { tabById, activate, tabs, windows, navigation } = setUp(2);
+it('does not adopt a navigation target or restore a saved selection after worker wake', async () => {
+  const { tabById, activate, tabs, windows, navigation, trackOpenedTabs, isOwnedAgentTab } = await setUp(2);
   const run = trackOpenedTabs(1);
   tabById.set(4, { id: 4, windowId: 10, groupId: -1 });
   activate(4);
   navigation.emit({ tabId: 4, sourceTabId: 1, url: 'https://app.test/new' });
 
-  expect(await run.finish()).toEqual([{ id: 4, url: 'https://app.test/new' }]);
-  expect(tabs.update).toHaveBeenCalledExactlyOnceWith(2, { active: true });
-  expect(tabs.group).toHaveBeenCalledExactlyOnceWith({ tabIds: [4], groupId: 30 });
+  expect(await run.finish()).toEqual([]);
+  expect(tabs.update).not.toHaveBeenCalled();
+  expect(tabs.group).not.toHaveBeenCalled();
+  expect(tabById.get(4)?.active).toBe(true);
   expect(windows.update).not.toHaveBeenCalled();
   expect(tabById.get(3)?.active).toBe(true);
-  expect(await isOwnedAgentTab(4)).toBe(true);
+  expect(await isOwnedAgentTab(4)).toBe(false);
 });
 
-it('uses the opener fallback, leaves background tabs inactive and ignores an unowned opener', async () => {
-  const { tabById, tabs } = setUp();
+it('rejects opener-only claims from a persisted tab and a personal tab', async () => {
+  const { tabById, tabs, trackOpenedTabs, isOwnedAgentTab } = await setUp();
   const ownRun = trackOpenedTabs(1);
   const userRun = trackOpenedTabs(2);
   const child = { id: 4, windowId: 10, groupId: -1, openerTabId: 1, pendingUrl: 'https://app.test/fallback' };
@@ -86,53 +95,96 @@ it('uses the opener fallback, leaves background tabs inactive and ignores an uno
     tabs.onCreated.emit(tab);
   }
 
-  expect(await ownRun.finish()).toEqual([{ id: 4, url: child.pendingUrl }]);
+  expect(await ownRun.finish()).toEqual([]);
+  expect(await isOwnedAgentTab(4)).toBe(false);
   expect(await userRun.finish()).toEqual([]);
   expect(await isOwnedAgentTab(5)).toBe(false);
   expect(tabs.update).not.toHaveBeenCalled();
-  expect(tabs.group).toHaveBeenCalledTimes(1);
+  expect(tabs.group).not.toHaveBeenCalled();
 });
 
 it('does not restore an older selection when the user has since selected another tab', async () => {
-  const { tabById, activate, tabs, navigation } = setUp(2);
+  const { tabById, activate, tabs, navigation, registerParent, trackOpenedTabs } = await setUp(2);
+  registerParent();
   const run = trackOpenedTabs(1);
   tabById.set(4, { id: 4, windowId: 10, groupId: -1 });
   activate(4);
   navigation.emit({ tabId: 4, sourceTabId: 1, url: 'https://app.test/new' });
   activate(1);
 
-  expect(await run.finish()).toHaveLength(1);
+  expect(await run.finish()).toEqual([]);
+  expect(tabById.get(1)?.active).toBe(true);
   expect(tabs.update).not.toHaveBeenCalled();
 });
 
-it('keeps a popup owned in the space without grouping or activating it and releases it with the space', async () => {
-  const { tabById, tabs, windows, navigation } = setUp();
+it('brings a popup opened by a live action into the space, behind the tab the user has', async () => {
+  const { tabById, tabs, windows, navigation, registerParent, trackOpenedTabs,
+    isOwnedAgentTab, listOwnedTabIds, listSpaces, releaseSpaces } = await setUp();
+  registerParent();
   const run = trackOpenedTabs(1);
-  tabById.set(4, { id: 4, windowId: 12, groupId: -1, active: true });
+  const popup = { id: 4, windowId: 12, groupId: -1, active: true, openerTabId: 1 };
+  tabById.set(4, popup);
+  tabs.onCreated.emit(popup);
   navigation.emit({ tabId: 4, sourceTabId: 1, url: 'https://app.test/popup' });
 
-  expect(await run.finish()).toHaveLength(1);
+  expect(await run.finish()).toMatchObject([{ id: 4 }]);
   expect(await isOwnedAgentTab(4)).toBe(true);
   expect(await listOwnedTabIds()).toEqual([1, 4]);
   expect(await listSpaces()).toMatchObject([{ space: 'informe', tabs: [{ id: 1 }, { id: 4 }] }]);
-  expect(tabs.group).not.toHaveBeenCalled();
-  expect(tabs.update).not.toHaveBeenCalled();
+  expect(tabs.move).toHaveBeenCalledExactlyOnceWith(4, { windowId: 10, index: -1 });
+  // Moved windows are only drawn again after being in front once; the user's tab returns at once.
+  expect(tabs.update.mock.calls).toEqual([[4, { active: true }], [2, { active: true }]]);
+  expect(tabById.get(2)?.active).toBe(true);
   expect(windows.update).not.toHaveBeenCalled();
 
-  await releaseSpaces(30);
+  await releaseSpaces(30, true);
   expect(await isOwnedAgentTab(4)).toBe(false);
   expect(tabById.has(4)).toBe(true);
-  expect(tabs.ungroup).toHaveBeenCalledExactlyOnceWith([1]);
+  expect(tabs.ungroup).toHaveBeenCalledExactlyOnceWith([1, 4]);
 });
 
-it('includes each adopted tab once in the current run result with credentials and sensitive URL parameters redacted', async () => {
-  const { tabById, tabs, navigation } = setUp();
+it('gives the user their tab back when a live action opens one in front', async () => {
+  const { tabById, activate, tabs, registerParent, trackOpenedTabs, isOwnedAgentTab } = await setUp();
+  registerParent();
+  const run = trackOpenedTabs(1);
+  const opened = { id: 4, windowId: 10, groupId: -1, active: true, openerTabId: 1 };
+  tabById.set(4, opened);
+  activate(4);
+  tabs.onCreated.emit({ ...opened, active: true });
+
+  expect(await run.finish()).toMatchObject([{ id: 4 }]);
+  expect(tabById.get(2)?.active).toBe(true);
+  expect(tabById.get(4)?.groupId).toBe(30);
+  expect(await isOwnedAgentTab(4)).toBe(true);
+});
+
+it('takes in a target=_blank link, whose opener Chrome reports as the tab of the user', async () => {
+  const { tabById, activate, tabs, navigation, registerParent, trackOpenedTabs, isOwnedAgentTab } = await setUp();
+  registerParent();
+  const run = trackOpenedTabs(1);
+  // Chrome counts the agent's own tab as the last one used.
+  Object.assign(tabById.get(1)!, { lastAccessed: 9 });
+  const opened = { id: 4, windowId: 10, groupId: 30, active: true, openerTabId: 2 };
+  tabById.set(4, opened);
+  activate(4);
+  tabs.onCreated.emit({ ...opened, active: true });
+  navigation.emit({ tabId: 4, sourceTabId: 1, url: 'https://app.test/new' });
+
+  expect(await run.finish()).toMatchObject([{ id: 4 }]);
+  expect(tabById.get(2)?.active).toBe(true);
+  expect(await isOwnedAgentTab(4)).toBe(true);
+});
+
+it('includes each fresh inactive child of a live action once in the current run result with credentials and sensitive URL parameters redacted', async () => {
+  const { tabById, tabs, navigation, registerParent, listOwnedTabIds } = await setUp();
+  registerParent();
+  const { runSteps } = await import('../src/mv3/run-steps.js');
   const tab: TabSession = {
     tabId: 1, root: { tabId: 1 }, target: () => ({ tabId: 1 }), children: new Map(),
-    check() {}, remaining: () => Infinity, inflight: new Map(), networkTracked: false, loading: false,
+    check() {}, left: () => Infinity, reqs: new Map(), netOn: false, loading: false,
   };
   const args = { steps: [{ do: 'wait', ms: 1 }], snapshot: false };
-  const child = { id: 4, windowId: 10, groupId: -1, openerTabId: 2, pendingUrl: 'about:blank' };
+  const child = { id: 4, windowId: 10, groupId: -1, openerTabId: 1, active: false, pendingUrl: 'https://user:password@app.test/new?token=secret&page=2' };
   tabById.set(4, child);
   const result = runSteps(tab, args);
   tabs.onCreated.emit(child);
@@ -142,42 +194,74 @@ it('includes each adopted tab once in the current run result with credentials an
     ok: true, newTabs: [{ id: 4, url: 'https://app.test/new?token=REDACTED&page=2' }],
   });
   expect(tabs.group).toHaveBeenCalledTimes(1);
+  expect(await listOwnedTabIds('owner')).toEqual([1, 4]);
+  expect(await listOwnedTabIds('another')).toEqual([]);
+  expect(tabs.update).not.toHaveBeenCalled();
   expect(await runSteps(tab, args)).not.toHaveProperty('newTabs');
 });
 
 it('leaves a tab the user opens from an agent tab alone: no adoption, no focus change', async () => {
-  // Earlier tests ran steps on tab 1: move past their grace.
-  vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(Date.now() + 60_000);
-  const { tabById, activate, tabs, navigation } = setUp(1);
+  const { tabById, activate, tabs, navigation, registerParent, isOwnedAgentTab } = await setUp(1);
+  registerParent();
   tabById.set(4, { id: 4, windowId: 10, groupId: -1 });
   activate(4);
   navigation.emit({ tabId: 4, sourceTabId: 1, url: 'https://app.test/user' });
-  await new Promise(resolve => setTimeout(resolve, 20));
-  vi.useRealTimers();
+  tabs.onCreated.emit({ ...tabById.get(4)!, openerTabId: 1 });
   expect(tabs.get).not.toHaveBeenCalledWith(4);
   expect(await isOwnedAgentTab(4)).toBe(false);
   expect(tabs.update).not.toHaveBeenCalled();
   expect(tabById.get(4)?.active).toBe(true);
 });
 
-it('adopts a tab the page opens shortly after the run, but not once the grace has passed', async () => {
-  vi.useFakeTimers({ toFake: ['Date'] });
-  try {
-    const { tabById, tabs } = setUp();
-    trackOpenedTabs(1).stop();
-    vi.advanceTimersByTime(9000);
-    const late = { id: 4, windowId: 10, groupId: -1, openerTabId: 1, pendingUrl: 'https://app.test/late' };
-    tabById.set(4, late);
-    tabs.onCreated.emit(late);
-    await vi.waitFor(async () => expect(await isOwnedAgentTab(4)).toBe(true));
-    vi.advanceTimersByTime(2000);
-    const after = { id: 5, windowId: 10, groupId: -1, openerTabId: 1, pendingUrl: 'https://app.test/after' };
-    tabById.set(5, after);
-    tabs.onCreated.emit(after);
-    await new Promise(resolve => setTimeout(resolve, 20));
-    expect(await isOwnedAgentTab(5)).toBe(false);
-  } finally {
-    vi.useRealTimers();
-  }
+// The page may open its window seconds after the click. Left alone it stays in front of the user and nobody can close it (tester, 2026-12-23).
+// A tab the user opens is never taken: looking at the agent's tab already makes it theirs.
+it('takes a window the page opens up to ten seconds after the action, and none later', async () => {
+  vi.useFakeTimers();
+  const { tabById, tabs, registerParent, trackOpenedTabs, isOwnedAgentTab } = await setUp();
+  registerParent();
+  trackOpenedTabs(1).stop();
+  const soon = { id: 5, windowId: 10, groupId: -1, openerTabId: 1, pendingUrl: 'https://app.test/soon' };
+  tabById.set(5, soon);
+  await vi.advanceTimersByTimeAsync(9000);
+  tabs.onCreated.emit(soon);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(await isOwnedAgentTab(5)).toBe(true);
+  await vi.advanceTimersByTimeAsync(1000);
+  for (const mock of [tabs.get, tabs.group, tabs.update]) mock.mockClear();
+  const late = { id: 4, windowId: 10, groupId: -1, openerTabId: 1, pendingUrl: 'https://app.test/late' };
+  tabById.set(4, late);
+  tabs.onCreated.emit(late);
+  expect(await isOwnedAgentTab(4)).toBe(false);
+  expect(tabs.group).not.toHaveBeenCalled();
+  expect(tabs.update).not.toHaveBeenCalled();
+});
+
+it('puts what a shared tab opens behind the tab of the user, without taking it', async () => {
+  const { tabById, tabs, trackOpenedTabs, isOwnedAgentTab } = await setUp();
+  const { shareTab, unshareTab } = await import('../src/mv3/ownership.js');
+  shareTab(2, 'https://app.test');
+  const run = trackOpenedTabs(2);
+  const opened = { id: 4, windowId: 10, groupId: -1, active: true, openerTabId: 2 };
+  for (const tab of tabById.values()) if (tab.windowId === 10) tab.active = false;
+  tabById.set(4, opened);
+  tabs.onCreated.emit(opened);
+  await vi.waitFor(() => expect(tabById.get(2)?.active).toBe(true));
+  expect(await run.finish()).toEqual([]);
+  expect(await isOwnedAgentTab(4)).toBe(false);
+  unshareTab(2);
+});
+
+it('tells a page putting back its window in front from the user picking that tab', async () => {
+  const { tabById, tabs, registerParent, trackOpenedTabs, clickedAt, reopened } = await setUp();
+  registerParent();
+  const run = trackOpenedTabs(1), child = { id: 4, windowId: 10, groupId: -1, openerTabId: 1 };
+  tabById.set(4, child);
+  tabs.onCreated.emit(child);
+  await run.finish();
+  expect(reopened(4)).toBe(false);
+  clickedAt[1] = Date.now();
+  // One click explains one jump: a second one is the user insisting.
+  expect([reopened(2), reopened(4), reopened(4)]).toEqual([false, true, false]);
+  clickedAt[1] = Date.now() - 2001;
+  expect(reopened(4)).toBe(false);
 });

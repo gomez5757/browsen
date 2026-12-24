@@ -24,6 +24,19 @@ describe('NetworkStore', () => {
     expect(store.add(Array(1001).fill(request)).total).toBe(0);
   });
 
+  it('only retains allowed metadata from diagnostic rows without a URL', () => {
+    const store = new NetworkStore();
+    const diagnostic = {
+      method: 'GET', url: '', requestId: 0, targetSessionId: 0, hop: 0, failed: false, incomplete: true,
+      protocol: 'https://private.test/', body: 'private', error: 'private', headers: { 'X-Note': 'private' },
+      timings: { totalMs: 99 },
+    };
+    const { networkId, total } = store.add([diagnostic, { ...diagnostic, requestId: 'private' }, { ...request, url: '' }]);
+    expect(total).toBe(1);
+    expect(store.get(networkId, 'r1')).toEqual({ id: 'r1', method: 'GET', url: '', responseHeaders: {} });
+    expect(store.waterfall(networkId).requests).toMatchObject([{ protocol: null, totalMs: null, incomplete: true }]);
+  });
+
   it('redacts response headers, URLs, JSON keys and strings, and plain text', () => {
     const store = new NetworkStore();
     const { networkId } = store.add([
@@ -90,6 +103,8 @@ describe('NetworkStore', () => {
     expect(store.get(networkId, 'r1', 42)).toMatchObject({ body: body.slice(0, 500), truncated: true });
     expect(store.get(networkId, 'r1', 300_000)).toMatchObject({ body: body.slice(0, 200_000), truncated: true });
     expect(store.get(networkId, 'r2')).not.toHaveProperty('truncated');
+    expect(store.get(networkId, 'r1', 200_000, undefined, 200_000)).toMatchObject({ body: 'a'.repeat(20_000) });
+    expect(store.get(networkId, 'r1', 500, undefined, 1000)).toMatchObject({ truncated: true, next: 1500 });
   });
 
   it('evicts the oldest capture by count even when it was recently accessed', () => {
@@ -156,7 +171,7 @@ describe('NetworkStore', () => {
           cookies: [], content: { size: 5, mimeType: 'text/plain', text: 'hello' },
           redirectURL: '', headersSize: -1, bodySize: -1,
         },
-        cache: {}, timings: { send: 0, wait: 50, receive: 0 },
+        cache: {}, timings: { send: null, wait: null, receive: null },
       });
       expect(log.entries[1].response.content).not.toHaveProperty('text');
       expect(log.entries[1].startedDateTime).toBe('2026-12-17T09:10:11.000Z');
@@ -173,4 +188,17 @@ describe('NetworkStore', () => {
       await rm(folder, { recursive: true, force: true });
     }
   });
+});
+
+// Found by the tester on 2026-12-24: a whole body kept the keys that every other reply hides.
+it('hides every secret key in a whole body and keeps the words that only look like one', () => {
+  const store = new NetworkStore();
+  const secret = { pass: 'Gato#1234x', passw: 'Kiwi8842ab', userPass: 'Sandia-77!x', user_pass: 'Uva!5521qq', codigo_sms: '551234', secreto: 'MiSecreto99', recoveryKey: 'A1B2-C3D4', 'Recovery key': 'Z9Y8', passcode: 4821 };
+  const plain = { compass: 'norte', passengers: 3, bypass: true, pass: true };
+  const body = (value: object, indent?: number) => {
+    const { networkId } = store.add([{ method: 'GET', url: 'https://example.test/a', status: 200, mime: 'application/json', body: JSON.stringify(value, null, indent) }]);
+    return JSON.parse(store.get(networkId, 'r1').body!) as object;
+  };
+  for (const indent of [undefined, 2]) expect(new Set(Object.values(body(secret, indent)))).toEqual(new Set(['[REDACTED]']));
+  expect(body(plain)).toEqual(plain);
 });

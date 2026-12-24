@@ -12,11 +12,13 @@ async function readArguments(file?: string): Promise<unknown> {
 }
 
 export async function main(args: string[]): Promise<void> {
-  const [name, file] = args;
-  if (!name || args.length > 2) throw new Error('Uso: browsen run <herramienta-de-lectura> [argumentos.json]');
-  const mode = 'strict_read';
+  const interactive = args.includes('--interactive');
+  const positional = args.filter(arg => arg !== '--interactive');
+  const [name, file] = positional;
+  if (!name || positional.length > 2) throw new Error('Uso: browsen run <herramienta> [argumentos.json] [--interactive]');
+  const mode = interactive ? 'interactive' : 'strict_read';
   const tool = findTool(mode, name);
-  if (!tool) throw new Error('Herramienta de lectura desconocida. Consulta tools/list en Browsen MCP.');
+  if (!tool) throw new Error('Herramienta desconocida o requiere --interactive. Consulta tools/list en Browsen MCP.');
   const parsed = tool.spec[1].safeParse(await readArguments(file));
   if (!parsed.success) throw new Error('Argumentos inválidos para la herramienta.');
   const { browser, ...rest } = 'browser' in parsed.data ? parsed.data : { ...parsed.data, browser: undefined };
@@ -39,6 +41,8 @@ export async function exec(args: string[]): Promise<void> {
   const positional = args.filter(arg => arg !== '--interactive' && !arg.startsWith('--browser='));
   const [action, file] = positional;
   if (!action || positional.length > 2) throw new Error('Uso: browsen exec <acción> [argumentos.json] [--interactive] [--browser=chrome|brave|edge]');
+  if (!interactive && (action === 'tab.eval' || action === 'tab.run'))
+    throw new Error('Usa --interactive. Eval requiere permisos no_ask.');
   const input = await readArguments(file);
   if (typeof input !== 'object' || input === null || Array.isArray(input)) {
     throw new Error('Los argumentos deben ser un objeto JSON.');

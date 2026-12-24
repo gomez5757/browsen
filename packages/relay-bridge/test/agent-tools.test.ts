@@ -47,6 +47,15 @@ it('stores extracted data rows, then queries, pages and reconciles them in the d
   expect(call).toHaveBeenCalledTimes(2);
 });
 
+it('extracts the only table of the page without asking which one', async () => {
+  const listing = (count: number) => ({ ok: true as const, result: { tables: Array.from({ length: count }, (_, index) => ({ index: index + 2, frameUrl: 'https://a.test/', caption: '', headers: ['Id', 'Kg'], rowCount: 1 })), truncated: false } });
+  const one = vi.fn<CallExtension>().mockResolvedValueOnce(listing(1)).mockResolvedValueOnce(table([['A', '10']]));
+  expect(await runAgentTool(await context(), 'browsen_extract_table', { tabId: 7 }, one)).toMatchObject({ ok: true, result: { rowCount: 1 } });
+  expect(one.mock.calls[1]![1]).toMatchObject({ tabId: 7, index: 2 });
+  const two = vi.fn<CallExtension>().mockResolvedValueOnce(listing(2));
+  expect(await runAgentTool(await context(), 'browsen_extract_table', { tabId: 7 }, two)).toMatchObject({ ok: true, result: { tables: [{}, {}] } });
+});
+
 it('preserves the virtualized flag when extracting a table', async () => {
   const ctx = await context();
   const call = vi.fn<CallExtension>().mockResolvedValue(table([['A', '10']], true));
@@ -93,7 +102,7 @@ it('lists recipes without the extension and runs one in the agent space with sec
     steps: [{ do: 'fill', find: { name: 'Clave' }, value: '{{clave}}' }],
   });
   const run = await runAgentTool(ctx, 'browsen_recipe_run', { recipeId: 'entrar', values: { clave: 's3creto' } }, call);
-  expect(call.mock.calls[0]).toEqual(['tabs.open', { url: 'https://portal.test/login', space: 'agente', reuseExactUrl: true }]);
+  expect(call.mock.calls[0]).toEqual(['tabs.open', { url: 'https://portal.test/login', space: 'agente', reuseExactUrl: true, fresh: true }]);
   expect(call.mock.calls[1]![1]).toMatchObject({ tabId: 21, expectedOrigin: 'https://portal.test', steps: [{ do: 'fill', value: 's3creto' }] });
   expect(JSON.stringify(run)).not.toContain('s3creto');
 });
@@ -126,6 +135,7 @@ it('saves a recorded task with semantic targets and supplies replay values only 
       { do: 'check', find: find('checkbox', 'PIN'), secret: true },
       { do: 'check', find: find('radio', 'Activo'), secret: false, checked: true },
       { do: 'click', find: find('button', 'Enviar') },
+      { do: 'wait', load: true },
       { do: 'goto', url: 'https://portal.test/fin' },
     ],
   };
@@ -139,7 +149,7 @@ it('saves a recorded task with semantic targets and supplies replay values only 
     recipeId: 'capture', parameters: ['numero', 'clave', 'numero_2', 'pin'], secretParams: ['clave', 'pin'],
     steps: [
       { do: 'fill', value: '{{numero}}' }, { do: 'fill', value: '{{clave}}' }, { do: 'select', value: '{{numero_2}}' },
-      { do: 'check', checked: '{{pin}}' }, { do: 'check', checked: true }, { do: 'click' }, { do: 'goto' },
+      { do: 'check', checked: '{{pin}}' }, { do: 'check', checked: true }, { do: 'click' }, { do: 'wait', load: true }, { do: 'goto' },
     ],
   } });
   const savedPath = join(dirname(ctx.uploadDir), 'recipes', 'capture.json');
@@ -152,6 +162,9 @@ it('saves a recorded task with semantic targets and supplies replay values only 
   await expect(runAgentTool(ctx, 'browsen_recipe_run', { record: 'stop', tabId: 8 }, call))
     .resolves.toEqual({ ok: false, error: 'RECIPE_EXISTS' });
   expect(await readFile(savedPath, 'utf8')).toBe(saved);
+  call.mockClear();
+  await expect(runAgentTool(ctx, 'browsen_recipe_run', args, call)).resolves.toEqual({ ok: false, error: 'RECIPE_EXISTS' });
+  expect(call).not.toHaveBeenCalled();
   call.mockResolvedValueOnce({ ok: true, result: { ...capture, steps: [{ ...capture.steps[1], value: 'raw' }] } });
   await expect(runAgentTool(ctx, 'browsen_recipe_run', { record: 'stop', tabId: 8 }, call))
     .resolves.toEqual({ ok: false, error: 'RECORDING_INVALID' });

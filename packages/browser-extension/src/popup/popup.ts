@@ -5,7 +5,8 @@ interface Status {
   panicked?: boolean;
   shortcuts: Record<string, string>;
   runningCount?: number;
-  spaces?: { space: string; count: number }[];
+  currentTab?: { id: number; own?: boolean; shared: boolean; shareable: boolean; origin?: string };
+  spaces?: { key?: string; space: string; count: number }[];
 }
 
 const tr = (key: string, fallback: string, values?: string[]) =>
@@ -32,10 +33,21 @@ for (const [level, label] of permissionOptions) {
   option.textContent = tr('permissionLevel_' + level, label ?? '');
   permissionSelect.append(option);
 }
+const sitePermissions = get('site-permissions');
 async function showPermission(): Promise<void> {
   const { permissionLevel } = await chrome.storage.local.get('permissionLevel');
   permissionSelect.value = typeof permissionLevel === 'string' &&
     permissionOptions.some(([level]) => level === permissionLevel) ? permissionLevel : 'ask_sensitive';
+  get('permission-selection').textContent = permissionSelect.selectedOptions?.[0]?.textContent ?? '';
+  const warning = get('permission-warning');
+  warning.hidden = permissionSelect.value !== 'no_ask';
+  warning.textContent = warning.hidden ? '' : tr('permissionNoAskWarning', 'Warning. The agent can act without asking you.');
+  get('permission-help').hidden = !warning.hidden;
+  get('permission-help').textContent = permissionSelect.value === 'read_only' ? tr('permissionHelpRead', 'Reads the tabs you share. Opens and changes nothing.')
+    : permissionSelect.value === 'ask_all' ? tr('permissionHelpAll', 'Asks before every change on a page.')
+    : tr('permissionHelp', 'Asks before sending, paying, deleting or publishing.');
+  // A granted site is not asked about at any level, so the words above would not be true on their own.
+  if (permissionSelect.value !== 'read_only' && !sitePermissions.hidden) get('permission-help').textContent += ' ' + tr('permissionHelpSites', "Doesn't ask on sites with permission.");
 }
 if (chrome.tabGroups && chrome.storage?.local) {
   void showPermission().then(() => { get('permissions').hidden = false; }).catch(() => undefined);
@@ -61,6 +73,7 @@ const viewerAccessOptions = [
   ['agent', 'Solo pestañas del agente'],
   ['all', 'Todas las pestañas'],
 ];
+get('settings-label').textContent = tr('moreSettings', 'Más ajustes');
 get('viewer-access-label').textContent = tr('viewerAccessLabel', 'Visor en Orca');
 for (const [value, label] of viewerAccessOptions) {
   const option = document.createElement('option');
@@ -72,6 +85,12 @@ async function showViewerAccess(): Promise<void> {
   const { viewerAccess } = await chrome.storage.local.get('viewerAccess');
   viewerAccessSelect.value = typeof viewerAccess === 'string' &&
     viewerAccessOptions.some(([value]) => value === viewerAccess) ? viewerAccess : 'agent';
+  get('viewer-selection').textContent = viewerAccessSelect.selectedOptions?.[0]?.textContent ?? '';
+  // Another app can use the person's own tabs: that never hides behind a fold.
+  if (viewerAccessSelect.value === 'all') get<HTMLDetailsElement>('settings').open = true;
+  get('viewer-help').hidden = viewerAccessSelect.value === 'off';
+  get('viewer-help').textContent = viewerAccessSelect.value === 'all' ? tr('viewerHelpAll', "Lets you watch and use all your tabs from another app, not only the agent's.")
+    : tr('viewerHelp', "Lets you watch and use the agent's tabs from another app.");
 }
 if (chrome.tabGroups && chrome.storage?.local) {
   void showViewerAccess().then(() => { get('viewer-access').hidden = false; }).catch(() => undefined);
@@ -92,7 +111,6 @@ if (chrome.tabGroups && chrome.storage?.local) {
   });
 }
 type SitePermission = { host: string; expiresAt: number | null };
-const sitePermissions = get('site-permissions');
 const siteList = get('site-permissions-list');
 get('site-permissions-heading').textContent = tr('permissionSites', 'Sitios con permiso');
 const siteExpiryFormat = new Intl.DateTimeFormat(language, { dateStyle: 'short', timeStyle: 'short' });
@@ -104,7 +122,7 @@ async function showSitePermissions(): Promise<void> {
   const rows = grants.map(({ host, expiresAt }) => {
     const row = document.createElement('li');
     const info = document.createElement('span');
-    info.textContent = host + ' · ' + (expiresAt === null ? tr('permissionSiteNoExpiry', 'Sin caducidad') : siteExpiryFormat.format(expiresAt));
+    info.textContent = host + ' · ' + (expiresAt === null ? tr('permissionSiteNoExpiry', 'Sin caducidad') : tr('permissionSiteUntil', 'hasta $1', [siteExpiryFormat.format(expiresAt)]));
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.textContent = tr('permissionSiteRemove', 'Quitar');
@@ -126,6 +144,7 @@ async function showSitePermissions(): Promise<void> {
   });
   siteList.replaceChildren(...rows);
   sitePermissions.hidden = !rows.length;
+  void showPermission().catch(() => undefined);
 }
 void showSitePermissions().catch(() => undefined);
 
@@ -133,36 +152,87 @@ void showSitePermissions().catch(() => undefined);
 const approvals = get('approvals');
 const approvalList = get('approvals-list');
 get('approvals-heading').textContent = tr('permissionPending', 'Permisos pendientes');
+// The second click of a double click lands on whatever took the place of the first button: "Stop now" became "Resume" and
+// undid the stop, and "Allow" approved the next request too. Found by the tester on 2026-12-24.
+const lastClick = { at: -Infinity, x: 0, y: 0 };
+document.addEventListener('click', event => {
+  if (!event.isTrusted || !event.detail || !(event.target as Element).closest('button')) return;
+  const { clientX: x, clientY: y } = event, at = performance.now();
+  const repeated = at - lastClick.at < 500 && Math.hypot(x - lastClick.x, y - lastClick.y) < 8;
+  Object.assign(lastClick, { at, x, y });
+  if (repeated) { event.preventDefault(); event.stopImmediatePropagation(); }
+}, true);
+
 let approvalVersion = 0;
+// Rows stay in place across refreshes, and a new or shifted one ignores clicks aimed at what was there before.
+const APPROVAL_GUARD_MS = 500;
+// A request for the person arrives after the status, and changes what it says.
+let paintStatus = (): void => undefined;
+const approvalRows = new Map<string, { row: HTMLElement; text: string; readyAt: number }>();
 async function showApprovals(): Promise<void> {
   const version = ++approvalVersion;
-  const pending = await chrome.runtime.sendMessage({ type: 'browsen:approvals' }) as { id: string; text: string; origin: string }[] | false;
+  const pending = await chrome.runtime.sendMessage({ type: 'browsen:approvals' }) as { id: string; text: string; origin: string; tabId?: number }[] | false;
   if (version !== approvalVersion || !Array.isArray(pending)) return;
-  const rows = pending.map(({ id, text, origin }) => {
+  const ids = new Set(pending.map(({ id }) => id));
+  let moved = false;
+  for (const [id, { row }] of approvalRows) {
+    if (ids.has(id)) continue;
+    row.remove();
+    approvalRows.delete(id);
+    moved = true;
+  }
+  // The rest shift under the pointer: those below a removed one, and with the menu scrolled to its end also those above.
+  if (moved) for (const entry of approvalRows.values()) entry.readyAt = performance.now() + APPROVAL_GUARD_MS;
+  const added = pending.filter(({ id }) => !approvalRows.has(id));
+  // A handover also waits here: with its notification closed, nothing else said which tab needs the user.
+  get('approvals-heading').textContent = pending.length && pending.every(({ tabId }) => tabId !== undefined)
+    ? tr('handoverTitle', 'Browsen necesita tu ayuda') : tr('permissionPending', 'Permisos pendientes');
+  for (const { id, text, origin, tabId } of added) {
     const row = document.createElement('li');
     const info = document.createElement('span');
-    info.textContent = origin ? `${text} · ${origin}` : text;
+    info.id = 'approval-' + id;
+    // The question already names the site.
+    const site = origin?.replace(/^https?:\/\//, ''), said = ` ${tr('handoverAgentSays', 'Agente')}: `;
+    info.textContent = (tabId === undefined ? text : text.replace(said, '\n' + said.trim() + ' ')) + (site && !text.includes(site) ? (tabId === undefined ? ' · ' : '\n') + site : '');
+    const entry = { row, text: info.textContent, readyAt: performance.now() + APPROVAL_GUARD_MS };
     const buttons = (['done', 'cancelled'] as const).map(answer => {
       const button = document.createElement('button');
       button.type = 'button';
-      button.textContent = answer === 'done' ? tr('permissionAllow', 'Permitir') : tr('permissionCancel', 'Cancelar');
+      button.textContent = answer === 'cancelled' ? tr('permissionCancel', 'Cancelar')
+        : tabId === undefined ? tr('permissionAllow', 'Permitir') : tr('handoverDone', 'Listo');
+      button.setAttribute('aria-describedby', info.id);
       button.addEventListener('click', async event => {
-        if (!event.isTrusted) return;
+        if (!event.isTrusted || performance.now() < entry.readyAt) return;
         for (const other of buttons) other.disabled = true;
         try {
           if (!await chrome.runtime.sendMessage({ type: 'browsen:approval-answer', id, answer })) throw new Error();
         } catch {
           feedback.textContent = tr('changeUnconfirmed', 'No se pudo confirmar el cambio.');
+          for (const other of buttons) other.disabled = false;
         }
         await showApprovals();
       });
       return button;
     });
     row.append(info, ...buttons);
-    return row;
-  });
-  approvalList.replaceChildren(...rows);
-  approvals.hidden = !rows.length;
+    if (tabId !== undefined) {
+      const go = document.createElement('button');
+      go.type = 'button';
+      go.textContent = tr('goToTab', 'Ir a la pestaña');
+      go.addEventListener('click', async () => {
+        const tab = await chrome.tabs.update(tabId, { active: true }).catch(() => undefined);
+        if (tab) await chrome.windows.update(tab.windowId, { focused: true }).catch(() => undefined);
+        else feedback.textContent = tr('changeUnconfirmed', 'No se pudo confirmar el cambio.');
+      });
+      info.after(go);
+    }
+    approvalRows.set(id, entry);
+    approvalList.append(row);
+  }
+  approvals.hidden = !approvalRows.size;
+  if (added.length) get('approvals-status').textContent = added.map(({ id }) => approvalRows.get(id)!.text).join('. ');
+  else if (!approvalRows.size) get('approvals-status').textContent = '';
+  paintStatus();
 }
 void showApprovals().catch(() => undefined);
 chrome.storage?.onChanged?.addListener((changes, area) => {
@@ -172,29 +242,108 @@ chrome.storage?.onChanged?.addListener((changes, area) => {
 });
 // Agents pick this browser profile with BROWSEN_PROFILE set to the same name.
 const profileInput = get<HTMLInputElement>('profile-name');
+if (/^[a-p]{32}$/.test(chrome.runtime.id)) {
+  const pairing = document.createElement('details');
+  const title = document.createElement('summary');
+  title.textContent = tr('pairTitle', 'Pair this profile with Browsen');
+  const help = document.createElement('p');
+  help.textContent = tr('pairHelp', 'Paste the code shown by browsen setup in the terminal. You only need this once.');
+  const challenge = document.createElement('input');
+  challenge.placeholder = tr('pairChallenge', 'Code from browsen setup');
+  challenge.setAttribute('aria-label', challenge.placeholder);
+  challenge.autocomplete = 'off';
+  const confirm = document.createElement('button');
+  confirm.type = 'button';
+  confirm.textContent = tr('pairConfirm', 'Confirm and show local code');
+  const result = document.createElement('output');
+  const next = document.createElement('p'), command = document.createElement('code'), copy = document.createElement('button');
+  copy.type = 'button';
+  copy.textContent = tr('copy', 'Copiar');
+  copy.hidden = true;
+  copy.addEventListener('click', async () => {
+    await navigator.clipboard.writeText(command.textContent);
+    copy.textContent = tr('copied', 'Copiado.');
+    setTimeout(() => { copy.textContent = tr('copy', 'Copiar'); }, 2000);
+    void chrome.storage?.session?.remove('pairing').catch(() => undefined);
+  });
+  const session = chrome.storage?.session;
+  challenge.addEventListener('input', () => { result.textContent = next.textContent = command.textContent = ''; copy.hidden = true; void session?.remove('pairing').catch(() => undefined); });
+  const pair = async (keep = true) => {
+    const token = challenge.value.trim();
+    if (!/^[a-f0-9]{32}$/.test(token)) {
+      result.textContent = tr('pairInvalid', 'That code is not valid. Copy the whole code shown in the terminal.');
+      result.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    const bytes = new TextEncoder().encode(token + ':' + chrome.runtime.id);
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    if (challenge.value.trim() === token) {
+      const code = Array.from(hash.slice(0, 8), byte => byte.toString(16).padStart(2, '0')).join('');
+      result.textContent = '';
+      next.textContent = tr('pairNext', 'Go back to the terminal and repeat the browsen setup command, adding: --resume --code').replace(/\s*--resume --code\s*/, ' ').trim();
+      command.textContent = `--resume --code ${code}`;
+      copy.hidden = false;
+      // It came out below the edge of the menu, as if Enter had done nothing.
+      // Reopened, the menu is still growing.
+      setTimeout(() => copy.scrollIntoView({ block: 'nearest' }), keep ? 0 : 200);
+      // Going to the terminal closes this menu, and the code went with it.
+      if (keep) void session?.set({ pairing: { token, at: Date.now() } }).catch(() => undefined);
+    }
+  };
+  confirm.addEventListener('click', () => void pair());
+  pairing.addEventListener('toggle', () => {
+    if (!pairing.open || challenge.value) return;
+    confirm.scrollIntoView({ block: 'nearest' });
+    challenge.focus({ preventScroll: true });
+  });
+  challenge.addEventListener('keydown', event => { if (event.key === 'Enter') void pair(); });
+  // Only while the terminal is waiting: afterwards the menu opened here every time, with a code already used.
+  void session?.get('pairing').then(({ pairing }) => pairing as { token?: unknown; at?: number } | undefined).then(kept => {
+    const token = kept?.token;
+    if (typeof token !== 'string' || Date.now() - (kept?.at ?? 0) > 5 * 60_000) return;
+    challenge.value = token;
+    get<HTMLDetailsElement>('settings').open = pairing.open = true;
+    void pair(false);
+  }).catch(() => undefined);
+  pairing.append(title, help, challenge, confirm, result, next, command, copy);
+  get('profile').after(pairing);
+}
 get('profile-label').textContent = tr('profileLabel', 'Nombre de este perfil');
 profileInput.placeholder = tr('profilePlaceholder', 'p. ej. Trabajo');
 if (chrome.storage?.local) {
   void chrome.storage.local.get('profileName').then(({ profileName }) => {
-    profileInput.value = typeof profileName === 'string' ? profileName : '';
+    savedName = profileInput.value = typeof profileName === 'string' ? profileName : '';
     get('profile').hidden = false;
   }).catch(() => undefined);
-  profileInput.addEventListener('change', async event => {
-    if (!event.isTrusted) return;
+  let savedName = '', saving: ReturnType<typeof setTimeout> | undefined;
+  const saveProfile = async () => {
+    clearTimeout(saving);
+    if (profileInput.value === savedName) return;
+    savedName = profileInput.value;
     try {
       if (!await chrome.runtime.sendMessage({ type: 'browsen:profile', name: profileInput.value })) throw new Error();
       feedback.textContent = tr('profileSaved', 'Perfil guardado.');
     } catch {
       feedback.textContent = tr('changeUnconfirmed', 'No se pudo confirmar el cambio.');
     }
+  };
+  // Found by the tester on 2026-12-24: a click outside or Escape closes the menu before "change", and the name was lost.
+  profileInput.addEventListener('input', event => {
+    if (!event.isTrusted) return;
+    clearTimeout(saving);
+    saving = setTimeout(() => void saveProfile(), 50);
   });
+  profileInput.addEventListener('change', event => { if (event.isTrusted) void saveProfile(); });
+  globalThis.addEventListener?.('pagehide', () => { if (saving) void saveProfile(); });
 }
-const spaceRows = new Map<string, { row: HTMLLIElement; countLabel: HTMLSpanElement; count: number }>();
+const spaceRows = new Map<string, { row: HTMLLIElement; countLabel: HTMLSpanElement; count: number; space: string }>();
 let closingSpace: string | undefined;
 let closePending = false;
 let version = 0;
 
 for (const id of ['panic', 'panic-label']) get(id).textContent = tr('cmdPanicStop', 'Stop now');
+get('set-shortcut').textContent = tr('setShortcut', 'Set a shortcut');
+get('set-shortcut').addEventListener('click', () => { void chrome.tabs.create({ url: 'chrome://extensions/shortcuts' }); });
 get('resume').textContent = tr('resume', 'Resume Browsen');
 get('spaces-heading').textContent = tr('spacesHeading', 'Agent spaces');
 const openLog = get<HTMLButtonElement>('open-log');
@@ -207,7 +356,7 @@ openLog.onclick = () => {
 };
 const closeTabsLabel = tr('closeSpaceTabs', 'Close the tabs in this space');
 get('close-space-title').textContent = closeTabsLabel;
-confirmClose.textContent = closeTabsLabel;
+confirmClose.textContent = tr('closeSpace', 'Close');
 get('cancel-close-space').textContent = tr('handoverCancel', 'Cancel');
 
 function showActivity(state: Status): void {
@@ -221,14 +370,16 @@ function showActivity(state: Status): void {
   const spacesList = get('spaces-list');
   spacesSection.hidden = !state.spaces?.length;
   const spaces = state.spaces ?? [];
-  const keys = new Set(spaces.map(({ space }) => space));
-  for (const [space, { row }] of spaceRows) {
-    if (keys.has(space)) continue;
+  const keys = new Set(spaces.map(item => item.key ?? item.space));
+  for (const [rowKey, { row }] of spaceRows) {
+    if (keys.has(rowKey)) continue;
     row.remove();
-    spaceRows.delete(space);
+    spaceRows.delete(rowKey);
   }
-  for (const { space, count } of spaces) {
-    let entry = spaceRows.get(space);
+  for (const item of spaces) {
+    const { space, count } = item;
+    const rowKey = item.key ?? space;
+    let entry = spaceRows.get(rowKey);
     if (!entry) {
       const row = document.createElement('li');
       row.className = 'space-row';
@@ -243,17 +394,18 @@ function showActivity(state: Status): void {
       close.textContent = tr('closeSpace', 'Close');
       close.setAttribute('aria-label', tr('closeSpaceLabel', 'Close the tabs in space $1', [isolate(space)]));
       close.onclick = () => {
-        closingSpace = space;
+        closingSpace = rowKey;
         closeFeedback.textContent = '';
         updateCloseConfirmation();
         closeModal.showModal();
       };
       row.append(name, countLabel, close);
       spacesList.append(row);
-      entry = { row, countLabel, count };
-      spaceRows.set(space, entry);
+      entry = { row, countLabel, count, space };
+      spaceRows.set(rowKey, entry);
     }
     entry.count = count;
+    entry.space = space;
     const formattedCount = numbers.format(count);
     if (entry.countLabel.textContent !== formattedCount) entry.countLabel.textContent = formattedCount;
   }
@@ -269,7 +421,7 @@ function updateCloseConfirmation(): void {
   const entry = spaceRows.get(closingSpace);
   confirmClose.disabled = !entry;
   get('close-space-details').textContent = entry
-    ? tr('closeSpaceConfirm', 'Space: $1. Tabs to close: $2.', [isolate(closingSpace), numbers.format(entry.count)])
+    ? tr('closeSpaceConfirm', 'Space: $1. Tabs to close: $2.', [isolate(entry.space), numbers.format(entry.count)])
     : '';
   if (!entry) closeFeedback.textContent = unavailable();
 }
@@ -285,13 +437,14 @@ closeModal.addEventListener('cancel', event => {
   if (!closePending) dismissCloseConfirmation();
 });
 confirmClose.onclick = async () => {
-  const space = closingSpace;
-  if (space === undefined || confirmClose.disabled) return;
+  const rowKey = closingSpace;
+  const entry = rowKey !== undefined ? spaceRows.get(rowKey) : undefined;
+  if (rowKey === undefined || !entry || confirmClose.disabled) return;
   closePending = confirmClose.disabled = true;
   const cancel = get<HTMLButtonElement>('cancel-close-space');
   cancel.disabled = true;
   closeFeedback.textContent = '';
-  const result = await requestChange('browsen:close-space', { space });
+  const result = await requestChange('browsen:close-space', { space: entry.space, ...(rowKey !== entry.space && { key: rowKey }) });
   closePending = cancel.disabled = false;
   if (result === 'ok') {
     dismissCloseConfirmation();
@@ -303,38 +456,107 @@ confirmClose.onclick = async () => {
 
 const statuses = {
   panicked: ['statusPanicked', 'Stopped. Agents cannot act until you resume.'],
+  waiting: ['statusWaiting', 'The agent is waiting for you'],
+  own: ['statusOwn', 'The agent is using this tab'],
+  shared: ['statusShared', 'This tab is shared with the agent'],
+  active: ['statusActive', 'Connected · working in background'],
+  taken: ['statusTaken', 'The agent no longer uses this tab. Share it to give it back.'],
   idle: ['statusIdle', 'No session in this tab'],
   disconnected: ['statusDisconnected', 'Browsen is disconnected'],
 } as const;
+const shareButton = get<HTMLButtonElement>('share-tab');
+let currentTab: Status['currentTab'];
+
+function showShareButton(state: Status): void {
+  currentTab = state.currentTab;
+  const visible = state.connected && !state.panicked && !!currentTab?.shareable && (currentTab.shared || !currentTab.own);
+  shareButton.hidden = !visible;
+  if (!visible || !currentTab) {
+    shareButton.className = '';
+    return;
+  }
+  shareButton.className = currentTab.shared ? 'shared' : '';
+  shareButton.textContent = currentTab.shared
+    ? tr('unshareTab', 'Stop sharing this tab')
+    : tr('shareTab', 'Share this tab with the agent');
+}
+
+shareButton.addEventListener('click', async event => {
+  if (!event.isTrusted || !currentTab?.shareable) return;
+  shareButton.disabled = true;
+  try {
+    const result = await requestChange('browsen:share-tab', { tabId: currentTab.id, share: !currentTab.shared, origin: currentTab.origin });
+    await refresh();
+    if (result !== 'ok') feedback.textContent = changeError(result);
+  } finally {
+    shareButton.disabled = false;
+  }
+});
+
+// Replacing the files of a loaded extension leaves its old worker running beside the new pages.
+const updatePending = (async () => {
+  const disk: { version?: string } = await (await fetch(chrome.runtime.getURL('manifest.json'))).json();
+  return !!disk.version && disk.version !== chrome.runtime.getManifest().version;
+})().catch(() => false);
 
 async function refresh(): Promise<void> {
   const request = ++version;
   const status = get('status');
   try {
-    const state: Status | false = await chrome.runtime.sendMessage({ type: 'browsen:status' });
+    // Without an answer the popup would stay blank, with no way to share the tab and no reason why.
+    const state: Status | false = await Promise.race([chrome.runtime.sendMessage({ type: 'browsen:status' }),
+      new Promise<false>(resolve => { setTimeout(resolve, 5000, false); })]);
     if (request !== version) return;
     if (!state) throw new Error('Missing status');
     get('resume').hidden = !state.panicked;
-    const statusName = state.panicked ? 'panicked' : state.connected ? 'idle' : 'disconnected';
-    const [label, fallback] = statuses[statusName];
-    status.dataset.state = statusName;
-    status.textContent = tr(label, fallback);
+    get('panic').hidden = !!state.panicked;
+    get('panic').className = state.spaces?.length || state.runningCount || state.currentTab?.shared || state.currentTab?.own ? 'panic' : 'panic quiet';
+    permissionSelect.disabled = !!state.panicked;
+    const hasActivity = (state.runningCount ?? 0) > 0;
+    // A tab the user opened stays in the agent's group, so its colour alone would say the agent still has it.
+    let taken = false;
+    const { currentTab: open } = state;
+    if (chrome.tabGroups && open?.shareable && !open.own && !open.shared) void (async () => {
+      const { groupId } = await chrome.tabs.get(open.id);
+      if (!(groupId > 0)) return;
+      const { title } = await chrome.tabGroups.get(groupId);
+      if (request !== version || !title?.startsWith('Browsen · ')) return;
+      taken = true;
+      paintStatus();
+    })().catch(() => undefined);
+    paintStatus = () => {
+      const statusName = state.panicked ? 'panicked' : !state.connected ? 'disconnected'
+        : approvalRows.size ? 'waiting' : state.currentTab?.shared ? 'shared' : state.currentTab?.own ? 'own' : taken ? 'taken' : hasActivity ? 'active' : 'idle';
+      const [label, fallback] = statuses[statusName];
+      status.dataset.state = ['shared', 'own', 'waiting'].includes(statusName) ? 'active' : statusName === 'taken' ? 'idle' : statusName;
+      status.textContent = tr(label, fallback);
+      const help = get('status-help');
+      help.hidden = statusName !== 'disconnected';
+      help.textContent = tr('disconnectedHelp', 'Open your agent app, such as Claude or Codex, and use Browsen from it.');
+      void updatePending.then(pending => {
+        if (pending && request === version) status.textContent = `${tr(label, fallback)}. ${tr('updatePending', 'Browsen was updated. Reload it on the extensions page to use the new version.')}`.replace('..', '.');
+      });
+    };
+    paintStatus();
+    showShareButton(state);
     showActivity(state);
     const shortcut = get('panic-key');
     const binding = state.shortcuts['panic-stop'];
+    // Found by the tester on 2026-12-24: Chrome leaves out a shortcut that is taken, and nothing said there was no quick way to stop.
+    shortcut.hidden = !binding;
+    get('panic-none').hidden = !!binding;
     if (binding) {
       const kbd = document.createElement('kbd');
       kbd.dir = 'ltr';
       kbd.textContent = binding;
       shortcut.replaceChildren(kbd);
-    } else {
-      shortcut.textContent = tr('shortcutUnassigned', 'No shortcut assigned');
     }
   } catch {
     if (request !== version) return;
+    paintStatus = () => undefined;
     status.dataset.state = 'error';
     status.textContent = tr('statusUnavailable', 'Could not check the status');
-    for (const id of ['spaces', 'activity']) get(id).hidden = true;
+    for (const id of ['spaces', 'activity', 'share-tab', 'shortcuts']) get(id).hidden = true;
     showActivity({ connected: false, shortcuts: {} });
   }
 }

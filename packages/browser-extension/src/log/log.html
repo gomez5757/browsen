@@ -4,27 +4,30 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Registro de actividad · Browsen</title>
+  <link rel="icon" href="/icons/icon-32.png">
   <link rel="stylesheet" href="log.css">
   <script type="module" src="log.js"></script>
 </head>
 <body>
-  <main>
+  <header>
+    <img src="/icons/icon-128.png" alt="" width="28" height="28">
     <h1 id="heading"></h1>
-    <label for="day" id="day-label"></label>
-    <input id="day" type="date" required>
-    <button id="reload" type="button"></button>
+    <div class="days">
+      <button id="previous" type="button">‹</button>
+      <input id="day" type="date" required>
+      <button id="next" type="button">›</button>
+      <button id="reload" type="button"></button>
+    </div>
+  </header>
+  <main>
+    <div class="tools">
+      <input id="search" type="search" maxlength="100" autocomplete="off" spellcheck="false">
+      <div id="filters" role="group"></div>
+    </div>
     <p id="status" role="status"></p>
-    <table hidden>
-      <thead><tr>
-        <th id="time" scope="col"></th><th id="site" scope="col"></th>
-        <th id="summary" scope="col"></th><th id="outcome" scope="col"></th>
-      </tr></thead>
-      <tbody></tbody>
-    </table>
-    <nav id="pages" hidden>
-      <button id="previous" type="button"></button>
-      <button id="next" type="button"></button>
-    </nav>
+    <ol id="rows"></ol>
+    <button id="older" type="button" hidden></button>
   </main>
+  <dialog id="viewer"><button id="close" type="button"></button><img alt=""><p></p></dialog>
 </body>
 </html>

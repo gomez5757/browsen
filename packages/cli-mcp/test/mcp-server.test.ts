@@ -32,7 +32,7 @@ it('validates named field selectors and their limit in strict_read', () => {
 });
 it('tells agents how to keep trees compact on pages full of highlighted code', () => {
   // Found in the real phase on 2026-12-18 (react.dev, GitHub): a line per code token filled the trees.
-  expect(findTool('interactive', 'browsen_tree')!.spec[0]).toMatch(/highlighted code.*interactiveOnly.*browsen_read/);
+  expect(findTool('interactive', 'browsen_tree')!.spec[0]).toMatch(/highlighted code.*interactiveOnly.*browsen_read/i);
   expect(findTool('interactive', 'browsen_run')!.spec[0]).toMatch(/last step \{do:"tree",interactiveOnly:true\} replaces it/);
   // Found in the real phase on 2026-12-18: after a filtered browsen_tree the trailing tree of a run was full (19 KB).
   expect(findTool('interactive', 'browsen_run')!.spec[0]).toMatch(/full unless an earlier browsen_tree had no filter, interactiveOnly or scope/);
@@ -225,7 +225,7 @@ describe('MCP', () => {
   // Found by the tester on 2026-12-17: these codes came back bare, without a next step.
   it.each([
     ['SNAPSHOT_UNKNOWN', 'browsen_collect'], ['CURSOR_UNKNOWN', 'new cursor'], ['ORIGIN_MISMATCH', 'browsen_open'],
-    ['NEW_PASSWORD_NOT_SAVED', 'vault'], ['RECORDING_EMPTY', 'record:"stop"'], ['RECIPE_NOT_FOUND', 'without arguments'], ['FILL_MISMATCH', 'browser format'], ['NOT_EDITABLE', 'read-only'], ['NOT_FILLABLE', 'browsen_upload_local'], ['ELEMENT_DISABLED', 'enable it'], ['RECORDING_ACTIVE', 'record:"stop"'], ['ELEMENT_NOT_VISIBLE', 'fresh ref'], ['DIALOG_OPEN', 'dismiss'], ['NOT_MULTIPLE', 'single file'], ['DOWNLOAD_NOT_AUTHORIZED', 'downloadId'], ['FIND_NO_MATCH', 'within.link'], ['DOWNLOAD_NOT_FOUND', 'do:"download"'], ['INVALID_SECRET_TARGET', '.env'], ['ENV_NOT_IGNORED', '.gitignore'], ['NO_NEW_PASSWORD', 'newPassword'], ['PDF_PAGE_NOT_LOADED', 'error page'],
+    ['NEW_PASSWORD_NOT_SAVED', 'vault'], ['RECORDING_EMPTY', 'browsen_screenshot'], ['RECIPE_EMPTY', 'record:"stop"'], ['RECIPE_NOT_FOUND', 'without arguments'], ['FILL_MISMATCH', 'browser format'], ['NOT_EDITABLE', 'read-only'], ['NOT_FILLABLE', 'browsen_upload_local'], ['ELEMENT_DISABLED', 'enable it'], ['RECORDING_ACTIVE', 'record:"stop"'], ['ELEMENT_NOT_VISIBLE', 'fresh ref'], ['DIALOG_OPEN', 'dismiss'], ['NOT_MULTIPLE', 'single file'], ['DOWNLOAD_NOT_AUTHORIZED', 'downloadId'], ['FIND_NO_MATCH', 'within.link'], ['DOWNLOAD_NOT_FOUND', 'do:"download"'], ['INVALID_SECRET_TARGET', '.env'], ['ENV_NOT_IGNORED', '.gitignore'], ['NO_NEW_PASSWORD', 'newPassword'], ['PDF_PAGE_NOT_LOADED', 'error page'],
   ])('gives %s a recovery hint', (code, words) => {
     expect(errorHint(code)).toContain(words);
   });
@@ -241,6 +241,22 @@ describe('MCP', () => {
       isError: true, _meta: { untrustedPageContent: true },
     } });
     expect((reply as { result: object }).result).not.toHaveProperty('structuredContent');
+  });
+
+  it.each([['Un momento…', true], ['Just a moment...', true], ['Un momento para leer', false]] as const)('warns that %s is a robot check: %s', async (title, warned) => {
+    const server = await ready(createMcpServer('interactive', { execute: vi.fn().mockResolvedValue({ url: 'https://a.test/', title, text: '' }) }));
+    const reply = await rpc(server, 'tools/call', { name: 'browsen_tree', arguments: { tabId: 7 } });
+    expect((reply as { result: { content: { text: string }[] } }).result.content[0]!.text.includes('robot check')).toBe(warned);
+  });
+
+  it('tells what each step of a failed run did only once', async () => {
+    const result = { ok: false, results: [{ step: 0, do: 'fill', ok: true }, { step: 1, do: 'click', ok: false, error: 'FIND_NO_MATCH' }],
+      steps: [{ index: 0, id: 'a', do: 'fill', ok: true }, { index: 1, do: 'click', ok: false, error: 'FIND_NO_MATCH' }] };
+    const server = await ready(createMcpServer('interactive', { execute: vi.fn().mockResolvedValue(result) }));
+    const reply = await rpc(server, 'tools/call', { name: 'browsen_run', arguments: { tabId: 7, steps: [{ do: 'click', find: { name: 'x' } }] } });
+    const body = JSON.parse((reply as { result: { content: { text: string }[] } }).result.content[0]!.text) as object;
+    expect(body).not.toHaveProperty('steps');
+    expect(body).toMatchObject({ ok: false, results: [{ id: 'a', step: 0 }, { error: 'FIND_NO_MATCH' }] });
   });
 
   it('negotiates supported versions and offers a supported fallback', async () => {
@@ -286,7 +302,7 @@ describe('MCP', () => {
     const server = await ready(createMcpServer('interactive', { execute }));
     const failed = await rpc(server, 'tools/call', { name: 'browsen_tree', arguments: { tabId: 7 } });
     expect(JSON.stringify(failed)).toContain('REF_UNKNOWN');
-    expect(await rpc(server, 'tools/call', { name: 'browsen_run', arguments: { tabId: 7, steps: [{ do: 'eval', code: 'x' }] } }))
+    expect(await rpc(server, 'tools/call', { name: 'browsen_run', arguments: { tabId: 7, steps: [{ do: 'eval', code: '' }] } }))
       .toMatchObject({ result: { isError: true } });
     for (const step of [{ do: 'fill', ref: 'e3' }, { do: 'click' }, { do: 'tree', extra: 1 }, { do: 'drag', ref: 'e3' }]) {
       expect(await rpc(server, 'tools/call', { name: 'browsen_act', arguments: { tabId: 7, step } }))
@@ -594,10 +610,10 @@ describe('MCP', () => {
   it('advertises exactly the read-only tools and rejects every other tool before dispatch', async () => {
     const execute = vi.fn();
     const server = await ready(createMcpServer('strict_read', { execute }));
-    expect(await rpc(server, 'tools/list')).toMatchObject({ result: { tools: readTools.map(name => ({
+    expect(await rpc(server, 'tools/list')).toMatchObject({ result: { tools: [...readTools, 'browsen_network'].map(name => ({
       name, annotations: { readOnlyHint: true }, inputSchema: { type: 'object' },
     })) } });
-    for (const name of [...interactiveTools, 'browsen_click', 'browsen_type', 'browsen_navigate', 'browsen_fetch', 'browsen_eval', 'browsen_raw_cdp', 'constructor']) {
+    for (const name of [...interactiveTools.filter(n => n !== 'browsen_network'), 'browsen_click', 'browsen_type', 'browsen_navigate', 'browsen_fetch', 'browsen_eval', 'browsen_raw_cdp', 'constructor']) {
       expect(await rpc(server, 'tools/call', { name })).toMatchObject({ error: { code: -32602 } });
     }
     expect(execute).not.toHaveBeenCalled();
@@ -606,7 +622,7 @@ describe('MCP', () => {
   it('publishes compact tool schemas without verbose outputSchema bloat and compacts all-ok runs', async () => {
     const readServer = await ready(createMcpServer('strict_read'));
     const readList = await rpc(readServer, 'tools/list') as { result: { tools: Record<string, unknown>[] } };
-    expect(readList.result.tools).toHaveLength(16);
+    expect(readList.result.tools).toHaveLength(17);
     expect(readList.result.tools.find(tool => tool.name === 'browsen_extract_fields')).toMatchObject({
       inputSchema: { properties: { fields: { type: 'object', maxProperties: 30,
         additionalProperties: { required: ['type'], properties: { label: { type: 'string' }, ref: { type: 'string' } } },
@@ -618,7 +634,7 @@ describe('MCP', () => {
       tabId: 7, ok: true,
       results: [{ step: 0, do: 'fill', ok: true, filled: true }, { step: 1, do: 'click', ok: true, via: 'input' }],
       steps: [{ index: 0, do: 'fill', ok: true }, { index: 1, do: 'click', ok: true }],
-      tree: { url: 'https://portal.test/', title: 'Portal', frames: 1, text: '+ ok', truncated: false, diff: true, savedChars: 500, unchangedLines: 20 },
+      tree: { url: 'https://portal.test/', title: 'Portal', frames: 1, text: '+ \ue5cdok', truncated: false, diff: true, savedChars: 500, unchangedLines: 20 },
     };
     const idResult = {
       tabId: 7, ok: true,
@@ -776,5 +792,15 @@ describe('MCP', () => {
       const sent = index === 0 ? { ...args, space: 'agente' } : args;
       expect(execute).toHaveBeenNthCalledWith(index + 1, 'browsen_recipe_run', sent, 'interactive', expect.any(AbortSignal));
     }
+  });
+
+  it('adds a sharing hint when browsen_tabs returns an empty list', async () => {
+    const server = await ready(createMcpServer('interactive', { execute: vi.fn().mockResolvedValue([]) }));
+    const reply = await rpc(server, 'tools/call', { name: 'browsen_tabs', arguments: {} }) as {
+      result: { content: Array<{ type: string; text: string }> };
+    };
+    expect(reply.result.content[0]?.text).toBe('[]');
+    expect(reply.result.content[1]?.text).toContain('Compartir esta pestaña con el agente');
+    expect(reply.result.content[1]?.text).toContain('browsen_open');
   });
 });

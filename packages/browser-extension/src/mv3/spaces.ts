@@ -1,12 +1,14 @@
-import { all, ch, checkContext, cTabs, entries, errStr, fail, getTab, isHandedOver, isStr, keys, min, mp, now, quiet, res, setOwnedTabChecker, sleep, st, storageCache, urlOrigin, type LiveExecContext } from './cdp-session.js';
+import { enforcing, matches, ownership, owns, ownsGroup, revoke, revokeAll } from './ownership.js';
+import { jStr, normSp, all, ch, checkContext, cTabs, entries, errStr, fail, getTab, isHandedOver, isStr, keys, min, mp, now, quiet, res, sleep, st, storageCache, urlOrigin, type LiveExecContext } from './cdp-session.js';
 import { redactUrl } from './urls.js';
+import { asksToStay } from './foreign-frames.js';
 
 export const SPACE_PREFIX = 'Browsen · ', DEFAULT_SPACE = 'agente', IDLE_ALARM = 'browsen-space-idle:', SPACE_IDLE_MINUTES = 10;
-export const spaceName = (raw: unknown): string => (isStr(raw) ? raw.replace(/\s+/g, ' ').trim().slice(0, 40).trimEnd() : '') || DEFAULT_SPACE;
+export const spaceName = (raw: unknown): string => (isStr(raw) ? normSp(raw).slice(0, 40).trimEnd() : '') || DEFAULT_SPACE;
 
 type PopupSpace = { groupId: number; windowId: number };
 type OwnedIds = { groups: number[]; tabs: number[] };
-type Owned = OwnedIds & { popups?: Record<number, PopupSpace>; privateTabs?: number[] };
+type Owned = OwnedIds & { popups?: Record<number, PopupSpace>; privateTabs?: number[]; groupKeys?: Record<number, string> };
 const OWNED_KEY = 'agentSpaces', MAX_OWNED = 500;
 const cGroups = () => ch()?.tabGroups;
 const has = <T>(a: readonly T[] | undefined, v: T) => !!a?.includes(v);
@@ -20,9 +22,9 @@ const cloneOwned = (src?: Partial<Owned>): Owned => ({
   tabs: src?.tabs ? [...src.tabs] : [],
   ...(src?.popups && { popups: { ...src.popups } }),
   ...(src?.privateTabs && { privateTabs: [...src.privateTabs] }),
+  ...(src?.groupKeys && { groupKeys: { ...src.groupKeys } }),
 });
 const ownedStore = storageCache<Owned>('session', OWNED_KEY, raw => cloneOwned(raw as Partial<Owned> | undefined));
-setOwnedTabChecker(tabId => { const c = ownedStore.peek(); return !c || has(c.tabs, tabId); });
 const owned = (st?: chrome.storage.StorageArea) => ownedStore.read(st);
 
 let ownQueue: Promise<unknown> = res();
@@ -32,8 +34,8 @@ const once = (ev: { addListener?: Function } | undefined, fn: Function) => {
 };
 function ensureCleanupListeners(): void {
   const c = ch();
-  once(c?.tabs?.onRemoved, (id: number) => void quiet(forgetTab(id, true)));
-  once(c?.tabGroups?.onRemoved, (g: { id: number }) => void quiet(forgetGroup(g.id)));
+  once(c?.tabs?.onRemoved, (id: number) => { void quiet(forgetTab(id, true)); });
+  once(c?.tabGroups?.onRemoved, (g: { id: number }) => { revokeAll(g.id); void quiet(forgetGroup(g.id)); });
 }
 ensureCleanupListeners();
 
@@ -48,6 +50,10 @@ function updateOwned(update: (cur: Owned) => boolean): Promise<void> {
         if (!has(cur.tabs, +id) || !has(cur.groups, p.groupId)) delete cur.popups[+id];
       }
       if (!keys(cur.popups).length) delete cur.popups;
+    }
+    if (cur.groupKeys) {
+      for (const id of keys(cur.groupKeys)) if (!has(cur.groups, +id)) delete cur.groupKeys[+id];
+      if (!keys(cur.groupKeys).length) delete cur.groupKeys;
     }
     await st.set({ [OWNED_KEY]: cur });
     ownedStore.set(st, cur);
@@ -86,15 +92,20 @@ export function tabLocation(tab: chrome.tabs.Tab, privateTabs: number[]) {
     : { title: title ?? '', url: redactUrl(url) };
 }
 
-async function findGroup(space: string): Promise<chrome.tabGroups.TabGroup | undefined> {
+const groupKey = (g: chrome.tabGroups.TabGroup, mine: Owned) => mine.groupKeys?.[g.id] ?? g.title?.slice(10) ?? '';
+
+async function findGroup(space: string, ownerId?: string, groupId?: number): Promise<chrome.tabGroups.TabGroup | undefined> {
   ensureCleanupListeners();
   const tg = cGroups();
   if (!tg?.query) return;
-  const { groups } = await owned();
-  return (await tg.query({ title: SPACE_PREFIX + space })).find(g => has(groups, g.id));
+  const mine = await owned();
+  return (await tg.query({})).find(g => isBrowsenGroup(g) && has(mine.groups, g.id) && visibleGroup(g.id, ownerId, groupId !== undefined ? undefined : space) &&
+    (groupId !== undefined ? g.id === groupId : (groupKey(g, mine) === space || (ownerId === undefined && g.title === SPACE_PREFIX + space))));
 }
 
-type EditContext = Pick<LiveExecContext, 'signal' | 'deadline'>;
+const visibleGroup = (gid: number, ownerId?: string, space?: string) =>
+  (!enforcing() && ownerId === undefined) || ownsGroup(gid, ownerId, space);
+type EditContext = Pick<LiveExecContext, 'signal' | 'deadline' | 'ownerId'>;
 
 export async function retryTabEdit<T>(fn: () => Promise<T>, ctx?: EditContext): Promise<T> {
   const { signal, deadline = Infinity } = ctx ?? {};
@@ -108,24 +119,24 @@ export async function retryTabEdit<T>(fn: () => Promise<T>, ctx?: EditContext): 
   }
 }
 
-export const spaceWindowId = async (space: string) => (await findGroup(space))?.windowId;
+export const spaceWindowId = async (space: string, ownerId?: string) => (await findGroup(space, ownerId))?.windowId;
 
-export async function spaceTabs(space: string): Promise<chrome.tabs.Tab[]> {
-  const g = await findGroup(space);
+export async function spaceTabs(space: string, ownerId?: string): Promise<chrome.tabs.Tab[]> {
+  const g = await findGroup(space, ownerId);
   if (!g) return [];
   const { tabs } = await owned();
-  return (await cTabs().query({ groupId: g.id })).filter(t => t.id !== undefined && has(tabs, t.id));
+  return (await cTabs().query({ groupId: g.id })).filter(t => t.id !== undefined && has(tabs, t.id) && matches(t, ownerId));
 }
 
 function ownedGroup(tab: chrome.tabs.Tab | undefined, mine: Owned): number | undefined {
-  if (tab?.id === undefined || !has(mine.tabs, tab.id)) return;
+  if (tab?.id === undefined || !has(mine.tabs, tab.id) || !matches(tab)) return;
   const p = mine.popups?.[tab.id];
   const gid = p && p.windowId === tab.windowId && tab.groupId === -1 ? p.groupId : tab.groupId;
   return has(mine.groups, gid) ? gid : undefined;
 }
 
 export async function ownedTabGroup(tabId: number): Promise<number | undefined> {
-  if (!cGroups()) return;
+  if (!cGroups() || (enforcing() && !owns(tabId))) return;
   const mine = await owned();
   return has(mine.tabs, tabId) ? ownedGroup(await getTab(tabId), mine) : undefined;
 }
@@ -140,10 +151,10 @@ async function spaceMembers(groupId: number, mine: Owned): Promise<chrome.tabs.T
   return [...grouped, ...popups.flatMap(t => t ?? [])].filter(t => ownedGroup(t, mine) === groupId);
 }
 
-export async function listOwnedTabIds(): Promise<number[]> {
+export async function listOwnedTabIds(ownerId?: string): Promise<number[]> {
   if (!cGroups()) return [];
   const mine = await owned();
-  return mine.groups.length && mine.tabs.length ? (await all(mine.groups.map(g => spaceMembers(g, mine)))).flat().flatMap(t => t.id ?? []) : [];
+  return mine.groups.length && mine.tabs.length ? (await all(mine.groups.map(g => spaceMembers(g, mine)))).flat().flatMap(t => matches(t, ownerId) ? t.id ?? [] : []) : [];
 }
 
 export async function addOpenedTab(tab: chrome.tabs.Tab, groupId: number, popup: boolean): Promise<boolean> {
@@ -158,60 +169,106 @@ export async function addOpenedTab(tab: chrome.tabs.Tab, groupId: number, popup:
   });
   if (!added) return false;
   try {
-    if (!popup && tab.groupId !== groupId) await retryTabEdit(() => cTabs().group({ tabIds: [id], groupId }));
+    const r = ownership(id);
+    if (enforcing() && !r) return false;
+    if (r) r.groupId = groupId;
+    if (!popup && tab.groupId !== groupId) await retryTabEdit(() => {
+      if (r && ownership(id) !== r) notOwned();
+      return cTabs().group({ tabIds: [id], groupId });
+    });
     if (await ownedTabGroup(id) !== groupId) { await forgetTab(id); return false; }
   } catch (e) { await forgetTab(id); throw e; }
   await quiet(touchSpaces([id]));
   return true;
 }
 
-export async function addToSpace(tabId: number, space: string, windowId?: number): Promise<void> {
+export async function addToSpace(tabId: number, space: string, windowId?: number, ownerId?: string, label?: string): Promise<void> {
   ensureCleanupListeners();
   const { tabs, tabGroups, storage } = ch() ?? {};
   if (!tabs?.group || !tabGroups?.query || !tabGroups.update || !storage?.session?.get || !storage.session.set) return;
+  const group = (opts: chrome.tabs.GroupOptions) => retryTabEdit(() => {
+    if (ownerId !== undefined && !owns(tabId, ownerId)) notOwned();
+    return tabs.group(opts);
+  });
+  const bind = (gid: number) => {
+    const r = ownership(tabId);
+    if (ownerId !== undefined && !r) notOwned();
+    if (r) r.groupId = gid;
+  };
+  const lockKey = ownerId === undefined ? space : jStr([ownerId, space]);
   const tabOwned = own('tabs', tabId);
-  const lock = quiet(spaceLocks.get(space) ?? res()).then(async () => {
+  const lock = quiet(spaceLocks.get(lockKey) ?? res()).then(async () => {
     await tabOwned;
-    const g = await findGroup(space);
+    const g = await findGroup(space, ownerId);
     if (g) {
-      await retryTabEdit(() => tabs.group({ tabIds: [tabId], groupId: g.id }));
-      if (!g.collapsed) await retryTabEdit(() => tabGroups.update(g.id, { collapsed: true }));
+      bind(g.id);
+      await group({ tabIds: [tabId], groupId: g.id });
+      // Folding the group would hide the tab the user is looking at.
+      if (!g.collapsed && !(await tabs.query({ groupId: g.id, active: true }))[0]) await retryTabEdit(() => tabGroups.update(g.id, { collapsed: true }));
       return;
     }
     const win = windowId ?? (await quiet(tabs.get?.(tabId)))?.windowId;
-    const gid = await retryTabEdit(() => tabs.group(win !== undefined ? { tabIds: [tabId], createProperties: { windowId: win } } : { tabIds: [tabId] }));
-    await own('groups', gid);
-    await retryTabEdit(() => tabGroups.update(gid, { title: SPACE_PREFIX + space, collapsed: true, color: 'purple' }));
+    const gid = await group(win !== undefined ? { tabIds: [tabId], createProperties: { windowId: win } } : { tabIds: [tabId] });
+    bind(gid);
+    const display = label ? spaceName(label) : space;
+    await updateOwned(c => {
+      c.groups = [...without(c.groups, gid), gid].slice(-MAX_OWNED);
+      if (display !== space) (c.groupKeys ??= {})[gid] = space;
+      return true;
+    });
+    await retryTabEdit(() => tabGroups.update(gid, { title: SPACE_PREFIX + display, collapsed: true, color: 'purple' }));
   });
-  spaceLocks.set(space, lock);
-  try { await lock; } finally { if (spaceLocks.get(space) === lock) spaceLocks.delete(space); }
+  spaceLocks.set(lockKey, lock);
+  try { await lock; } finally { if (spaceLocks.get(lockKey) === lock) spaceLocks.delete(lockKey); }
   await quiet(touchSpaces([tabId]));
 }
 
-export async function listSpaces(): Promise<{ space: string; tabs: { id: number | null; title: string; url: string }[] }[]> {
+export async function listSpaces(ownerId?: string, byKey = false): Promise<{ space: string; tabs: { id: number | null; title: string; url: string }[] }[]> {
   ensureCleanupListeners();
   const tg = cGroups();
   if (!tg?.query) return [];
   const mine = await owned();
-  return all((await tg.query({})).filter(g => isBrowsenGroup(g) && has(mine.groups, g.id)).map(async g => ({
+  return all((await tg.query({})).filter(g => isBrowsenGroup(g) && has(mine.groups, g.id) && visibleGroup(g.id, ownerId)).map(async g => ({
+    space: byKey || ownerId !== undefined ? groupKey(g, mine) : g.title!.slice(10),
+    tabs: (await spaceMembers(g.id, mine)).filter(t => matches(t, ownerId)).map(t => ({ id: t.id ?? null, ...tabLocation(t, mine.privateTabs ?? []) })),
+  })));
+}
+
+export async function listPopupSpaces(): Promise<{ key: string; space: string; count: number }[]> {
+  ensureCleanupListeners();
+  const tg = cGroups();
+  if (!tg?.query) return [];
+  const mine = await owned();
+  return all((await tg.query({})).filter(g => isBrowsenGroup(g) && has(mine.groups, g.id) && visibleGroup(g.id)).map(async g => ({
+    key: String(g.id),
     space: g.title!.slice(10),
-    tabs: (await spaceMembers(g.id, mine)).map(t => ({ id: t.id ?? null, ...tabLocation(t, mine.privateTabs ?? []) })),
+    count: (await spaceMembers(g.id, mine)).filter(t => matches(t)).length,
   })));
 }
 
 const inView = (tab: chrome.tabs.Tab, mine: Owned) => mine.popups?.[tab.id!] ? isHandedOver(tab.id!) : tab.active === true;
 
-export interface CloseSpaceOptions { protectActive?: boolean; ctx?: EditContext }
+export interface CloseSpaceOptions { protectActive?: boolean; ctx?: EditContext; groupId?: number }
 
 export async function closeSpace(space: string, options?: CloseSpaceOptions): Promise<{ space: string; closed: number; skippedActive?: number }> {
   const pending = mp<number, boolean>();
   return retryTabEdit(async () => {
-    const [loose, g, mine] = await all([all([...pending.keys()].map(getTab)), findGroup(space), owned()]);
+    const [loose, g, mine] = await all([all([...pending.keys()].map(getTab)), findGroup(space, options?.ctx?.ownerId, options?.groupId), owned()]);
     const members = g ? await spaceMembers(g.id, mine) : [], byId = mp<number | undefined, chrome.tabs.Tab>();
     for (const t of [...members, ...loose.flatMap(t => t ?? [])]) byId.set(t.id, t);
     const tabs = [...byId.values()], removable = tabs.filter(t => t.id !== undefined && (!options?.protectActive || !inView(t, mine)));
     const ids = removable.flatMap(t => t.id ?? []), skippedActive = tabs.length - ids.length;
     checkContext(options?.ctx);
+    if (enforcing() || options?.ctx?.ownerId !== undefined) {
+      const mineNow = removable.filter(t => matches(t, options?.ctx?.ownerId)).map(t => t.id!);
+      await all(mineNow.map(id => asksToStay(id, true)));
+      // The user may have come to look at one meanwhile, which makes it theirs.
+      const safe = mineNow.filter(id => ownership(id));
+      if (safe.length) await cTabs().remove(safe);
+      safe.forEach(revoke);
+      const left = tabs.filter(t => ownership(t.id!)).length;
+      return { space, closed: safe.length, ...(left && { skippedActive: left }) };
+    }
     if (ids.length) {
       const gTabs = removable.flatMap(t => t.id !== undefined && (t.groupId >= 0 || pending.get(t.id)) ? [t.id] : []);
       if (gTabs.length) await cTabs().ungroup(gTabs as [number, ...number[]]);
@@ -225,7 +282,7 @@ export async function closeSpace(space: string, options?: CloseSpaceOptions): Pr
 export async function closeOwnedTab(tabId: number, ctx?: EditContext): Promise<{ tabId: number; closed: boolean }> {
   const closed = await retryTabEdit(async () => {
     const mine = await owned();
-    if (!has(mine.tabs, tabId)) notOwned();
+    if (!has(mine.tabs, tabId) || (ctx?.ownerId !== undefined && !owns(tabId, ctx.ownerId))) notOwned();
     const tab = await cTabs().get(tabId).catch((e: unknown) => {
       if (e instanceof Error && /No tab with id/i.test(e.message)) return;
       throw e;
@@ -234,10 +291,14 @@ export async function closeOwnedTab(tabId: number, ctx?: EditContext): Promise<{
     if (ownedGroup(tab, mine) === undefined) notOwned();
     if (inView(tab, mine)) fail('TAB_ACTIVE');
     checkContext(ctx);
-    if (tab.groupId >= 0) await cTabs().ungroup(tabId);
+    if (!ownership(tabId) && tab.groupId >= 0) await cTabs().ungroup(tabId);
+    await asksToStay(tabId, true);
+    const now = await getTab(tabId);
+    if (now && inView(now, mine)) fail('TAB_ACTIVE');
     await cTabs().remove(tabId);
     return true;
   }, ctx);
+  revoke(tabId);
   await forgetTab(tabId);
   return { tabId, closed };
 }
@@ -258,13 +319,16 @@ export async function colorSpaces(tabIds: Iterable<number>, working: boolean): P
   for (const gid of await groupsOf(tabIds)) await quiet(retryTabEdit(() => tg.update(gid, { color: working ? 'green' : 'purple' })));
 }
 
-export async function releaseSpaces(groupId?: number): Promise<void> {
+export async function releaseSpaces(groupId?: number, force = false): Promise<void> {
+  const tg = cGroups();
+  if (!tg?.query) return;
   const mine = await owned();
-  for (const g of (await chrome.tabGroups.query({})).filter(g => isBrowsenGroup(g) && (g.id === groupId || !has(mine.groups, g.id)))) {
+  for (const g of (await tg.query({})).filter(g => isBrowsenGroup(g) && (force || g.id === groupId || !has(mine.groups, g.id)))) {
     const [grouped, popups] = await groupAndPopups(g.id, mine);
-    const ids = grouped.flatMap(t => t.id ?? []);
-    if ([...ids, ...popups.flatMap(t => t?.id ?? [])].some(isHandedOver)) { await alarm(g.id); continue; }
-    if (ids.length) await retryTabEdit(() => cTabs().ungroup(ids as [number, ...number[]]));
+    const ids = grouped.filter(t => force || !ownership(t.id!) || matches(t)).flatMap(t => t.id ?? []);
+    if (!force && [...ids, ...popups.flatMap(t => t?.id ?? [])].some(isHandedOver)) { await alarm(g.id); continue; }
+    if (ids.length) await quiet(retryTabEdit(() => cTabs().ungroup(ids as [number, ...number[]])));
+    revokeAll(g.id);
     await forgetGroup(g.id);
     for (const id of ids) await forgetTab(id);
   }

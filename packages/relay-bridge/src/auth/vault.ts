@@ -1,10 +1,13 @@
+import { daemonDataRoot } from '../site-policy.js';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { OriginSchema } from '@browsen/core-protocol';
 import { z } from 'zod';
 import type { PiiScrubber } from '../pii/scrubber.js';
-import { createDpapiCodec } from '../security/dpapi.js';
+import { createSecretCodec, type SecretCodec } from '../security/codec.js';
 import { decodeBase32, generateTotp, parseTotpUri } from './totp.js';
 import type { TotpOptions } from './totp.js';
 
@@ -46,6 +49,10 @@ export type VaultEntrySummary = Pick<VaultEntry, 'id' | 'origin' | 'usernameHint
 export type BlindLoginField = 'username' | 'password' | 'totp';
 export type BlindLoginTokens = Readonly<Record<'username' | 'password', string> & { totp?: string }>;
 
+const PENDING = ' (sin confirmar';
+const isPending = (entry: VaultEntry) => entry.usernameHint.includes(PENDING);
+const maxPending = 10;
+
 function summary(entry: VaultEntry): VaultEntrySummary {
   const { id, origin, usernameHint, allowBackgroundLogin, updatedAt } = entry;
   return { id, origin, usernameHint, hasTotp: entry.totpSecret !== undefined, allowBackgroundLogin, updatedAt };
@@ -59,12 +66,23 @@ function fileVersion(path: string): string | undefined {
 // Like GrantStore, the vault file has one bridge process as its writer.
 export class CredentialVault {
   readonly #path: string;
-  readonly #codec: ReturnType<typeof createDpapiCodec>;
+  readonly #codec: SecretCodec;
   #cached: { version: string; state: VaultState } | undefined;
 
-  constructor(path: string) {
+  static default(root = daemonDataRoot()) {
+    const path = join(root, 'vault.json');
+    const legacy = join(root, 'credentials.dpapi');
+    return new CredentialVault(!existsSync(path) && existsSync(legacy) ? legacy : path);
+  }
+
+  constructor(path: string, codec: SecretCodec = createSecretCodec()) {
     this.#path = resolve(path);
-    this.#codec = createDpapiCodec();
+    this.#codec = codec;
+  }
+
+  /** Without a keyring nothing can be saved, and an empty vault did not show it. */
+  probe(): void {
+    if (process.platform !== 'win32' && fileVersion(this.#path) === undefined) this.#codec.seal(Buffer.from('{}'), 'credentials');
   }
 
   reload(): void {
@@ -78,7 +96,7 @@ export class CredentialVault {
     this.#cached = undefined;
     if (version === undefined) return { version: 1, entries: [] };
     try {
-      const plaintext = this.#codec.unprotect(readFileSync(this.#path));
+      const plaintext = this.#codec.unseal(readFileSync(this.#path), 'credentials');
       try {
         const state = State.parse(JSON.parse(plaintext.toString('utf8')));
         for (const entry of state.entries) {
@@ -98,7 +116,7 @@ export class CredentialVault {
     const plaintext = Buffer.from(JSON.stringify(state));
     let encrypted: Buffer;
     try {
-      encrypted = this.#codec.protect(plaintext);
+      encrypted = this.#codec.seal(plaintext, 'credentials');
     } finally {
       plaintext.fill(0);
     }
@@ -119,7 +137,9 @@ export class CredentialVault {
     }
   }
 
-  upsert(input: VaultCredential): VaultEntrySummary {
+  /** A pending password sits beside the saved one and earlier pending ones until the site took it, so a failed run never loses any.
+   * Confirming one with `stagedId` keeps the recent ones, which another run may still be sending. */
+  upsert(input: VaultCredential, pending = false, stagedId?: string): VaultEntrySummary {
     const parsed = Credential.safeParse(input);
     if (!parsed.success) throw new Error('Invalid credential');
     const origin = normalizeLoginOrigin(parsed.data.origin);
@@ -127,12 +147,24 @@ export class CredentialVault {
     const state = this.#read();
     // One entry per site and username: saving the same account again updates it.
     const same = (item: VaultEntry) => item.origin === origin && item.username === parsed.data.username;
-    const previous = state.entries.find(same);
+    const previous = state.entries.find(item => same(item) && !isPending(item));
+    const totpSecret = parsed.data.totpSecret ?? (pending ? undefined : previous?.totpSecret);
     const entry = {
-      ...parsed.data, origin, id: previous?.id ?? randomUUID(), updatedAt: new Date().toISOString(),
+      ...parsed.data, ...(totpSecret && { totpSecret }), origin, id: (!pending && previous?.id) || randomUUID(), updatedAt: new Date().toISOString(),
+      ...(pending && { usernameHint: `${parsed.data.usernameHint}${PENDING}, ${new Date().toLocaleString('sv').slice(0, 16)})` }),
     };
-    this.#save({ version: 1, entries: [...state.entries.filter(item => !same(item)), entry] });
+    const waiting = state.entries.filter(item => same(item) && isPending(item));
+    const recent = (item: VaultEntry) => item.id !== stagedId && Date.now() - Date.parse(item.updatedAt) < 3_600_000;
+    const keep = new Set(pending ? waiting.slice(1 - maxPending) : stagedId ? waiting.filter(recent) : []);
+    this.#save({ version: 1, entries: [...state.entries.filter(item => !same(item) || keep.has(item) || (pending && !isPending(item))), entry] });
     return summary(entry);
+  }
+
+  /** Drops one pending password when the page never received it. */
+  discardPending(id: string): void {
+    const state = this.#read();
+    const entries = state.entries.filter(item => !(item.id === id && isPending(item)));
+    if (entries.length !== state.entries.length) this.#save({ version: 1, entries });
   }
 
   remove(origin: string): void {
@@ -144,6 +176,11 @@ export class CredentialVault {
 
   listEntries(): VaultEntrySummary[] {
     return this.#read().entries.map(summary);
+  }
+
+  isUsername(id: string, name: string): boolean {
+    const plain = (value: string) => value.trim().normalize('NFC').toLowerCase();
+    return this.#read().entries.some(entry => entry.id === id && plain(entry.username) === plain(name));
   }
 
   issueBlindTokens(origin: string, sessionId: string, scrubber: PiiScrubber, id?: string): BlindLoginTokens | undefined {

@@ -5,7 +5,7 @@ import type { Readable, Writable } from 'node:stream';
 import {
   HandshakeRequestSchema, HandshakeResponseSchema, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION,
 } from '@browsen/core-protocol/handshake';
-import { readFrames, writeFrame } from './native-stdio.js';
+import { nativeTransport, readFrames, writeFrame } from './native-stdio.js';
 import { connectBridge } from './transport.js';
 import type { TransportOptions } from './transport.js';
 
@@ -141,7 +141,7 @@ async function serveHost(
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  runHost(process.stdin, process.stdout).catch(() => {
+  runHost(process.stdin, process.stdout, { transport: nativeTransport() }).catch(() => {
     process.stderr.write('Browsen native host stopped after a transport or protocol error.\n');
     process.exitCode = 1;
   }).finally(() => process.stdin.destroy());

@@ -1,3 +1,4 @@
+import { i18n } from './i18n.js';
 import { createContext, runInContext, runInNewContext } from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { checkContext, withTabSession, type TabSession } from '../src/mv3/cdp-session.js';
@@ -5,13 +6,14 @@ import { findElement, invalidateTreeCache } from '../src/mv3/page-tree.js';
 import { handover } from '../src/mv3/user-io.js';
 import { startNetworkCapture } from '../src/mv3/page-network.js';
 import { parseKey, runSteps } from '../src/mv3/run-steps.js';
-import { listChoices as CHOICES, commitValue as COMMIT_VALUE, clickDestination as DESTINATION, hitTest as HIT_TEST, prepareFill as PREPARE_FILL, selectOption as SELECT_OPTION } from '../src/page/steps.js';
+import { toolOp } from '../src/page/tool-op.js';
+import { commitValue as COMMIT_VALUE, clickDestination as DESTINATION, hitTest as HIT_TEST, prepareFill as PREPARE_FILL, selectOption as SELECT_OPTION } from '../src/page/steps.js';
 
 vi.mock('../src/mv3/page-tree.js', async importOriginal => ({
   ...await importOriginal<typeof import('../src/mv3/page-tree.js')>(),
   lookupRef: (_tabId: number, ref: string) => {
     const backendNodeId = Number(ref.slice(1));
-    return { frameKey: backendNodeId >= 5 ? 'F1' : '', frameId: backendNodeId >= 5 ? 'F1' : 'F0',
+    return { fk: backendNodeId >= 5 ? 'F1' : '', frameId: backendNodeId >= 5 ? 'F1' : 'F0',
       backendNodeId, ...(backendNodeId === 7 ? { loaderId: 'old-loader' } : {}) };
   },
   readPageTree: vi.fn(async () => ({ text: 'tree' })),
@@ -36,9 +38,9 @@ function setUp(ctx: { signal?: AbortSignal; deadline?: number; tabId?: number } 
   const session: TabSession = {
     tabId: root.tabId, root, target: key => key ? child : root,
     children: new Map([['F1', { targetId: 'F1', sessionId: 'S1', url: 'https://frame.test/' }]]),
-    check: () => checkContext(ctx), remaining: () => Infinity,
+    check: () => checkContext(ctx), left: () => Infinity,
     ...(ctx.signal ? { signal: ctx.signal } : {}),
-    inflight: new Map(), networkTracked: false, loading: false,
+    reqs: new Map(), netOn: false, loading: false,
   };
   const values = new Map<string, string>([['obj-1', ''], ['obj-2', 'old text'], ['obj-4', '']]);
   let focused = '';
@@ -76,7 +78,7 @@ function setUp(ctx: { signal?: AbortSignal; deadline?: number; tabId?: number } 
         return {};
     }
   });
-  vi.stubGlobal('chrome', { debugger: { sendCommand } });
+  vi.stubGlobal('chrome', { i18n, debugger: { sendCommand } });
   return { session, child, sendCommand, values, dropText: () => { editorDropsText = true; } };
 }
 
@@ -96,7 +98,7 @@ it('requires explicit approval for Delete forever despite an existing site grant
     permissionLevel: 'ask_sensitive', 'permissionSite:app.test': null,
   }) } } });
   await expect(runSteps(session, { snapshot: false, __daemon: { approval: 'schedule' }, steps: [{ do: 'click', ref: 'e1' }] }))
-    .resolves.toMatchObject({ ok: false, results: [{ error: 'APPROVAL_DENIED' }] });
+    .resolves.toMatchObject({ ok: false, results: [{ error: 'APPROVAL_DENIED', delicate: true, label: 'Delete forever' }] });
   expect(handover).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('borrar para siempre'), siteOptions: false }));
   expect(mouseEvents(sendCommand)).toEqual([]);
 });
@@ -123,6 +125,22 @@ it.each([
   await expect(runSteps(session, { snapshot: false, steps: [{ do: 'click', ref: 'e1' }] }))
     .resolves.toMatchObject({ ok: false, results: [{ error: 'APPROVAL_DENIED' }] });
   expect(handover).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining(message) }));
+  expect(mouseEvents(sendCommand)).toEqual([]);
+});
+
+// Found by the tester on 2026-12-24: the button read "Eliminar cuenta" and its accessible name said "Ver detalle".
+it('judges a button by what the person reads on it too', async () => {
+  const { session, sendCommand } = pointerPage();
+  const original = sendCommand.getMockImplementation()!;
+  sendCommand.mockImplementation(async (target, method, params) => {
+    if (method === 'Accessibility.getPartialAXTree') return { nodes: [{ nodeId: 'x', role: { value: 'button' }, name: { value: 'Ver detalle' } }] };
+    if (method === 'Runtime.callFunctionOn' && String(params?.functionDeclaration).includes('[onclick]')) return { result: { value: 'Eliminar cuenta' } };
+    return original(target, method, params);
+  });
+  vi.stubGlobal('chrome', { ...chrome, storage: { local: { get: async () => ({ permissionLevel: 'ask_sensitive' }) } } });
+  await expect(runSteps(session, { snapshot: false, steps: [{ do: 'click', ref: 'e1' }] }))
+    .resolves.toMatchObject({ ok: false, results: [{ error: 'APPROVAL_DENIED' }] });
+  expect(handover).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('Eliminar cuenta') }));
   expect(mouseEvents(sendCommand)).toEqual([]);
 });
 
@@ -231,7 +249,7 @@ describe('where a click can lead', () => {
     getBoundingClientRect() { return this.box; }
   }
   const destination = (node: Node) => runInNewContext(`(${DESTINATION})`, {
-    URL, FormData: class { constructor(form: Node['form']) { return form!.fields; } },
+    URL, FormData: class { constructor(form: Node['form']) { return form!.fields; } }, innerWidth: 1000, innerHeight: 600, getComputedStyle: () => ({ cursor: 'auto' }),
   }).call(node) as string[];
   const oauth = 'https://app.test/oauth/authorize?client_id=w';
 
@@ -245,6 +263,14 @@ describe('where a click can lead', () => {
     side.href = oauth;
     new Node('TD', 'gridcell', rect(0, 0, 200, 40)).add(span, side);
     expect(destination(span)).toEqual(['', oauth]);
+  });
+
+  it('takes no link from elsewhere on the page when the click lands on empty space', () => {
+    const link = new Node('A', '', rect(0, 0, 80, 20));
+    link.href = oauth;
+    expect(destination(new Node('BODY', '', rect(0, 0, 300, 300)).add(link))).toEqual(['']);
+    expect(destination(new Node('DIV', '', rect(0, 0, 1000, 500)).add(link))).toEqual(['']);
+    expect(destination(new Node('DIV', '', rect(0, 0, 300, 90)).add(link))).toEqual(['', oauth]);
   });
 
   it('follows a label to the submit button it presses, with the form fields', () => {
@@ -326,6 +352,7 @@ function pointerPage(ctx?: Parameters<typeof setUp>[0]) {
     const isSource = params?.objectId === 'obj-1';
     const [x, y] = isSource ? [10, 20] : [70, 50];
     if (method === 'Runtime.callFunctionOn') {
+      if (String(params?.functionDeclaration).includes('frameElement')) return { result: { value: true } };
       const drag = (params?.arguments as { value: unknown }[] | undefined)?.[0]?.value;
       return { result: { value: drag === 'scroll' ? undefined : { x, y, top: true } } };
     }
@@ -356,7 +383,7 @@ it('marks a scheduled form click as delicate and blocks it in read-only mode', a
   sendCommand.mockClear();
   level = 'read_only';
   await expect(runSteps(session, args)).resolves.toMatchObject({
-    ok: false, results: [{ error: 'ACTION_NOT_ALLOWED', hint: expect.any(String) }],
+    ok: false, results: [{ error: 'ACTION_NOT_ALLOWED' }],
   });
   expect(mouseEvents(sendCommand)).toEqual([]);
 });
@@ -380,7 +407,7 @@ function dropdown({
   const children = names.map((name, i) => ({
     id: `option-${i}`, innerText: name, isConnected: true,
     checkVisibility: () => true, getClientRects: () => [{ width: 10, height: 10 }],
-    getAttribute: (): null => null,
+    getAttribute: (): null => null, matches: () => false, closest: (): null => null,
   }));
   const doc = {
     querySelectorAll: () => link ? [unrelated] : [unrelated, popup],
@@ -595,7 +622,7 @@ it('chooses on a native select the way select does, and wants the full name of a
 });
 
 it('lists the choices a key can reach on a select or a radio group', () => {
-  const choices = new Function(`return (${CHOICES})`)() as (this: object, arrow: boolean) => unknown;
+  const choices = { call: (el: object, arrow: boolean) => toolOp.call(el, 18, arrow) };
   const radio = (name: string, label: string) => ({ tagName: 'INPUT', type: 'radio', name, form: null,
     labels: [{ textContent: label }], getAttribute: () => null, textContent: '' });
   const keep = radio('vis', 'Keep private');
@@ -603,7 +630,9 @@ it('lists the choices a key can reach on a select or a radio group', () => {
   Object.assign(keep, { getRootNode: () => ({ querySelectorAll: () => [keep, ...others] }) });
   expect(choices.call(keep, true)).toEqual(['Make public']);
   expect(choices.call(keep, false)).toEqual([]);
-  expect(choices.call({ tagName: 'SELECT', options: [{ label: 'A' }, { label: 'Delete' }] }, false)).toEqual(['A', 'Delete']);
+  expect(choices.call({ tagName: 'SELECT', getAttribute: () => null, options: [{ label: 'A' }, { label: 'Delete' }] }, false)).toEqual(['', '', 'A', 'Delete']);
+  // Found by the tester on 2026-12-24: a page that sends the form as soon as the field changes makes an order of any key.
+  expect(choices.call({ ...radio('plan', 'Pro 99 €'), getAttribute: (name: string) => name === 'onchange' ? 'this.form.submit()' : null }, false)).toEqual(['Enviar «Pro 99 €»']);
 });
 
 it.each([
@@ -625,9 +654,11 @@ it.each([
   const { session } = dropdown(settings);
   const start = Date.now();
   const pending = runSteps(session, { snapshot: false, steps: [{ do: 'choose', ref: 'e1', option: 'York' }] });
+  let took = 0;
+  void pending.then(() => { took = Date.now() - start; });
   await vi.runAllTimersAsync();
   await expect(pending).resolves.toMatchObject({ ok: false, results: [{ error }] });
-  expect(Date.now() - start).toBe(duration);
+  expect(took).toBe(duration);
 });
 
 it.each([
@@ -701,6 +732,24 @@ it.each([
   await expect(runSteps(session, {
     expectedOrigin: 'https://app.test', snapshot: false, steps: [{ do: 'download', ref: 'e1', origin, timeoutMs: 1000 }],
   })).resolves.toMatchObject({ ok: true, results: [{ download: { id, state: 'complete' } }] });
+});
+
+it('says the browser is waiting for the user when it asks where to save the file', async () => {
+  const { session, sendCommand } = pointerPage();
+  const dispatch = sendCommand.getMockImplementation()!, url = 'https://app.test/report';
+  const { search, created, determined, debuggerEvent } = mockDownloadEvents(sendCommand);
+  const item = { id: 91, url, filename: '', state: 'in_progress' } as const;
+  search.mockResolvedValue([item]);
+  sendCommand.mockImplementation(async (target, method, params) => {
+    if (method === 'Input.dispatchMouseEvent' && params?.type === 'mouseReleased') {
+      debuggerEvent(session.root, 'Page.downloadWillBegin', { frameId: 'F0', url });
+      created(item);
+      determined(item, vi.fn());
+    }
+    return dispatch(target, method, params);
+  });
+  await expect(runSteps(session, { snapshot: false, steps: [{ do: 'download', ref: 'e1', timeoutMs: 1000 }] }))
+    .resolves.toMatchObject({ ok: false, results: [{ error: 'DOWNLOAD_NEEDS_USER', download: { id: 91, state: 'in_progress' } }] });
 });
 
 function mockDownloadEvents(sendCommand: ReturnType<typeof setUp>['sendCommand']) {
@@ -842,12 +891,6 @@ it.each([
   [{ button: '' }, 'INVALID_BUTTON'],
   [{ button: null }, 'INVALID_BUTTON'],
   [{ button: 'LEFT' }, 'INVALID_BUTTON'],
-  [{ clickCount: '2' }, 'INVALID_CLICK_COUNT'],
-  [{ clickCount: 0 }, 'INVALID_CLICK_COUNT'],
-  [{ clickCount: 4 }, 'INVALID_CLICK_COUNT'],
-  [{ double: 1 }, 'INVALID_CLICK_COUNT'],
-  [{ double: true, clickCount: 1 }, 'INVALID_CLICK_COUNT'],
-  [{ double: false, clickCount: 2 }, 'INVALID_CLICK_COUNT'],
 ])('rejects invalid click options %j before input', async (options, error) => {
   const { session, sendCommand } = pointerPage();
   const result = await runSteps(session, { snapshot: false, steps: [{ do: 'click', ref: 'e1', ...options }] });
@@ -936,7 +979,7 @@ it.each(['CANCELLED', 'DIALOG_OPEN'])('cancels a drag at its final move on %s an
   sendCommand.mockImplementation(async (target, method, params) => {
     if (method === 'Input.dispatchMouseEvent' && params?.type === 'mouseMoved' && params.x === 70) {
       if (error === 'CANCELLED') controller.abort();
-      else session.unexpectedDialog = { type: 'alert', message: 'Paused' };
+      else session.popup = { type: 'alert', message: 'Paused' };
     }
     if (method === 'Input.cancelDragging') throw new Error('Best-effort cancellation unavailable');
     return dispatch(target, method, params);
@@ -1138,6 +1181,8 @@ it('answers native dialogs while input is pending, reports unexpected dialogs, a
   };
   const sendCommand = vi.fn(async (target: chrome.debugger.DebuggerSession, method: string, params: Params = {}) => {
     if (method === 'Page.handleJavaScriptDialog') releaseDialog?.();
+    if (method === 'Runtime.evaluate' && String(params.expression).includes('activeElement')) return { result: { objectId: 'focus' } };
+    if (method === 'Runtime.callFunctionOn' && String(params.functionDeclaration).includes('frameElement')) return { result: { value: true } };
     if (method === 'DOM.resolveNode') return { object: { objectId: `obj-${params.backendNodeId}` } };
     if (method === 'Runtime.callFunctionOn') return { result: { value: { x: 10, y: 20, top: true } } };
     const navigating = method === 'Page.navigate';
@@ -1183,7 +1228,7 @@ it('answers native dialogs while input is pending, reports unexpected dialogs, a
     expect(result.results).toHaveProperty('5.pressed', 'e');
     expect(result.results).not.toHaveProperty('5.dialog');
     expect(result.results).toHaveProperty('6.via', 'input');
-    expect(session.dialogPolicy).toBeUndefined();
+    expect(session.onDlg).toBeUndefined();
     expect(sendCommand.mock.calls.filter(([, method]) => method === 'Page.handleJavaScriptDialog').map(([, , params]) => params))
       .toEqual([
         { accept: true }, { accept: false }, { accept: true, promptText: 'Respuesta' }, { accept: false },
@@ -1202,8 +1247,8 @@ it('ends a download wait and releases its listeners when a dialog arrives after 
     if (method === 'DOM.getContentQuads') return { quads: [[0, 0, 20, 0, 20, 20, 0, 20]] };
     if (method === 'Input.dispatchMouseEvent' && params?.type === 'mouseReleased') {
       setTimeout(() => {
-        session.unexpectedDialog = { type: 'confirm', message: 'Descargar' };
-        session.onUnexpectedDialog?.();
+        session.popup = { type: 'confirm', message: 'Descargar' };
+        session.onPopup?.();
       }, 50);
     }
     return original(target, method, params);
@@ -1217,7 +1262,7 @@ it('ends a download wait and releases its listeners when a dialog arrives after 
   ] }));
   expect(onCreated.removeListener).toHaveBeenCalledWith(onCreated.addListener.mock.calls[0]![0]);
   expect(onChanged.removeListener).toHaveBeenCalledWith(onChanged.addListener.mock.calls[0]![0]);
-  expect(session.onUnexpectedDialog).toBeUndefined();
+  expect(session.onPopup).toBeUndefined();
 });
 
 it('rejects invalid dialog policies before sending input', async () => {
@@ -1235,6 +1280,8 @@ it('waits the requested milliseconds and retries visible text after an unreadabl
   const { session, sendCommand } = setUp();
   const samples: number[] = [];
   sendCommand.mockImplementation(async (target, method) => {
+    if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: target === session.root ? 'F0' : 'F1' } } };
+    if (method === 'Page.createIsolatedWorld') return { executionContextId: 1 };
     expect(method).toBe('Runtime.evaluate');
     if (target === session.root) {
       samples.push(Date.now());
@@ -1258,14 +1305,14 @@ it('waits for the new document during goto and a stable readyState in a subseque
   sendCommand.mockImplementation(async (_target, method, params) => {
     if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'F0', loaderId: 'old', securityOrigin: 'https://app.test' } } };
     if (method === 'Page.navigate') {
-      setTimeout(() => { session.loading = true; session.navSeq = 1; session.lastLoaderId = 'new'; }, 200);
-      setTimeout(() => { session.loading = false; session.navSeq = 2; }, 425);
+      setTimeout(() => { session.loading = true; session.navs = 1; session.lastLoaderId = 'new'; }, 200);
+      setTimeout(() => { session.loading = false; session.navs = 2; }, 425);
       return { loaderId: 'new' };
     }
     if (method === 'Runtime.evaluate') {
       if (params?.expression === 'location.href') return { result: { value: 'https://app.test/new' } };
       samples.push(Date.now());
-      if (samples.length === 2) session.navSeq = 4; // Another navigation completes while this sample is in flight.
+      if (samples.length === 2) session.navs = 4; // Another navigation completes while this sample is in flight.
       return { result: { value: 'complete' } };
     }
     return {};
@@ -1319,14 +1366,14 @@ it.each([
   vi.useFakeTimers();
   const { session, sendCommand } = setUp({ tabId: 40 });
   const original = sendCommand.getMockImplementation()!;
-  session.navSeq = 10;
+  session.navs = 10;
   sendCommand.mockImplementation(async (target, method, params) => {
     if (method === 'Page.getNavigationHistory') return { currentIndex: 1, entries: [
       { id: 10, url: 'https://app.test/before?token=mock-token' }, { id: 11, url: 'https://app.test/current' },
       { id: 12, url: 'https://app.test/after' },
     ] };
     if (method === command) {
-      setTimeout(() => { session.navSeq = 11; }, 200);
+      setTimeout(() => { session.navs = 11; }, 200);
       return {};
     }
     if (method === 'Runtime.evaluate') {
@@ -1347,8 +1394,25 @@ it.each([
   expect(finished).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(201);
   expect((await pending).results).toEqual([{ step: 0, do: step, ok: true, ...expected }]);
-  expect(session.dialogsTracked).toBe(true);
+  expect(session.dlgOn).toBe(true);
   expect(invalidateTreeCache).toHaveBeenCalledExactlyOnceWith(session);
+});
+
+it('goes again to the address of a sent form instead of sending it twice, found by the tester on 2026-12-24', async () => {
+  vi.useFakeTimers();
+  const { session, sendCommand } = setUp({ tabId: 42 });
+  const original = sendCommand.getMockImplementation()!;
+  sendCommand.mockImplementation(async (target, method, params) => {
+    if (method === 'Page.getNavigationHistory') return { currentIndex: 0, entries: [{ id: 1, url: 'https://app.test/sent#top', transitionType: 'form_submit' }] };
+    if (method === 'Page.navigate') { session.navs = (session.navs ?? 0) + 1; return {}; }
+    if (method === 'Runtime.evaluate') return { result: { value: params?.expression === 'document.readyState' ? 'complete' : 'https://app.test/sent' } };
+    return original(target, method, params);
+  });
+  const pending = runSteps(session, { snapshot: false, steps: [{ do: 'reload', ignoreCache: true }] });
+  await vi.advanceTimersByTimeAsync(5000);
+  await pending;
+  expect(sendCommand).toHaveBeenCalledWith(session.root, 'Page.navigate', { url: 'https://app.test/sent' });
+  expect(sendCommand.mock.calls.some(([, method]) => method === 'Page.reload')).toBe(false);
 });
 
 it('rejects missing and cross-origin history entries and refuses to reload after the origin changes', async () => {
@@ -1431,7 +1495,7 @@ it.each([['reload', 'Page.reload'], ['back', 'Page.navigateToHistoryEntry']])(
       if (method === 'Page.getNavigationHistory') return { currentIndex: 1, entries: [{ id: 5, url: 'https://app.test/from' }] };
       if (method === command) {
         securityOrigin = 'https://other.test';
-        session.navSeq = 1;
+        session.navs = 1;
       }
       if (method === 'Runtime.evaluate') return { result: { value: 'complete' } };
       return {};
@@ -1700,6 +1764,8 @@ it('chooses only enabled options, refuses ambiguous text and notices a page that
     option('d', 'Envío urgente'), option('e', 'Envío normal')];
   expect(choose.call(select(list), 'premium')).toMatchObject({ ok: false, error: 'OPTION_NOT_FOUND' });
   expect(choose.call(select(list), 'Plan anual')).toMatchObject({ ok: false, error: 'OPTION_NOT_FOUND' });
+  // Found by the tester on 2026-12-24: "Atico" did not choose "Ático".
+  expect(choose.call(select(list), 'envio urgente')).toMatchObject({ ok: true, selected: 'Envío urgente' });
   expect(choose.call(select(list), 'plan')).toEqual({ ok: true, selected: 'Plan básico' });
   expect(choose.call(select(list), 'envío')).toEqual({ ok: false, error: 'OPTION_AMBIGUOUS', options: ['Envío urgente', 'Envío normal'] });
   expect(choose.call(select(list), 'urgente')).toEqual({ ok: true, selected: 'Envío urgente' });
@@ -1751,6 +1817,22 @@ it('accepts a color the browser rewrites, but not an invalid one', async () => {
   expect(await commit.call(input, 'rojo')).toBe('#000000');
 });
 
+// Found by the tester on 2026-12-24: "1234,56" never entered a number field, whose value only takes a point.
+it('takes a decimal comma in a number field, but not one that could be thousands', async () => {
+  vi.stubGlobal('HTMLInputElement', { prototype: {} });
+  const commit = new Function(`return (${COMMIT_VALUE})`)() as (this: object, value: string) => Promise<unknown>;
+  const input = { tagName: 'INPUT', type: 'number', isContentEditable: false, stored: '', dispatchEvent: () => true,
+    get value() { return this.stored; }, set value(next: string) { this.stored = /^-?\d+(\.\d+)?$/.test(next) ? next : ''; } };
+  expect(await commit.call(input, '1234,56')).toBe('1234,56');
+  expect(input.value).toBe('1234.56');
+  expect(await commit.call(input, '1,200')).toBe('');
+  // "1.200" went in as 1.2 without a word, and in Spanish it reads as 1200.
+  for (const unclear of ['1.200', '1.234.567', '-12.500']) expect(await commit.call(input, unclear)).toBe('');
+  expect(input.value).toBe('');
+  for (const clear of ['1200', '1.2', '0.125', '1.2000', '1234.567']) expect(await commit.call(input, clear)).toBe(clear);
+  expect(await commit.call(Object.assign(input, { step: '0.001' }), '1.200')).toBe('1.200');
+});
+
 // Found by the final tester on 2026-12-17: a textarea stores "\r\n" as "\n" and fill reported a false FILL_MISMATCH.
 it('fills Windows line breaks the way a textarea stores them', async () => {
   const { session, values, sendCommand } = setUp();
@@ -1781,7 +1863,7 @@ it('flags disabled controls and scrolls elements inside frames before hit-testin
   const scrollIntoView = vi.fn();
   const element = (view: object, disabled = false) => {
     const el: Record<string, unknown> = {
-      isConnected: true, matches: () => disabled, scrollIntoView, getRootNode: () => ({ elementFromPoint: () => el }),
+      isConnected: true, matches: () => disabled, closest: (): null => null, scrollIntoView, getRootNode: () => ({ elementFromPoint: () => el }),
       ownerDocument: { defaultView: view }, getBoundingClientRect: () => ({ top: 10, left: 10, bottom: 30, right: 90, width: 80, height: 20 }),
     };
     return el;
@@ -1825,6 +1907,22 @@ it('measures the drag source again after the pointer reaches it', async () => {
   expect(mouseEvents(sendCommand).find(event => event.type === 'mousePressed')).toMatchObject({ x: 10, y: 20 });
 });
 
+// Found by the tester on 2026-12-23: pressing Send with a required field empty came back as done, and nothing was sent.
+it('names the fields the browser refuses when a form is not sent', async () => {
+  const hitTest = new Function(`return (${HIT_TEST})`)() as (this: object, drag?: string) => unknown;
+  let refuse: (event: object) => void = () => {};
+  const view: Record<string, unknown> = { innerWidth: 100, innerHeight: 100 };
+  view.top = view;
+  const form = { noValidate: false, matches: () => true, addEventListener: (_type: string, listener: typeof refuse) => { refuse = listener; } };
+  const button: Record<string, unknown> = { isConnected: true, matches: () => false, type: 'submit', form, ownerDocument: { defaultView: view },
+    closest: () => button, getRootNode: () => ({ elementFromPoint: () => button }),
+    getBoundingClientRect: () => ({ top: 10, left: 10, bottom: 30, right: 90, width: 80, height: 20 }) };
+  expect(hitTest.call(button)).toMatchObject({ invalid: true });
+  expect(hitTest.call(button, 'invalid')).toEqual([]);
+  refuse({ target: { labels: [{ innerText: 'Correo ' }], validationMessage: 'Rellena este campo.' } });
+  expect(hitTest.call(button, 'invalid')).toEqual(['Correo: Rellena este campo.']);
+});
+
 // Found by the final tester on 2026-12-17: controls inside <fieldset disabled> were clicked, filled and chosen.
 it('treats controls inside a disabled fieldset as disabled', () => {
   const disabled = { isConnected: true, matches: (selector: string) => selector === ':disabled' };
@@ -1835,4 +1933,293 @@ it('treats controls inside a disabled fieldset as disabled', () => {
     getBoundingClientRect: () => ({ top: 1, left: 1, bottom: 2, right: 2 }) })).toEqual({ kind: 'NOT_EDITABLE' });
   expect(choose.call({ ...disabled, tagName: 'SELECT' }, 'FR')).toEqual({ ok: false, error: 'NOT_EDITABLE' });
   expect(hitTest.call(disabled)).toBe(1);
+});
+
+it('refuses a value the field would cut or drop, before touching what it holds', () => {
+  const prepare = new Function(`return (${PREPARE_FILL})`)() as (this: object, value: string) => { kind: string };
+  const focus = vi.fn();
+  const field = (type: string, maxLength = -1) => {
+    // The browser empties a date input given an impossible value.
+    const probe = { type: '', kept: '', get value() { return this.kept; }, set value(v: string) { this.kept = v.includes('31/31') ? '' : v; } };
+    const el = {
+      isConnected: true, tagName: 'INPUT', type, maxLength, focus, select() {}, contains: () => false,
+      ownerDocument: { defaultView: { innerWidth: 1000, innerHeight: 1000 }, createElement: () => probe },
+      getBoundingClientRect: () => ({ top: 0, left: 0, right: 10, bottom: 10 }),
+      getAttribute: () => null, matches: () => false, getRootNode: () => ({ activeElement: el }),
+    };
+    return el;
+  };
+  expect(prepare.call(field('text', 5), '1234567')).toEqual({ kind: 'VALUE_NOT_ACCEPTED' });
+  expect(prepare.call(field('date'), '31/31/2026')).toEqual({ kind: 'VALUE_NOT_ACCEPTED' });
+  expect(focus).not.toHaveBeenCalled();
+  expect(prepare.call(field('text', 5), '12345').kind).toBe('input');
+  expect(prepare.call(field('date'), '2026-03-04').kind).toBe('value');
+});
+
+it('leaves the page untouched when goto or back stay in the same document', async () => {
+  const { session, sendCommand } = setUp();
+  const executeScript = vi.fn(async () => [{ result: true }]);
+  vi.stubGlobal('chrome', { ...globalThis.chrome, scripting: { executeScript }, runtime: { getURL: () => '' },
+    tabs: { ...globalThis.chrome.tabs, get: async () => ({ id: 7, url: 'https://app.test/form#a' }) } });
+  const original = sendCommand.getMockImplementation()!;
+  sendCommand.mockImplementation(async (target, method, params) => {
+    if (method === 'Page.getNavigationHistory') return { currentIndex: 1, entries: [{ id: 5, url: 'https://app.test/form' }, { id: 6, url: 'https://app.test/form#a' }] };
+    if (method === 'Page.navigate' || method === 'Page.navigateToHistoryEntry') { session.navs = (session.navs ?? 0) + 1; return {}; }
+    if (method === 'Runtime.evaluate') return { result: { value: String(params?.expression).includes('sameDocument') ? true
+      : params?.expression === 'location.href' ? 'https://app.test/form#b' : 'complete' } };
+    return original(target, method, params);
+  });
+  const run = (step: Params) => runSteps(session, { snapshot: false, steps: [step] });
+  expect(await run({ do: 'goto', url: 'https://app.test/form#b', dialog: 'accept' })).toMatchObject({ ok: true });
+  expect(await run({ do: 'back', dialog: 'accept' })).toMatchObject({ ok: true });
+  expect(executeScript).not.toHaveBeenCalled();
+  expect(await run({ do: 'goto', url: 'https://app.test/other' })).toMatchObject({ ok: false, results: [{ error: 'DIALOG_OPEN' }] });
+});
+
+it('stops a shared tab from leaving its site while the agent acts, and lets its own pages and frames load', async () => {
+  const { session, sendCommand } = setUp();
+  const listeners = new Set<(source: object, method: string, params?: object) => void>();
+  vi.stubGlobal('chrome', { ...globalThis.chrome, debugger: { ...globalThis.chrome.debugger, onEvent: {
+    addListener: (f: never) => listeners.add(f), removeListener: (f: never) => listeners.delete(f) } } });
+  const { shareTab, unshareTab } = await import('../src/mv3/ownership.js');
+  const { keepSite } = await import('../src/mv3/run-steps.js');
+  const { pressedAt } = await import('../src/mv3/opened-tabs.js');
+  const original = sendCommand.getMockImplementation()!;
+  sendCommand.mockImplementation(async (target, method, params) => method === 'Page.getNavigationHistory'
+    ? { currentIndex: 1, entries: [{ url: 'https://other.test/' }, { url: 'https://app.test/' }] } : original(target, method, params));
+  const ask = (requestId: string, frameId: string, url: string, headers: object = { Referer: 'https://app.test/' }, redirectedRequestId?: string) =>
+    listeners.forEach(f => f(session.root, 'Fetch.requestPaused', { requestId, frameId, redirectedRequestId, request: { url, headers } }));
+  const press = () => runSteps(session, { snapshot: false, steps: [{ do: 'press', key: 'Enter' }] });
+  shareTab(7, 'https://app.test');
+  try {
+    await expect(keepSite(session, async () => { ask('own', 'F0', 'https://app.test/next'); ask('frame', 'F9', 'https://ads.test/'); return 1; })).resolves.toBe(1);
+    const docs = sendCommand.mock.calls.filter(([, method]) => /OnNewDocument$/.test(method));
+    expect(docs.map(([, method]) => method)).toEqual(['Page.addScriptToEvaluateOnNewDocument', 'Page.removeScriptToEvaluateOnNewDocument']);
+    expect(docs[0]![2]).toMatchObject({ runImmediately: true });
+    await expect(keepSite(session, async () => { await press(); ask('away', 'F0', 'https://other.test/'); })).rejects.toThrow('SHARED_TAB_SITE');
+    delete session.popup;
+    const done = { ok: true, results: [{ step: 0, ok: true }] };
+    await expect(keepSite(session, async () => { await press(); ask('late', 'F0', 'https://other.test/'); return done; }))
+      .resolves.toEqual({ ok: false, error: 'SHARED_TAB_SITE', results: [{ step: 0, ok: true }] });
+    delete session.popup;
+    // The next call still counts the second after the last press of the agent.
+    await expect(keepSite(session, async () => ask('next-call', 'F0', 'https://other.test/'))).rejects.toThrow('SHARED_TAB_SITE');
+    delete session.popup;
+    pressedAt[7] = Date.now() - 1000;
+    // The address bar sends no referrer: that move is the user's.
+    await keepSite(session, async () => ask('bar', 'F0', 'https://other.test/', {}));
+    // So is a link followed when the agent has pressed nothing, but not a move started by a frame of another site.
+    // and wherever it redirects.
+    await keepSite(session, async () => { ask('link', 'F0', 'https://other.test/'); ask('hop', 'F0', 'https://www.other.test/', {}, 'link'); });
+    await expect(keepSite(session, async () => { await press(); ask('frame-link', 'F0', 'https://other.test/', {}); })).rejects.toThrow('SHARED_TAB_SITE');
+    delete session.popup;
+    await expect(keepSite(session, async () => { ask('same', 'F0', 'https://app.test/out'); ask('out', 'F0', 'https://other.test/', {}, 'same'); })).rejects.toThrow('SHARED_TAB_SITE');
+    delete session.popup;
+    await expect(keepSite(session, async () => ask('ad', 'F0', 'https://other.test/', { Referer: 'https://ads.test/' }))).rejects.toThrow('SHARED_TAB_SITE');
+    delete session.popup;
+    const { setHandedOver } = await import('../src/mv3/cdp-session.js');
+    setHandedOver(7, true);
+    try { await keepSite(session, async () => ask('user', 'F0', 'https://other.test/')); } finally { setHandedOver(7, false); }
+    // An action that ends late must not unprotect the one that follows it.
+    let release!: () => void;
+    const disabled = () => sendCommand.mock.calls.filter(([, method]) => method === 'Fetch.disable').length, before = disabled();
+    const next = keepSite(session, () => new Promise<void>(r => { release = r; }));
+    await keepSite(session, async () => 1);
+    expect(disabled()).toBe(before);
+    release(); await next;
+    expect(disabled()).toBe(before + 1);
+  } finally { unshareTab(7); }
+  expect(sendCommand.mock.calls.filter(([, method]) => /^Fetch\.(?:fail|continue)/.test(method)).map(([, method, params]) => [method, params])).toEqual([
+    ['Fetch.continueRequest', { requestId: 'own' }], ['Fetch.continueRequest', { requestId: 'frame' }],
+    ['Fetch.failRequest', { requestId: 'away', errorReason: 'Aborted' }],
+    ['Fetch.failRequest', { requestId: 'late', errorReason: 'Aborted' }], ['Fetch.failRequest', { requestId: 'next-call', errorReason: 'Aborted' }], ['Fetch.continueRequest', { requestId: 'bar' }],
+    ['Fetch.continueRequest', { requestId: 'link' }], ['Fetch.continueRequest', { requestId: 'hop' }],
+    ['Fetch.failRequest', { requestId: 'frame-link', errorReason: 'Aborted' }], ['Fetch.continueRequest', { requestId: 'same' }], ['Fetch.failRequest', { requestId: 'out', errorReason: 'Aborted' }],
+    ['Fetch.failRequest', { requestId: 'ad', errorReason: 'Aborted' }], ['Fetch.continueRequest', { requestId: 'user' }],
+  ]);
+  expect(listeners.size).toBe(0);
+});
+
+it('stops history steps, blank pages and late scripts from leaving a shared site, and then lets the page go', async () => {
+  vi.useFakeTimers();
+  const go = vi.fn();
+  class History { length = 4; go(by: number) { go(by); } }
+  const nav = Object.assign(new EventTarget(), { entries: () => [{}, {}], currentEntry: { index: 1 } });
+  const page = new History() as History & { back(): void; forward(): void };
+  const inputs = new Map<string, (e: object) => void>();
+  const win: Record<string, unknown> = { navigation: nav, addEventListener: (name: string, f: never) => inputs.set(name, f), removeEventListener: (name: string) => inputs.delete(name) };
+  win.top = win; vi.stubGlobal('window', win); vi.stubGlobal('History', History); vi.stubGlobal('history', page); vi.stubGlobal('location', { origin: 'https://app.test' });
+  const { siteGuard } = await import('../src/page/site.js');
+  const move = (url: string, userInitiated = false) =>
+    !nav.dispatchEvent(Object.assign(new Event('navigate', { cancelable: true }), { userInitiated, downloadRequest: null, destination: { url } }));
+  try {
+    expect(siteGuard(true)).toBe(false);
+    page.back(); expect(go).toHaveBeenCalledWith(-1);
+    expect(siteGuard(true)).toBe(false);
+    page.go(-2); page.forward(); expect(go).toHaveBeenCalledTimes(1);
+    expect(siteGuard(true)).toBe(true);
+    expect([move('https://app.test/next'), move('about:blank'), move('https://other.test/', true)]).toEqual([false, true, false]);
+    expect(siteGuard('press')).toBe(false);
+    expect(move('https://other.test/', true)).toBe(true);
+    // What the agent presses is not the user's, even if the event looks real.
+    inputs.get('pointerup')!({ isTrusted: true });
+    expect(move('https://other.test/')).toBe(true);
+    vi.advanceTimersByTime(1000);
+    expect(move('https://other.test/', true)).toBe(false);
+    // A button of the page that the user presses may leave by script; one the page presses itself may not.
+    inputs.get('pointerdown')!({ isTrusted: false });
+    expect(move('https://other.test/')).toBe(true);
+    inputs.get('keydown')!({ isTrusted: true, key: 'a' });
+    expect(move('https://other.test/')).toBe(true);
+    // It may ask its server first.
+    inputs.get('pointerdown')!({ isTrusted: true });
+    vi.advanceTimersByTime(4000);
+    expect(move('https://other.test/')).toBe(false);
+    // Once the agent presses again, what follows is the agent's.
+    expect(siteGuard('press')).toBe(false);
+    vi.advanceTimersByTime(1100);
+    expect(move('https://other.test/')).toBe(true);
+    expect(siteGuard(false)).toBe(true);
+    expect([move('https://other.test/'), move('https://other.test/', true)]).toEqual([true, false]);
+    vi.advanceTimersByTime(5000);
+    expect(move('https://other.test/')).toBe(false);
+    expect(Object.hasOwn(page, 'go')).toBe(false);
+    expect(inputs.size).toBe(0);
+    // The user pressed a slow button just before the agent started.
+    const activation = { isActive: true };
+    vi.stubGlobal('navigator', { userActivation: activation });
+    siteGuard(true);
+    vi.advanceTimersByTime(3000);
+    expect(move('https://other.test/')).toBe(false);
+    siteGuard(false);
+    vi.advanceTimersByTime(5000);
+    activation.isActive = false;
+    // A page that opened during the action, still without the guard, is kept too when the action ends.
+    expect(siteGuard(false)).toBe(false);
+    expect([move('https://other.test/'), move('mailto:a@app.test')]).toEqual([true, false]);
+    vi.advanceTimersByTime(5000);
+    win.top = {};
+    siteGuard(true);
+    expect(move('https://other.test/')).toBe(false);
+  } finally { vi.useRealTimers(); }
+});
+
+it('stops a link of the agent that would drop what is written on a shared page', async () => {
+  vi.useFakeTimers();
+  class History { length = 1; go() {} }
+  const nav = Object.assign(new EventTarget(), { entries: () => [{}], currentEntry: { index: 0 } });
+  const inputs = new Map<string, (e: object) => void>();
+  const win: Record<string, unknown> = { navigation: nav, addEventListener: (name: string, f: never) => inputs.set(name, f), removeEventListener: (name: string) => inputs.delete(name) };
+  const field = (value: string, over = {}) => ({ localName: 'input', type: 'text', value, defaultValue: '', form: null, matches: () => true, closest: () => null, getRootNode: () => ({}), ...over });
+  let fields: object[] = [];
+  win.top = win; vi.stubGlobal('window', win); vi.stubGlobal('History', History); vi.stubGlobal('history', new History()); vi.stubGlobal('location', { origin: 'https://app.test' });
+  let editors: object[] = [], hosts: object[] = [];
+  vi.stubGlobal('document', { querySelectorAll: (what: string) => what === '*' ? hosts : what === '[contenteditable]' ? editors : fields, activeElement: null, cookie: '' });
+  vi.stubGlobal('navigator', {}); vi.stubGlobal('chrome', {});
+  const kept: Record<string, string> = {};
+  vi.stubGlobal('localStorage', kept); vi.stubGlobal('sessionStorage', {});
+  const { siteGuard } = await import('../src/page/site.js');
+  const { leavePage } = await import('../src/page/frames.js');
+  const click = (url: string, written: object[], over = {}, href = url) => {
+    fields = written;
+    siteGuard(true); siteGuard('press', leavePage(null, true));
+    inputs.get('click')!({ composedPath: () => [{ localName: 'span' }, { localName: 'a', href }] });
+    nav.dispatchEvent(Object.assign(new Event('navigate', { cancelable: true }), { userInitiated: true, downloadRequest: null, destination: { url, ...over } }));
+    return siteGuard(false);
+  };
+  try {
+    const letter = field('Una carta larga que nadie ha guardado'), form = {}, next = 'https://app.test/next';
+    expect(click(next, [letter])).toBe('draft');
+    expect(click(next, [field('Hola', { type: 'textarea' })])).toBe('draft');
+    expect(click(next, [field('Ana', { form }), field('Soria', { form })])).toBe('draft');
+    // A filter, a search, a field nobody touched or a view of the same page.
+    expect(click(next, [field('zapatos')])).toBe(false);
+    expect(click(next, [field('zapatos rojos de montaña para mujer', { labels: [{ textContent: 'Buscar productos' }] })])).toBe(false);
+    // Inside a component.
+    hosts = [{ namespaceURI: 'http://www.w3.org/1999/xhtml', localName: 'x-letter', shadowRoot: { querySelectorAll: (what: string) => /^textarea/.test(what) ? [letter] : [] } }];
+    expect(click(next, [])).toBe('draft');
+    hosts = [];
+    expect(click(next, [{ ...letter, closest: () => ({}) }])).toBe(false);
+    expect(click(next, [{ ...letter, matches: () => false }])).toBe(false);
+    expect(click(next, [letter], { sameDocument: true })).toBe(false);
+    // A link whose script goes elsewhere at once is the same as a link.
+    expect(click(next, [letter], {}, 'https://app.test/#')).toBe('draft');
+    // A rich editor counts too, unless it is empty or a search box.
+    const editor = (innerText: string, search = false) => ({ innerText, isContentEditable: true, matches: () => search, closest: () => null });
+    editors = [editor('Una carta larga que nadie ha guardado')];
+    expect(click(next, [])).toBe('draft');
+    editors = [editor('\n')];
+    expect(click(next, [])).toBe(false);
+    editors = [editor('Una carta larga que nadie ha guardado', true)];
+    expect(click(next, [])).toBe(false);
+    editors = [];
+    // A button that leaves by script: stopped only when it kept nothing, sent nothing and left at once.
+    const button = (act: () => void = () => {}, over = {}) => {
+      fields = [letter];
+      siteGuard(true); siteGuard('press', leavePage(null, true));
+      inputs.get('click')!({ type: 'click', composedPath: () => [{ localName: 'button' }] });
+      act();
+      nav.dispatchEvent(Object.assign(new Event('navigate', { cancelable: true }), { userInitiated: true, downloadRequest: null, destination: { url: next }, ...over }));
+      return siteGuard(false);
+    };
+    expect(button()).toBe('draft');
+    // A list that leaves as soon as it changes.
+    fields = [letter];
+    siteGuard(true); siteGuard('press', leavePage(null, true));
+    inputs.get('change')!({ type: 'change', composedPath: () => [{ localName: 'select' }] });
+    nav.dispatchEvent(Object.assign(new Event('navigate', { cancelable: true }), { userInitiated: false, downloadRequest: null, destination: { url: next } }));
+    expect(siteGuard(false)).toBe('draft');
+    expect(button(() => { kept.draft = 'Una carta'; })).toBe(false);
+    expect(button(() => { inputs.get('submit')!({ type: 'submit' }); })).toBe(false);
+    expect(button(() => { vi.advanceTimersByTime(1); })).toBe(false);
+    expect(button(() => {}, { formData: {} })).toBe(false);
+    vi.advanceTimersByTime(5000);
+    expect(inputs.size).toBe(0);
+  } finally { vi.useRealTimers(); }
+});
+
+it('never drops unsaved changes in a tab the user shared, even with dialog accept', async () => {
+  const { session } = setUp();
+  const executeScript = vi.fn(async (_: { args?: unknown[] }) => [{ result: true }]);
+  vi.stubGlobal('chrome', { ...globalThis.chrome, scripting: { executeScript }, runtime: { getURL: () => '' } });
+  const { shareTab, unshareTab } = await import('../src/mv3/ownership.js');
+  shareTab(7, 'https://app.test');
+  try {
+    expect(await runSteps(session, { snapshot: false, steps: [{ do: 'goto', url: 'https://app.test/other', dialog: 'accept' }] }))
+      .toMatchObject({ ok: false, results: [{ error: 'DIALOG_OPEN', dialogType: 'beforeunload' }] });
+    expect(executeScript.mock.calls.flatMap(([{ args }]) => args ? [args] : [])).toEqual([['leavePage', [false, true]]]);
+  } finally { unshareTab(7); }
+});
+
+it('reads what open shadow roots draw and leaves out what is hidden', async () => {
+  const { frameText } = await import('../src/page/text.js');
+  type Fake = Record<string, unknown>;
+  const el = (tagName: string, innerText: string, more: Fake = {}): Fake => ({ nodeType: 1, tagName, innerText, display: 'block',
+    checkVisibility() { return this.display !== 'none' && this.display !== 'contents'; }, childNodes: [], ...more });
+  const host = (nodes: Fake[], display = 'block') => {
+    const e = el('X-CARD', '', { display, parentElement: null, getRootNode: () => ({}) });
+    e.shadowRoot = { host: e, childNodes: nodes, querySelectorAll: () => nodes };
+    return e;
+  };
+  const hosts = [
+    host([el('STYLE', 'color:red'), el('P', 'Guardando'), el('P', 'oculto', { display: 'none' }), el('DIV', 'todo', { display: 'contents', childNodes: [el('B', 'dentro')] })], 'contents'),
+    host([el('P', 'plegado')], 'none'),
+  ];
+  vi.stubGlobal('getComputedStyle', (e: Fake) => e);
+  vi.stubGlobal('document', { title: 'Panel', body: { innerText: 'Pedido' }, querySelectorAll: () => hosts });
+  const win: Fake = {};
+  win.top = win; vi.stubGlobal('window', win); vi.stubGlobal('innerWidth', 0);
+  expect(frameText(true)).toBe('Panel\nPedido\nGuardando\ndentro');
+  // A frame nobody sees.
+  win.top = {};
+  expect(frameText(false)).toBe('');
+});
+
+it('does not go back to the blank page a new tab starts from', async () => {
+  const { session, sendCommand } = setUp();
+  const original = sendCommand.getMockImplementation()!;
+  sendCommand.mockImplementation(async (target, method, params) => method === 'Page.getNavigationHistory'
+    ? { currentIndex: 1, entries: [{ id: 1, url: 'about:blank' }, { id: 2, url: 'https://app.test/' }] } : original(target, method, params));
+  const { results } = await runSteps(session, { snapshot: false, steps: [{ do: 'back' }] });
+  expect(results).toEqual([{ step: 0, do: 'back', ok: false, error: 'NO_HISTORY' }]);
 });

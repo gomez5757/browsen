@@ -2,7 +2,7 @@ export function resourceSnapshot() {
   return {
     url: location.href,
     resources: (performance.getEntriesByType('resource') as PerformanceResourceTiming[]).map(
-      ({ name, duration, initiatorType, responseStatus, transferSize }) => ({ name, duration, initiatorType, responseStatus, transferSize }),
+      ({ name, startTime, duration, initiatorType, responseStatus, transferSize }) => ({ name, duration, initiatorType, responseStatus, transferSize, ...(startTime && { at: performance.timeOrigin + startTime + duration }) }),
     ),
   };
 }

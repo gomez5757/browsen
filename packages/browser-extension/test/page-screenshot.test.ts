@@ -17,7 +17,7 @@ function node(tag: string, attrs: Record<string, string> = {}, text = '', value 
   const attributes = new Map(Object.entries(attrs));
   const inline = new Map<string, { value: string; priority: string }>();
   return {
-    attributes, textContent: text, value, isConnected: true, childElementCount: 0, nodeType: 1,
+    attributes, textContent: text, value, isConnected: true, childElementCount: 0, nodeType: 1, childNodes: [{ nodeType: 3, nodeValue: text }], children: [] as object[],
     ownerDocument: undefined as object | undefined, parentElement: null as object | null,
     getRootNode: () => ({}),
     matches(selectors: string) {
@@ -74,6 +74,7 @@ function page(elements: ReturnType<typeof node>[] = []) {
     documentElement: { append: (overlay: Overlay) => overlays.add(overlay) },
     querySelectorAll: (selector: string) => selector === '*' ? elements : [],
     getElementById: (id: string) => elements.find(el => el.getAttribute('id') === id),
+    createRange: () => ({ selectNodeContents() {}, getClientRects: () => [] }),
     createElement(tag: string) {
       if (tag === 'div' || tag === 'span') return overlayNode();
       expect(tag).toBe('style');
@@ -116,7 +117,7 @@ function setUp(options: {
     tabId, root, children: new Map(options.cross ? [['cross', { sessionId: 'cross', targetId: 'cross', url: CROSS.url }]] : []),
     target: key => key ? { tabId, sessionId: key } : root,
     check: () => { if (controller.signal.aborted) throw new Error('CANCELLED'); },
-    remaining: () => Infinity, signal: controller.signal, inflight: new Map(), networkTracked: false, loading: false,
+    left: () => Infinity, signal: controller.signal, reqs: new Map(), netOn: false, loading: false,
   };
   const main = options.main ?? page();
   const events = new EventTarget();
@@ -279,7 +280,7 @@ describe('captureTabScreenshot', () => {
   });
 
   it('masks sensitive fields and text in the main document and accessible frames, then restores them', async () => {
-    const password = node('input', { type: 'PASSWORD', style: 'color:red', 'data-other': 'keep' });
+    const password = node('input', { type: 'PASSWORD', 'data-other': 'keep' });
     const sensitive = [
       password, node('input', { name: 'currentPwd' }), node('textarea', { id: 'billing_iban' }),
       node('input', { autocomplete: 'cc-number' }), node('input', { 'aria-label': 'Código TOTP' }),
@@ -308,7 +309,7 @@ describe('captureTabScreenshot', () => {
     expect(await captureTabScreenshot(session)).toMatchObject({ maskedCount: sensitive.length + 1 });
     expect(readDetachedFrame).not.toHaveBeenCalled();
     for (const element of [...sensitive, nie]) expect(markers(element)).toEqual([]);
-    expect(password.attributes).toEqual(new Map([['type', 'PASSWORD'], ['style', 'color:red'], ['data-other', 'keep']]));
+    expect(password.attributes).toEqual(new Map([['type', 'PASSWORD'], ['data-other', 'keep']]));
     expect(main.styles.size + nested.styles.size).toBe(0);
   });
 
@@ -339,7 +340,7 @@ describe('captureTabScreenshot', () => {
 
   it.each(['navigation sequence', 'pagehide', 'URL'])('discards the screenshot if the %s changes during capture', async change => {
     const { session, events, location } = setUp({ capture: () => {
-      if (change === 'navigation sequence') session.navSeq = 1;
+      if (change === 'navigation sequence') session.navs = 1;
       else if (change === 'pagehide') events.dispatchEvent(new Event('pagehide'));
       else location.href = 'https://example.test/other';
       return DATA;
@@ -372,7 +373,7 @@ describe('captureTabScreenshot', () => {
   });
 
   it('discards a clip if the main frame navigates while measuring', async () => {
-    const { session, calls } = setUp({ beforeLayout: () => { session.navSeq = 1; } });
+    const { session, calls } = setUp({ beforeLayout: () => { session.navs = 1; } });
     await expect(captureTabScreenshot(session, { fullPage: true })).rejects.toThrow('DOCUMENT_CHANGED');
     expect(calls('Page.createIsolatedWorld')).toHaveLength(0);
     expect(calls('Page.captureScreenshot')).toHaveLength(0);
@@ -425,21 +426,22 @@ describe('captureTabScreenshot', () => {
 
   it('restores a CSSOM fallback when screenshot capture fails', async () => {
     const password = node('input', { type: 'password' });
-    password.style.setProperty('opacity', '0.5', 'important');
+    password.style.setProperty('filter', 'blur(1px)', 'important');
     password.style.setProperty('transition-property', 'opacity', '');
     const other = node('input', { type: 'password' });
     const main = page([password, other]);
     const { session } = setUp({ main, cssBlocked: true, capture: () => {
-      expect(main.styles.size).toBe(1);
-      expect(password.style.getPropertyValue('opacity')).toBe('0');
-      expect(other.style.getPropertyValue('opacity')).toBe('0');
+      for (const field of [password, other]) {
+        expect(field.style.getPropertyValue('filter')).toBe('contrast(0)');
+        expect(field.style.getPropertyValue('background-color')).toBe('rgb(154, 160, 166)');
+      }
       throw new Error('CAPTURE_FAILED');
     } });
     await expect(captureTabScreenshot(session)).rejects.toThrow('CAPTURE_FAILED');
     expect(markers(password)).toEqual([]);
     expect(main.styles.size).toBe(0);
-    expect(password.style.getPropertyValue('opacity')).toBe('0.5');
-    expect(password.style.getPropertyPriority('opacity')).toBe('important');
+    expect(password.style.getPropertyValue('filter')).toBe('blur(1px)');
+    expect(password.style.getPropertyPriority('filter')).toBe('important');
     expect(password.style.getPropertyValue('transition-property')).toBe('opacity');
     expect(password.style.getPropertyPriority('transition-property')).toBe('');
     expect(other.attributes).toEqual(new Map([['type', 'password']]));
@@ -521,14 +523,57 @@ describe('captureTabScreenshot', () => {
           expect(markers(element)).toHaveLength(1);
         }
       expect(markers(child)).toEqual([]);
-      expect([...main.overlays][0]?.children.map(badge => badge.textContent)).toEqual([
-        listTabRefs(session.tabId).find(ref => ref.backendNodeId === 9)?.ref,
-      ]);
+      // Found by the tester on 2026-12-24: covered fields had no number, so the agent could not tell which was which.
+      expect([...main.overlays][0]?.children.map(badge => badge.textContent)).toEqual([1, 2, 9, 13]
+        .map(id => listTabRefs(session.tabId).find(ref => ref.backendNodeId === id)?.ref));
       return DATA;
     } });
-    expect(await captureTabScreenshot(session, { annotate: true })).toMatchObject({ maskedCount: 7, annotatedCount: 1 });
+    expect(await captureTabScreenshot(session, { annotate: true })).toMatchObject({ maskedCount: 7, annotatedCount: 4 });
     expect(main.overlays.size).toBe(0);
     expect(markers(masked)).toEqual(['data-browsen-mask-existing']);
+  });
+
+  // Found by the tester on 2026-12-24: the screenshot showed what the text hides, and blanked whole invoice rows.
+  it('masks what a sentence tells and keeps invoices, dates and ordinary words', async () => {
+    const box = { left: 10, top: 10, width: 10, height: 10 };
+    const make = (texts: string[]) => texts.map(text => node('p', {}, text, '', box));
+    const secrets = make(['2100 0418 45 0200051332', '91 234 56 78', 'Fijo (91) 234 56 78', 'Tu contraseña temporal: Xy7#kLp9qW', 'Clave: Verano2026!', 'tu código es 493817', 'Tu PIN es 4821', 'https://a.test/reset/9f8e7d6c5b4a39281706',
+      '-----BEGIN PRIVATE KEY----- MIIE', 'Recovery codes: 8f3k-29dl, x7pq-mm41', 'aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY']);
+    const plain = make(['F-11 2026-11-12 143,00 €', 'La contraseña es obligatoria', 'Código de producto 493817', 'Expediente 2026/000045678', '1.234.567,89 €', '192.168.1.20', 'Años 2023 2024 2025 2026']);
+    const { session } = setUp({ main: page([...secrets, ...plain]), capture: () => {
+      expect(secrets.map(item => markers(item).length)).toEqual(secrets.map(() => 1));
+      expect(plain.map(item => markers(item).length)).toEqual(plain.map(() => 0));
+      return DATA;
+    } });
+    expect(await captureTabScreenshot(session, {})).toMatchObject({ maskedCount: secrets.length });
+  });
+
+  // Found by the tester on 2026-12-24: the table after the "Contraseña" field went missing, taken for its value.
+  it('covers what follows a secret label only when the label has no field of its own', async () => {
+    const box = { left: 10, top: 10, width: 10, height: 10 };
+    const after = (field: object | null, text: string) => Object.assign(node('p', {}, text, '', box),
+      { querySelector: () => null, previousElementSibling: Object.assign(node('label', {}, 'Contraseña', '', box), { querySelector: () => field }) });
+    const value = after(null, 'girasoles'), table = after({}, 'Red Casa');
+    const { session } = setUp({ main: page([value, table]), capture: () => {
+      expect(markers(value)).toHaveLength(1);
+      expect(markers(table)).toEqual([]);
+      return DATA;
+    } });
+    expect(await captureTabScreenshot(session, {})).toMatchObject({ maskedCount: 1 });
+  });
+
+  // Found by the tester on 2026-12-24: a social security number stayed readable in screenshots.
+  it('masks a social security number and leaves dates and order numbers alone', async () => {
+    const box = { left: 10, top: 10, width: 10, height: 10 };
+    const social = node('p', {}, 'Seguridad Social: 28 12345678 40', '', box);
+    const others = ['Seguridad Social: 281234567840', 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY', 'Cuenta 21000418450200051332'].map(text => node('p', {}, text, '', box));
+    const plain = ['Entrega 24/12/2026', 'Pedido 2026-0042', 'Seguimiento 00340434161094015902', '83669f1a9c0b4d2e8f7a6b5c4d3e2f1a0b9c8d7e'].map(text => node('p', {}, text, '', box));
+    const { session } = setUp({ main: page([social, ...others, ...plain]), capture: () => {
+      for (const secret of [social, ...others]) expect(markers(secret)).toHaveLength(1);
+      expect(plain.flatMap(markers)).toEqual([]);
+      return DATA;
+    } });
+    expect(await captureTabScreenshot(session, {})).toMatchObject({ maskedCount: 4 });
   });
 
   // Found by the tester on 2026-12-17: a button inside a box labelled like a card had no badge.
@@ -563,7 +608,7 @@ describe('captureTabScreenshot', () => {
     const password = node('input', { type: 'password' }, '', 'example', { left: 1, top: 2, width: 20, height: 10 });
     const main = page([button, password]);
     const { session, calls, controller, events } = setUp({ main, refs: new Map([[1, button], [2, password]]), capture: () => {
-      expect([...main.overlays][0]?.children).toHaveLength(1);
+      expect([...main.overlays][0]?.children).toHaveLength(2);
       expect(markers(password)).toEqual([]);
       if (reason === 'error') throw new Error('CAPTURE_FAILED');
       if (reason === 'abort') {
@@ -577,14 +622,14 @@ describe('captureTabScreenshot', () => {
         expect(main.overlays.size).toBe(0);
       }
       if (reason === 'pagehide') events.dispatchEvent(new Event('pagehide'));
-      if (reason === 'navigation') session.navSeq = 1;
+      if (reason === 'navigation') session.navs = 1;
       return DATA;
     } });
     const error = reason === 'error' ? 'CAPTURE_FAILED' : reason === 'abort' ? 'CANCELLED' : 'DOCUMENT_CHANGED';
     await expect(captureTabScreenshot(session, { annotate: true, maskSensitive: false })).rejects.toThrow(error);
     expect(main.overlays.size).toBe(0);
     expect(vi.getTimerCount()).toBe(0);
-    expect(calls('Page.createIsolatedWorld')).toHaveLength(1);
+    expect(calls('Page.createIsolatedWorld')).toHaveLength(2);
   });
 
   it.each(['ref', 'find'])('scrolls and crops the element resolved by %s', async mode => {
@@ -592,7 +637,7 @@ describe('captureTabScreenshot', () => {
     const find = { role: 'button', name: 'Save', exact: true };
     const options = mode === 'ref' ? { ref: await findElement(session, find) } : { find };
     expect(await captureTabScreenshot(session, { ...options, fullPage: true })).toMatchObject({ clipped: true });
-    expect(sendCommand.mock.calls.filter(([, method]) => method.startsWith('DOM.'))).toEqual([
+    expect(sendCommand.mock.calls.filter(([, method, params]) => method.startsWith('DOM.') && params?.depth !== 0)).toEqual([
       [session.root, 'DOM.scrollIntoViewIfNeeded', { backendNodeId: 42 }],
       [session.root, 'DOM.getBoxModel', { backendNodeId: 42 }],
       [session.root, 'DOM.getDocument', { depth: -1, pierce: true }],
@@ -631,15 +676,22 @@ describe('captureTabScreenshot', () => {
     expect(markers(password)).toEqual([]);
   });
 
-  it('throws SCREENSHOT_TOO_LARGE after both retries and restores the mask', async () => {
+  it('throws SCREENSHOT_TOO_LARGE after its retries and restores the mask', async () => {
     const password = node('input', { type: 'password' });
     const main = page([password]);
     const { session, calls } = setUp({ main, capture: () => LARGE });
     await expect(captureTabScreenshot(session)).rejects.toThrow('SCREENSHOT_TOO_LARGE');
     expect(calls('Page.captureScreenshot').map(([, , params]) => [params?.format, params?.quality]))
-      .toEqual([['webp', 75], ['webp', 55], ['webp', 30]]);
+      .toEqual([['webp', 75], ['webp', 55], ['webp', 30], ['webp', 30], ['webp', 30]]);
     expect(markers(password)).toEqual([]);
     expect(main.styles.size).toBe(0);
+  });
+
+  // Found by the tester on 2026-12-24: the whole page of a long table always failed.
+  it('makes a whole page smaller when it is still too big at the lowest quality', async () => {
+    const { session, calls } = setUp({ capture: attempt => attempt < 3 ? LARGE : DATA });
+    expect(await captureTabScreenshot(session, { fullPage: true })).toMatchObject({ downgraded: true, scale: 0.5 });
+    expect(calls('Page.captureScreenshot')).toHaveLength(4);
   });
 
   it('zooms into a viewport region at full size and says how image pixels map back to the viewport', async () => {

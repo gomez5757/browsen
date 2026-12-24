@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { ActivityLog, localLogDay } from '../src/activity-log.js';
 import { BitwardenSession, bitwardenEnv, saveBitwardenLogin, type BitwardenRunner } from '../src/auth/bitwarden.js';
@@ -23,7 +23,7 @@ const target = (name: string, envFile: string) => ({ name, envFile });
 describe('.env targets', () => {
   it('accepts .env and .env.* files in an existing folder inside home', async () => {
     await expect(checkEnvTarget(target('OPENAI_API_KEY', join(project, '.env')), home)).resolves.toEqual({
-      name: 'OPENAI_API_KEY', envFile: join(project, '.env'), label: 'OPENAI_API_KEY -> proyecto\\.env',
+      name: 'OPENAI_API_KEY', envFile: join(project, '.env'), label: `OPENAI_API_KEY -> proyecto${sep}.env`,
     });
     await expect(checkEnvTarget(target('KEY', join(project, '.env.local')), home)).resolves.toMatchObject({ envFile: join(project, '.env.local') });
   });
@@ -129,10 +129,10 @@ describe('secret runs', () => {
     const password = steps[1]!.value as string;
     expect(password).toHaveLength(30);
     expect(steps).toEqual([
-      { do: 'read', ref: 'e1', __daemon: { secret: 'OPENAI_API_KEY -> proyecto\\.env', log: 'Guardar clave OPENAI_API_KEY' } },
+      { do: 'read', ref: 'e1', __daemon: { secret: `OPENAI_API_KEY -> proyecto${sep}.env`, log: 'Guardar clave OPENAI_API_KEY' } },
       { do: 'fill', ref: 'e2', value: password, __daemon: { password: true, log: 'Rellenar contraseña nueva' } },
       { do: 'fill', ref: 'e3', value: password, __daemon: { password: true, log: 'Repetir contraseña nueva' } },
-      { do: 'fill', ref: 'e4', value: 'sk_test_injected', __daemon: { secret: 'STRIPE_KEY -> ', host: true, sites: [], log: 'Escribir la clave STRIPE_KEY' } },
+      { do: 'fill', ref: 'e4', value: 'sk_test_injected', __daemon: { secret: expect.stringMatching(/^STRIPE_KEY \(.+\) -> $/), host: true, sites: [], log: 'Escribir la clave STRIPE_KEY' } },
     ]);
     expect(prepared.run?.account).toEqual({ step: 1, username: 'ana', password });
     expect(redactSessionSecrets(`x ${password} sk_test_injected`)).toBe('x [REDACTED] [REDACTED]');
@@ -140,11 +140,11 @@ describe('secret runs', () => {
 
   it('repeats a saved new password in a later run on the same tab only, for 10 minutes', async () => {
     const now = Date.now();
-    rememberNewPassword(41, 'Saved-Pass-0123456789', now);
+    rememberNewPassword(41, 'Saved-Pass-0123456789', 'https://site.test', now);
     const repeat = (tabId: number) => prepareSecretRun({ tabId, steps: [{ do: 'fill', ref: 'e3', samePassword: true }] }, home);
-    expect(await repeat(41)).toMatchObject({ args: { steps: [{ value: 'Saved-Pass-0123456789' }] } });
+    expect(await repeat(41)).toMatchObject({ args: { steps: [{ value: 'Saved-Pass-0123456789', __daemon: { password: true, site: 'https://site.test' } }] } });
     expect(await repeat(42)).toEqual({ error: 'NO_NEW_PASSWORD' });
-    rememberNewPassword(41, 'Saved-Pass-0123456789', now - 600_001);
+    rememberNewPassword(41, 'Saved-Pass-0123456789', 'https://site.test', now - 600_001);
     expect(await repeat(41)).toEqual({ error: 'NO_NEW_PASSWORD' });
   });
 
@@ -227,7 +227,7 @@ describe('secret runs', () => {
   }
 
   it('saves a new account in the vault and Bitwarden without passing the password as an argument', async () => {
-    const vault = { upsert: vi.fn() };
+    const vault = { upsert: vi.fn(() => ({ id: 'saved' })) };
     const bitwarden = bitwardenMock();
     const { password, reply } = await accountRun(bitwarden.run, vault);
     expect(reply.account).toEqual({ username: 'ana@site.test', savedIn: ['browsen_vault', 'bitwarden'] });
@@ -248,7 +248,7 @@ describe('secret runs', () => {
     ['logged out', bitwardenMock('unauthenticated').run, 'BITWARDEN_NOT_LOGGED_IN'],
     ['failing', bitwardenMock('unlocked', true).run, 'BITWARDEN_FAILED'],
   ])('keeps the vault copy when Bitwarden is %s', async (_label, run, failure) => {
-    const vault = { upsert: vi.fn() };
+    const vault = { upsert: vi.fn(() => ({ id: 'saved' })) };
     const { reply } = await accountRun(run, vault);
     expect(reply.account).toEqual({ username: 'ana@site.test', savedIn: ['browsen_vault'], bitwarden: failure });
     expect(vault.upsert).toHaveBeenCalledOnce();
@@ -257,7 +257,7 @@ describe('secret runs', () => {
   it('still saves to Bitwarden when the vault fails, and saves nothing when the fill failed', async () => {
     const broken = { upsert: vi.fn(() => { throw new Error('DPAPI operation failed'); }) };
     expect((await accountRun(bitwardenMock().run, broken)).reply.account).toEqual({ username: 'ana@site.test', savedIn: ['bitwarden'] });
-    const vault = { upsert: vi.fn() };
+    const vault = { upsert: vi.fn(() => ({ id: 'saved' })) };
     const bitwarden = bitwardenMock();
     expect((await accountRun(bitwarden.run, vault, false)).reply).not.toHaveProperty('account');
     expect(vault.upsert).not.toHaveBeenCalled();
@@ -291,12 +291,12 @@ describe('activity log', () => {
     registerSessionSecret(value);
     new ActivityLog(dir).append({ tool: 'browsen_run', input: {}, startedAt: new Date(),
       result: { ok: true, result: { ok: true } }, activity: { evidence: [], steps: [
-        { do: 'read', ref: 'e3', __daemon: { secret: 'OPENAI_API_KEY -> proyecto\\.env', log: 'Guardar clave OPENAI_API_KEY' } },
+        { do: 'read', ref: 'e3', __daemon: { secret: `OPENAI_API_KEY -> proyecto${sep}.env`, log: 'Guardar clave OPENAI_API_KEY' } },
         { do: 'fill', ref: 'e4', value, __daemon: { password: true, log: 'Rellenar contraseña nueva' } },
         { do: 'fill', ref: 'e5', __daemon: { log: 'anything the agent wants' } },
       ] } });
     const text = readFileSync(join(dir, `${localLogDay()}.jsonl`), 'utf8');
-    expect(JSON.parse(text).summary).toBe('Ejecutar pasos · Guardar clave OPENAI_API_KEY [e3], Rellenar contraseña nueva [e4], Rellenar [e5]');
+    expect(JSON.parse(text).summary).toBe('Ejecutar pasos · Guardar clave OPENAI_API_KEY, Rellenar contraseña nueva, Rellenar un campo');
     expect(text).not.toContain(value);
   });
 
@@ -312,4 +312,9 @@ describe('activity log', () => {
       expect(sanitizeOutput('http://127.0.0.1:47901/status/1 mock-row-value')).toBe('http://127.0.0.1:47901/status/1 [REDACTED]');
     } finally { release(); }
   });
+});
+
+it('redacts a row value in form encoding', () => {
+  const release = trackScopedSecrets(new Set(['mock row value']));
+  try { expect(sanitizeOutput('mock+row+value')).toBe('[REDACTED]'); } finally { release(); }
 });

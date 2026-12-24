@@ -9,8 +9,12 @@ permissions:
   contents: read
 
 jobs:
-  windows:
-    runs-on: windows-latest
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -22,15 +26,9 @@ jobs:
       - run: npm run build
       - run: npm run typecheck
       - run: npm test
-      - name: Package stores and verify reproducibility
-        shell: powershell
-        run: |
-          npm run package:stores
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $checksums = 'dist/releases/SHA256SUMS.txt'
-          $first = (Get-FileHash -LiteralPath $checksums -Algorithm SHA256 -ErrorAction Stop).Hash
-          npm run package:stores
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $second = (Get-FileHash -LiteralPath $checksums -Algorithm SHA256 -ErrorAction Stop).Hash
-          if ($first -cne $second) { throw 'Store checksums changed between packaging runs.' }
+      - run: npm run package:stores
+      - run: node -e "require('node:fs').renameSync('dist/releases', 'dist/releases-first')"
+      - run: npm run package:stores
+      - run: node scripts/release/verify-repro.mjs --dir-a dist/releases-first --dir-b dist/releases
       - run: node scripts/release/audit-stores.mjs --require-archives
+      - run: node scripts/bench/install-matrix.mjs --json

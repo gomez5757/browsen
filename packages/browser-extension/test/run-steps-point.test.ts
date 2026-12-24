@@ -1,5 +1,6 @@
+import { i18n } from './i18n.js';
 import { afterEach, expect, it, vi } from 'vitest';
-import { checkContext, type TabSession } from '../src/mv3/cdp-session.js';
+import { checkContext, gateFrames, type TabSession } from '../src/mv3/cdp-session.js';
 import { runSteps } from '../src/mv3/run-steps.js';
 
 const handover = vi.hoisted(() => vi.fn(async () => ({ status: 'done' })));
@@ -24,22 +25,23 @@ function setUp(level: string, at: (x: number, y: number, inFrame: boolean) => Hi
   const session: TabSession = {
     tabId: 7, root, target: key => key ? child : root,
     children: new Map([['F1', { targetId: 'F1', sessionId: 'S1', url: 'https://frame.test/' }]]),
-    check: () => checkContext({}), remaining: () => Infinity,
-    inflight: new Map(), networkTracked: false, loading: false,
+    check: () => checkContext({}), left: () => Infinity,
+    reqs: new Map(), netOn: false, loading: false,
   };
   const nodes = new Map<number, Hit>();
   const sendCommand = vi.fn(async (target: { sessionId?: string }, method: string, params: Params = {}): Promise<unknown> => {
     switch (method) {
       case 'Runtime.evaluate':
+        if (String(params.expression).includes('document.activeElement')) return { result: { objectId: 'focus' } };
         if (params.expression === '[innerWidth,innerHeight]') return { result: { value: [800, 600] } };
         if (params.expression === '[scrollX,scrollY]') return { result: { value: target.sessionId ? scroll.frame : scroll.main } };
         return { result: { value: String(params.expression) === 'location.origin' ? 'https://app.test' : undefined } };
       case 'Page.getFrameTree':
-        return { frameTree: { frame: target.sessionId ? { id: 'F1', securityOrigin: 'https://frame.test' } : { id: 'F0', securityOrigin: 'https://app.test' } } };
+        return { frameTree: { frame: target.sessionId ? { id: 'F1', url: 'https://frame.test/', securityOrigin: 'https://frame.test' } : { id: 'F0', url: 'https://app.test/', securityOrigin: 'https://app.test' } } };
       case 'DOM.getNodeForLocation': {
-        const id = nodes.size + 1;
+        const id = Math.round(Number(params.x) * 10000 + Number(params.y)) + 1;
         nodes.set(id, at(Number(params.x), Number(params.y), !!target.sessionId));
-        return { backendNodeId: id, frameId: 'F0' };
+        return { backendNodeId: id, frameId: target.sessionId ? 'F1' : 'F0' };
       }
       case 'DOM.describeNode': {
         const hit = nodes.get(Number(params.backendNodeId))!;
@@ -56,12 +58,13 @@ function setUp(level: string, at: (x: number, y: number, inFrame: boolean) => Hi
         return { nodes: [{ nodeId: '1', role: { value: hit.label ? 'button' : 'generic' }, name: { value: hit.label ?? '' } }] };
       }
       case 'Runtime.callFunctionOn':
-        return { result: { value: false } };
+        return { result: { value: String(params.functionDeclaration).includes('frameElement') } };
       default:
         return {};
     }
   });
   vi.stubGlobal('chrome', {
+    i18n,
     debugger: { sendCommand, onEvent: { addListener: vi.fn(), removeListener: vi.fn() } },
     storage: { local: { get: async () => ({ permissionLevel: level }) } },
   });
@@ -185,4 +188,16 @@ it('never leaves a mouse button held when the run ends', async () => {
   expect(sendCommand.mock.calls.filter(([, method]) => method === 'Input.dispatchMouseEvent').at(-1)?.[2])
     .toEqual({ type: 'mouseReleased', x: -1, y: -1, button: 'left', buttons: 0 });
   expect(session.heldButtons).toBeUndefined();
+});
+
+// Found by the tester on 2026-12-24: a click by coordinates reached the button of a blocked site inside another page.
+it.each(['click', 'hover', 'scroll', 'type'])('refuses to %s at a point inside the frame of a blocked site', async act => {
+  const { session, mouse, keys } = setUp('no_ask', (_x, _y, inFrame) => inFrame ? { name: 'BUTTON', label: 'Siguiente' } : { name: 'IFRAME', frame: { x: 100, y: 50 } });
+  gateFrames(url => url.startsWith('https://frame.test') && 'https://frame.test');
+  try {
+    await expect(runSteps(session, { snapshot: false, steps: [{ do: act, at: { x: 120, y: 80 }, ...(act === 'type' && { text: 'a' }), ...(act === 'scroll' && { dy: 50 }) }] }))
+      .resolves.toMatchObject({ ok: false, results: [{ error: 'SITE_BLOCKED:https://frame.test' }] });
+    expect(mouse()).toEqual([]);
+    expect(keys()).toEqual([]);
+  } finally { gateFrames(() => undefined); }
 });

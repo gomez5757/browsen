@@ -6,6 +6,7 @@ export interface PermissionRulesJson {
   sensitiveChange: string;
   permanentDelete: string;
   oauthTool: string;
+  actionUrl: string;
 }
 
 // Whole words or phrases, compared without accents and in lower case. Pages are in any language,
@@ -16,23 +17,30 @@ const DELICATE_WORDS = [
   'delete', 'remove', 'sign', 'confirm', 'authorize', 'authorise', 'approve', 'grant', 'allow', 'publish', 'post',
   'tweet', 'transfer', 'withdraw', 'merge', 'deploy', 'donate', 'subscribe', 'unsubscribe', 'upgrade', 'deactivate',
   'revoke', 'close account', 'reserve', 'book now',
+  // Found by the tester on 2026-12-24: "Place your order", "Reembolsar 80 €" and "Hacer Bizum" were pressed unasked.
+  'place (?:your|my|the|an|this) order', 'refund', 'reply(?: to)?(?: all)?', 'forward (?:e-?mail|message)', 'sell now', 'place (?:a |your )?bid', '(?:bid|sell)$', 'move to (?:trash|bin)',
+  'cancel (?:(?:your|my|the|this|an?) )?(?:order|subscription|booking|reservation|membership|plan|appointment)',
   // Spanish. Regex fragments keep the list short: envi(?:ar|a|e) is enviar, envia and envie.
   'envi(?:ar|a|e)', 'presentar?', 'firm(?:ar|a|e)', 'pag(?:ar|a|ue)', 'compr(?:ar|a|e)', 'transf(?:erir|iere|iera)',
   'borr(?:ar|a|e)', 'elimin(?:ar|a|e)', 'confirm(?:ar|a|e)', 'tramitar?', 'autori(?:zar|za|ce)', 'aprobar',
   'aprueb[ae]', 'conceder', 'permitir', 'publi(?:car|ca|que)', 'retirar?', 'desactivar', 'revocar', 'donar',
-  'reservar', 'contratar', 'suscribir[sm]e', 'realizar pedido', 'hacer pedido', 'finalizar compra', 'cerrar cuenta',
+  'reservar', 'contratar', 'suscribir[sm]e', '(?:realizar|hacer|completar|confirmar) (?:(?:el|un|mi|tu|este) )?(?:pedido|pago|transferencia|compra)',
+  '(?:realizar|hacer|completar) (?:(?:la|una|mi|tu|esta) )?(?:transferencia|compra)', 'finalizar compra', 'pedir (?:ahora|cita)', 'proceder al pago',
+  'reembols(?:ar|a|e)', 'devolver', 'abonar', 'ingresar dinero', 'bizum', 'cobrar', 'vender', 'pujar', 'mandar', 'responder', 'reenviar',
+  'mover a (?:la )?papelera', '(?:cancelar|anular) (?:(?:el|la|mi|tu|este|esta) )?(?:pedido|suscripcion|reserva|cita|compra|plan|transferencia|pago)',
+  'cerrar cuenta',
   'dar(?:[sm]e)? de baja',
   // Portuguese (enviar is above)
-  'excluir', 'apagar', 'assinar', 'sacar', 'finalizar pedido',
+  'excluir', 'remover', 'apagar', 'assinar', 'sacar', 'finalizar pedido', 'fazer (?:o )?pedido', 'reembolsar', 'licitar', 'encaminhar',
   // French: envoye[rz] is envoyer and envoyez
-  'envoye[rz]', 'paye[rz]', 'achete[rz]', 'commande[rz]', 'supprime[rz]', 'confirme[rz]', 'valide[rz]',
-  'autorise[rz]', 'publie[rz]', 'signe[rz]', 'soumettre', 'virement',
+  'envoye[rz]', 'paye[rz]', 'achete[rz]', 'commande[rz]', 'passer (?:la )?commande', 'supprime[rz]', 'confirme[rz]', 'valide[rz]',
+  'autorise[rz]', 'publie[rz]', 'signe[rz]', 'soumettre', 'virement', 'rembourse[rz]', 'reponde?[rz]', 'repondre', 'transfere[rz]', 'vendre', 'proceder au paiement',
   // German
   'senden', 'absenden', 'abschicken', 'einreichen', 'bezahlen', 'zahlen', 'kaufen', 'bestellen', 'loschen',
-  'entfernen', 'bestatigen', 'autorisieren', 'zulassen', 'erlauben', 'veroffentlichen', 'uberweisen', 'unterschreiben',
+  'entfernen', 'bestatigen', 'autorisieren', 'zulassen', 'erlauben', 'veroffentlichen', 'uberweisen', 'unterschreiben', 'uberweisung', 'erstatten', 'antworten', 'weiterleiten', 'verkaufen', 'stornieren', 'kundigen',
   // Italian
-  'invia(?:re)?', 'pagare', 'acquista(?:re)?', 'ordina', 'conferma', 'autorizza', 'consenti', 'pubblica',
-  'trasferisci', 'bonifico', 'cancella', 'preleva',
+  'invia(?:re)?', 'pagare', 'acquist(?:are|a|o)', 'rimuov(?:i|ere)', 'ordina', 'conferma', 'autorizza', 'consenti', 'pubblica',
+  'trasferisci', 'bonifico', 'cancella', 'preleva', 'rimborsa(?:re)?', 'rispondi', 'inoltra', 'vendi', 'effettua (?:l.)?ordine',
 ];
 
 // Up to three words may sit between a verb and what it acts on: "Borrar archivo para siempre", "Grant full access",
@@ -60,6 +68,7 @@ const PERMISSION_NOUNS = [
 ].join('|');
 const PERMISSION_CHANGE = `(?:${PERMISSION_VERBS}) ${WORDS}(?:[ld].)?(?:${PERMISSION_NOUNS})`;
 const SENSITIVE_CHANGES = [
+  'public[oa]|privad[oa]|ocult[oa]|solo yo|visibilidad|(?<!(?:politicas?|avisos?|normas?) de )privacidad',
   // Bare Share and Invite match only as complete labels. "Share feedback" is ordinary.
   `make ${WORDS}public`, `shar(?:e|ing) ${WORDS}(?:with|access)`,
   'shar(?:e|ing) (?:(?:this|the|your|my|a) )?(?:file|folder|document|link|project|repo(?:sitory)?|workspace|board|drive|calendar)s?',
@@ -99,13 +108,26 @@ const OAUTH_VERBS = '(?:authori[sz]e|consent|grant|autoriza(?:r)?|consentir|conc
   'autorisieren|genehmigen|zustimmen|gewahren|autorizza(?:re)?|consentire|concedi|concedere)';
 const OAUTH_TARGETS = '(?:oauth2?|app|apps|application|aplicacion|aplicativo|aplicacao|anwendung|applicazione)';
 
+// A cookie notice says allow, confirm, save or delete. Any other verb, or an order of cookies, is what it says.
+const NOTICES = /^(?:delete|remove|confirm|authori[sz]e|approve|grant|allow|borr|elimin|confirm|autori|aprobar|aprueb|conceder|permitir|retirar|desactivar|revocar|revoke|deactivate|withdraw|excluir|apagar|supprime|valide|loschen|entfernen|bestatigen|zulassen|erlauben|conferma|consenti|cancella)/;
+const COOKIE_NOTICE = '^(?=.*\\bcookies?\\b)(?!.*\\b(?:orders?|purchase|pedidos?|compras?|encomenda|commande|bestellung|ordine|recetas?|recipes?)\\b)';
+
+// Addresses that change something just by being asked for. Found by the tester on 2026-12-24: with the person's session, a
+// plain request to /logout or ?action=delete went through unasked. Reading pages such as /posts, /orders or /pagos stay out.
+const URL_ACTIONS = 'delete|remove|destroy|erase|purge|empty|clear|log-?out|sign-?out|log-?off|pay|buy|purchase|checkout|place-?order|transfer|withdraw|send|submit|' +
+  'unsubscribe|subscribe|cancel|confirm|approve|authorize|revoke|deactivate|disable|publish|unpublish|reset|' +
+  'borr(?:ar|a|ado)|elimin(?:ar|a|ado)|vaciar|cerrar-?sesion|salir|desconectar|pagar|comprar|transferir|retirar|enviar|confirmar|aprobar|autorizar|revocar|desactivar|publicar|cancelar|anular|baja|' +
+  'supprimer|deconnexion|payer|acheter|annuler|envoyer|loschen|abmelden|bezahlen|kaufen|stornieren|excluir|apagar|sair|elimina|cancella|paga|esci';
+
 const wordPattern = (phrases: string[]) => '(?:^|[^\\p{L}\\p{N}])(?:' + phrases.join('|') + ')(?![\\p{L}\\p{N}])';
 
 export function buildPermissionRules(): PermissionRulesJson {
   return {
-    delicate: wordPattern(DELICATE_WORDS),
+    // Found by the tester on 2026-12-24: "Pagar" with a Cyrillic letter was pressed unasked, and so was a bare bin icon.
+    delicate: `${wordPattern(DELICATE_WORDS.filter(word => !NOTICES.test(word)))}|^(?!${COOKIE_NOTICE}).*${wordPattern(DELICATE_WORDS)}|[a-z][\\u0370-\\u052f]|[\\u0370-\\u052f][a-z]|^\\W*\\u{1f5d1}\\W*$`,
     sensitiveChange: wordPattern(SENSITIVE_CHANGES),
     permanentDelete: wordPattern(PERMANENT_DELETIONS),
+    actionUrl: `(?:^|[^\\p{L}])(?:${URL_ACTIONS})(?!\\p{L})`,
     oauthTool: `\\b${OAUTH_VERBS}(?: \\w+){0,3} ${OAUTH_TARGETS}\\b|\\b${OAUTH_TARGETS}(?: \\w+)? ${OAUTH_VERBS}\\b|\\b(?:consentimiento|consentement|einwilligung|consenso) oauth2?\\b`,
   };
 }

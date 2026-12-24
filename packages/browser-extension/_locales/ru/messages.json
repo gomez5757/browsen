@@ -1,9 +1,9 @@
 {
   "permissionSite24h": {
-    "message": "Разрешить на этом сайте на 24 часа"
+    "message": "Разрешить всё на этом сайте на 24 часа, включая платежи"
   },
   "permissionSiteAlways": {
-    "message": "Всегда разрешать на этом сайте"
+    "message": "Всегда разрешать всё на этом сайте, включая платежи"
   },
   "permissionSites": {
     "message": "Сайты с разрешением"
@@ -121,6 +121,15 @@
   "permissionAction_check": {
     "message": "изменить флажок"
   },
+  "permissionAction_type": {
+    "message": "ввести текст"
+  },
+  "permissionAction_mouse": {
+    "message": "использовать мышь"
+  },
+  "setShortcut": {
+    "message": "Задать сочетание клавиш"
+  },
   "permissionAction_press": {
     "message": "нажать клавишу"
   },
@@ -129,6 +138,9 @@
   },
   "permissionAction_upload": {
     "message": "загрузить файл"
+  },
+  "permissionAction_uploads": {
+    "message": "загрузить несколько файлов"
   },
   "permissionAction_download": {
     "message": "скачать"
@@ -194,7 +206,7 @@
     "message": "После"
   },
   "logUnavailable": {
-    "message": "Не удалось открыть журнал."
+    "message": "Не удалось открыть журнал. Проверьте подключение в меню Browsen и обновите."
   },
   "languageTag": {
     "message": "ru"
@@ -202,14 +214,17 @@
   "cmdPanicStop": {
     "message": "Остановить сейчас"
   },
+  "statusWaiting": {
+    "message": "Агент ждёт вашего ответа"
+  },
+  "statusOwn": {
+    "message": "Агент использует эту вкладку"
+  },
   "statusIdle": {
     "message": "В этой вкладке нет сеанса"
   },
   "statusDisconnected": {
     "message": "Browsen не подключён"
-  },
-  "shortcutUnassigned": {
-    "message": "Сочетание клавиш не назначено"
   },
   "statusUnavailable": {
     "message": "Не удалось проверить состояние"
@@ -321,15 +336,158 @@
     "message": "восстановить сохранённый сеанс"
   },
   "viewerAccessLabel": {
-    "message": "Live viewer"
+    "message": "Просмотр в реальном времени"
   },
   "viewerAccess_off": {
-    "message": "Off"
+    "message": "Выключен"
   },
   "viewerAccess_agent": {
-    "message": "Agent tabs only"
+    "message": "Только вкладки агента"
   },
   "viewerAccess_all": {
-    "message": "All tabs"
+    "message": "Все вкладки"
+  },
+  "statusShared": {
+    "message": "Эта вкладка доступна агенту"
+  },
+  "statusActive": {
+    "message": "Подключено · работает в фоне"
+  },
+  "shareTab": {
+    "message": "Открыть агенту доступ к этой вкладке"
+  },
+  "unshareTab": {
+    "message": "Закрыть доступ к этой вкладке"
+  },
+  "permissionNoAskWarning": {
+    "message": "Внимание. Агент может действовать без вашего разрешения."
+  },
+  "logFailed": {
+    "message": "Не завершено"
+  },
+  "logDenied": {
+    "message": "Доступ запрещён"
+  },
+  "pairTitle": {
+    "message": "Pair this profile with Browsen"
+  },
+  "pairChallenge": {
+    "message": "Code from browsen setup"
+  },
+  "pairConfirm": {
+    "message": "Confirm and show local code"
+  },
+  "pairInvalid": {
+    "message": "That code is not valid. Copy the whole code shown in the terminal."
+  },
+  "updatePending": {
+    "message": "Browsen обновлён. Перезагрузите его на странице расширений, чтобы использовать новую версию."
+  },
+  "logTimeout": {
+    "message": "Время истекло"
+  },
+  "logStopped": {
+    "message": "Остановлено"
+  },
+  "logDialog": {
+    "message": "Страница показывала диалог"
+  },
+  "logNotFound": {
+    "message": "Элемент не найден"
+  },
+  "logRange": {
+    "message": "Хранятся только последние 90 дней."
+  },
+  "logMissed": {
+    "message": "Не выполнено: Browsen не был запущен в назначенное время"
+  },
+  "logDisconnected": {
+    "message": "Браузер не был подключён"
+  },
+  "logTabCut": {
+    "message": "Управление вкладкой прервано из браузера"
+  },
+  "logNotOwned": {
+    "message": "Вкладка больше не принадлежала агенту"
+  },
+  "permissionSiteUntil": {
+    "message": "до $one$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "goToTab": {
+    "message": "Перейти на вкладку"
+  },
+  "permissionHelpRead": {
+    "message": "Читает вкладки, которыми вы поделились. Ничего не открывает и не меняет."
+  },
+  "permissionHelpAll": {
+    "message": "Спрашивает перед каждым изменением на странице."
+  },
+  "permissionHelpSites": {
+    "message": "На разрешённых сайтах спрашивает только перед безвозвратным удалением и изменением доступа."
+  },
+  "permissionHelp": {
+    "message": "Спрашивает перед отправкой, оплатой, удалением или публикацией."
+  },
+  "viewerHelp": {
+    "message": "Позволяет видеть вкладки агента и управлять ими из другого приложения."
+  },
+  "viewerHelpAll": {
+    "message": "Позволяет видеть все ваши вкладки и управлять ими из другого приложения, а не только вкладками агента."
+  },
+  "pairHelp": {
+    "message": "Вставьте код, который browsen setup показывает в терминале. Это нужно сделать один раз."
+  },
+  "disconnectedHelp": {
+    "message": "Откройте приложение с агентом, например Claude или Codex, и используйте Browsen из него."
+  },
+  "pairNext": {
+    "message": "Вернитесь в терминал и повторите команду browsen setup, добавив: --resume --code"
+  },
+  "statusTaken": {
+    "message": "Агент больше не использует эту вкладку. Поделитесь ею, чтобы вернуть."
+  },
+  "logSearch": {
+    "message": "Поиск по сайту или действию"
+  },
+  "logOlder": {
+    "message": "Показать более ранние"
+  },
+  "logFilterAll": {
+    "message": "Все"
+  },
+  "logFilterDelicate": {
+    "message": "Важные"
+  },
+  "logFilterFailed": {
+    "message": "С ошибками"
+  },
+  "logNoMatch": {
+    "message": "Ничего не найдено."
+  },
+  "logByYou": {
+    "message": "Вы разрешили"
+  },
+  "logBySite": {
+    "message": "По разрешению для сайта"
+  },
+  "logByLevel": {
+    "message": "Без вопроса, согласно вашему уровню"
+  },
+  "logBySchedule": {
+    "message": "Одобренная вами запланированная задача"
+  },
+  "moreSettings": {
+    "message": "Другие настройки"
+  },
+  "copy": {
+    "message": "Копировать"
+  },
+  "copied": {
+    "message": "Скопировано."
   }
 }

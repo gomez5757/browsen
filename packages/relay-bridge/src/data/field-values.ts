@@ -28,10 +28,14 @@ function date(raw: string): Checked {
   return parsed.getUTCDate() === day ? valid(normalized) : invalid;
 }
 
-function amount(raw: string): Checked {
+function amount(text: string): Checked {
+  const raw = text.replace(/\u2212/g, '-');
   const match = /^([+-]?)\s*([€$£]|[A-Z]{3})?\s*(\d(?:[\d., ]*\d)?)\s*([€$£]|[A-Z]{3})?$/i.exec(raw);
   if (!match || (match[2] && match[4])) return invalid;
   const body = match[3]!;
+  const currency = (match[2] ?? match[4])?.toUpperCase();
+  // "$3.459" is a price per gallon in one country and thousands in another.
+  if (/^(?:[$£]|USD|GBP)$/.test(currency ?? '') && /^\d{1,3}\.\d{3}$/.test(body)) return invalid;
   const last = Math.max(body.lastIndexOf('.'), body.lastIndexOf(','));
   const separator = body[last];
   // A single punctuation mark with three trailing digits conventionally groups thousands.
@@ -43,7 +47,6 @@ function amount(raw: string): Checked {
   if (decimal && (!/^\d+$/.test(fraction) || whole.includes(separator))) return invalid;
   const number = Number(match[1] + whole.replace(/[., ]/g, '') + (decimal ? '.' + fraction : ''));
   if (!Number.isFinite(number) || Math.abs(number) > Number.MAX_SAFE_INTEGER) return invalid;
-  const currency = (match[2] ?? match[4])?.toUpperCase();
   return valid(currency ? { amount: number, currency: currency === '€' ? 'EUR' : currency === '£' ? 'GBP' : currency } : number);
 }
 
@@ -83,7 +86,11 @@ export function checkField(type: FieldType, input: string): Checked {
     case 'text': return valid(raw);
     case 'date': return date(raw);
     case 'amount': return amount(raw);
-    case 'integer': return /^[+-]?\d+$/.test(raw) && Number.isSafeInteger(Number(raw)) ? valid(Number(raw)) : invalid;
+    case 'integer': {
+      // "1.000" and "1 000" are a thousand.
+      const whole = /^[+-]?\d{1,3}(?:([. ])\d{3})(?:\1\d{3})*$/.test(raw) ? raw.replace(/[. ]/g, '') : raw;
+      return /^[+-]?\d+$/.test(whole) && Number.isSafeInteger(Number(whole)) ? valid(Number(whole)) : invalid;
+    }
     case 'nif':
     case 'nie': return personalId(type, raw);
     case 'cif': return companyId(raw);
@@ -116,6 +123,7 @@ export function formatFields(fields: Fields, candidates: z.infer<typeof fieldCan
   const values: [string, Value][] = [];
   const errors: [string, FieldError][] = [];
   const raw: [string, string][] = [];
+  const notFound: string[] = [];
   let unread = false;
   Object.entries(fields).forEach(([name, { type, required, label }], index) => {
     const candidate = candidates[index];
@@ -132,6 +140,7 @@ export function formatFields(fields: Fields, candidates: z.infer<typeof fieldCan
       // Say why nothing came back instead of dropping the field without a word. 0: the page withheld a ref's value.
       if (candidate === 0 || withheldLabel(label)) errors.push([name, 'SENSITIVE_LABEL']);
       else if (required) errors.push([name, 'MISSING']);
+      else notFound.push(name);
       return;
     }
     const check = checkField(type, candidate);
@@ -148,5 +157,5 @@ export function formatFields(fields: Fields, candidates: z.infer<typeof fieldCan
     }
   });
   return { values: Object.fromEntries(values), errors: Object.fromEntries(errors), ...(raw.length ? { raw: Object.fromEntries(raw) } : {}),
-    ...(unread ? { hint: CROSS_ORIGIN_HINT } : {}) };
+    ...(notFound.length ? { notFound } : {}), ...(unread ? { hint: CROSS_ORIGIN_HINT } : {}) };
 }

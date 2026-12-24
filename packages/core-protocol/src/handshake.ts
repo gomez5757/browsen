@@ -4,8 +4,15 @@ import { MAX_FRAME_BYTES } from './limits.js';
 
 export { MAX_FRAME_BYTES } from './limits.js';
 
+// Existing transports advertise v1–v2 until they implement the new routes.
 export const PROTOCOL_VERSION = 2;
-export const MIN_PROTOCOL_VERSION = PROTOCOL_VERSION - 1;
+export const MIN_PROTOCOL_VERSION = 1;
+export const MAX_PROTOCOL_VERSION = 3;
+export const V3_CAPABILITIES = Object.freeze([
+  'ownership-v1', 'verified-v1', 'batch-read-v1', 'flow-v1', 'free-js-v1', 'diagnostics-v1',
+] as const);
+export type V3Capability = typeof V3_CAPABILITIES[number];
+const v3Features = new Set<string>(V3_CAPABILITIES);
 
 const CapabilityNameSchema = z.string().max(64).regex(/^[a-z][a-z0-9-]*$/);
 const CapabilityListSchema = withOwnFields(z.array(CapabilityNameSchema).max(128)
@@ -38,13 +45,20 @@ export const HandshakeResponseSchema = withOwnFields(z.discriminatedUnion('ok', 
 ]), ['ok']);
 export type HandshakeResponse = z.infer<typeof HandshakeResponseSchema>;
 
+export function requireCapability(negotiated: HandshakeResponse, cap: V3Capability): HandshakeResponse {
+  if (!negotiated.ok) return negotiated;
+  if (negotiated.version !== MAX_PROTOCOL_VERSION) return { ok: false, code: 'VERSION_INCOMPATIBLE' };
+  return negotiated.capabilities.features.includes(cap)
+    ? negotiated : { ok: false, code: 'CAPABILITY_INCOMPATIBLE' };
+}
+
 // Each endpoint must advertise guarantees it can enforce across its entire offered range.
 export function negotiateCapabilities(clientRange: HandshakeRequest, hostRange: HandshakeRequest): HandshakeResponse {
   const client = HandshakeRequestSchema.safeParse(clientRange);
   const host = HandshakeRequestSchema.safeParse(hostRange);
   if (!client.success || !host.success) return { ok: false, code: 'INVALID_HANDSHAKE' };
 
-  const version = Math.min(client.data.maxVersion, host.data.maxVersion, PROTOCOL_VERSION);
+  const version = Math.min(client.data.maxVersion, host.data.maxVersion, MAX_PROTOCOL_VERSION);
   if (version < Math.max(client.data.minVersion, host.data.minVersion, MIN_PROTOCOL_VERSION)) {
     return { ok: false, code: 'VERSION_INCOMPATIBLE' };
   }
@@ -55,7 +69,8 @@ export function negotiateCapabilities(clientRange: HandshakeRequest, hostRange: 
     return { ok: false, code: 'SECURITY_DOWNGRADE' };
   }
 
-  const features = client.data.capabilities.features.filter(name => host.data.capabilities.features.includes(name));
+  const features = client.data.capabilities.features.filter(name =>
+    (version >= 3 || !v3Features.has(name)) && host.data.capabilities.features.includes(name));
   const required = [...(client.data.requiredFeatures ?? []), ...(host.data.requiredFeatures ?? [])];
   if (required.some(name => !features.includes(name))) return { ok: false, code: 'CAPABILITY_INCOMPATIBLE' };
   return { ok: true, version, capabilities: { features: features.sort(), security: [...security].sort() } };

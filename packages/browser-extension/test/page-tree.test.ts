@@ -12,9 +12,12 @@ const root = (name?: string, ...childIds: string[]) => ax('root', 'RootWebArea',
 const button = (id: number, name = `Button ${id}`) => ax(`b${id}`, 'button', name, { backendDOMNodeId: id });
 
 const MAIN = { id: 'main', url: 'https://main.test/' };
-const SAME = { id: 'same', url: 'https://main.test/menu' };
+const SAME = { id: 'same', parentId: 'main', url: 'https://main.test/menu' };
 const CROSS = { id: 'cross', url: 'https://cross.test/' };
-const CROSS_NESTED = { id: 'cross-nested', url: 'https://cross.test/nested' };
+const CROSS_NESTED = { id: 'cross-nested', parentId: 'cross', url: 'https://cross.test/nested' };
+
+// How many elements the page has, asked before reading it whole.
+const isSize = (params?: { expression?: unknown }) => String(params?.expression).startsWith("document.getElementsByTagName('*')");
 
 function setUp(options: {
   nodes?: Record<string, unknown[]>;
@@ -31,10 +34,10 @@ function setUp(options: {
     children.set('cross', { sessionId: 'cross', targetId: 'cross', url: CROSS.url });
   }
   const target: Target = { tabId: 7 };
-  const checkTarget = vi.fn((frameKey: string): Target => ({ ...target, sessionId: children.get(frameKey)!.sessionId }));
+  const checkTarget = vi.fn((fk: string): Target => ({ ...target, sessionId: children.get(fk)!.sessionId }));
   const session: TabSession = {
     tabId: 7, root: target, children, target: checkTarget,
-    check: vi.fn(), remaining: () => Infinity, inflight: new Map(), networkTracked: false, loading: false,
+    check: vi.fn(), left: () => Infinity, reqs: new Map(), netOn: false, loading: false,
   };
   const sendCommand = vi.fn(async (target: Target, method: string, params?: Params) => {
     if (method === 'Page.getFrameTree') return { frameTree: frameTrees[target.sessionId ?? ''] };
@@ -51,7 +54,7 @@ function setUp(options: {
   });
   const axCalls = () => sendCommand.mock.calls.filter(([, method]) => method === 'Accessibility.getFullAXTree')
     .map(([target, , params]) => [target.sessionId ?? '', params?.frameId]);
-  const evaluations = () => sendCommand.mock.calls.filter(([, method]) => method === 'Runtime.evaluate').map(([, , params]) => params);
+  const evaluations = () => sendCommand.mock.calls.filter(([, method, params]) => method === 'Runtime.evaluate' && !isSize(params)).map(([, , params]) => params);
   return { session, nodes, frameTrees, sendCommand, getTab, checkTarget, onRemoved, onCommitted, axCalls, evaluations };
 }
 
@@ -81,7 +84,7 @@ describe('normalizeName', () => {
     ' Ångström Æsir ß Ø ÷ ', ' İSTANBUL Ÿ ', ' ΟΣ  ΚΟΣΜΟΣ ', 'e\u0301\u2003\u2003日本語\u3000 👩🏽‍💻 ',
     Array.from({ length: 256 }, (_, i) => String.fromCharCode(i)).join(' x '),
   ])('normalizes Latin-1 runs and preserves Unicode folding (%j)', input => {
-    expect(api.normalizeName(input)).toBe(input.replace(/\s+/g, ' ').trim().normalize('NFD').replace(/\p{M}/gu, '').toLowerCase());
+    expect(api.normalizeName(input)).toBe(input.replace(/\s+/g, ' ').trim().normalize('NFD').replace(/[\p{M}\p{Cf}]/gu, '').toLowerCase());
   });
 });
 
@@ -102,7 +105,7 @@ describe('readPageTree', () => {
     expect(tree).toMatchObject({ frames: 8, truncated: false });
     expect(tree.text).toContain('[e6] button "Cart"');
     expect(sendCommand.mock.calls.map(([, method]) => method)).toEqual([
-      'Page.getFrameTree', 'Accessibility.getFullAXTree', 'Accessibility.getFullAXTree',
+      'Page.getFrameTree', 'Runtime.evaluate', 'Accessibility.getFullAXTree', 'Accessibility.getFullAXTree',
     ]);
   });
 
@@ -209,7 +212,7 @@ describe('readPageTree', () => {
       nodes: { main: [root('Title'), button(1), button(2), button(3), button(4)] },
       evaluate: canvasEvaluation([{ width: 140, height: 100 }, { width: 700, height: 400 }], 0, 0),
     });
-    expect(await api.readPageTree(session)).toMatchObject({ hasLargeCanvas: true, hint: expect.stringContaining('<canvas>') });
+    expect(await api.readPageTree(session)).toMatchObject({ hasLargeCanvas: true, hint: expect.stringContaining('CANVAS') });
     expect(evaluations()).toHaveLength(1);
     expect(sendCommand).toHaveBeenCalledWith(session.root, 'Runtime.evaluate', expect.objectContaining({ returnByValue: true }));
   });
@@ -236,7 +239,7 @@ describe('readPageTree', () => {
     });
     const lines = (await api.readPageTree(session, {})).text.split('\n');
     expect(lines.filter(line => line.includes('file input (hidden)'))).toHaveLength(10);
-    expect(lines.at(-1)).toBe('... more hidden file inputs: use filter with their label');
+    expect(lines.at(-1)).toBe('... more hidden file inputs: filter by label');
     expect((await api.readPageTree(session, { filter: 'anexo 14' })).text).toMatch(/^\[e\d+\] file input \(hidden\) "Anexo 14"$/);
     expect(limits).toEqual(['11', '50']);
   });
@@ -254,11 +257,10 @@ describe('readPageTree', () => {
       if (method === 'Runtime.releaseObjectGroup') return {};
       return base(target, method, params);
     });
-    expect((await api.readPageTree(session, 20_000)).text).not.toContain('file input');
     const tree = await api.readPageTree(session, {});
     const ref = /\[(e\d+)\] file input \(hidden\) "Subir DNI"$/.exec(tree.text)?.[1];
     expect(ref).toBeDefined();
-    expect(api.lookupRef(7, ref!)).toMatchObject({ frameKey: '', backendNodeId: 42 });
+    expect(api.lookupRef(7, ref!)).toMatchObject({ fk: '', backendNodeId: 42 });
     expect(sendCommand).toHaveBeenCalledWith(session.root, 'Runtime.releaseObjectGroup', { objectGroup: expect.stringMatching(/^browsen-files-/) });
     // The upload error tells the agent to look for "file input (hidden)", so a filter must keep the ones it matches.
     for (const filter of ['file input', 'hidden', 'subir dni']) {
@@ -330,7 +332,7 @@ describe('readPageTree', () => {
     ]) });
     const tree = await api.readPageTree(session);
     expect(tree).not.toHaveProperty('hasLargeCanvas');
-    expect(tree.hint).toMatch(/^No text or controls/);
+    expect(tree.hint).toBe('EMPTY');
   });
 
   it('fails the whole read when Chrome drops the debugger during the canvas probe', async () => {
@@ -347,16 +349,16 @@ describe('readPageTree', () => {
   it('tolerates Runtime.evaluate errors', async () => {
     const { session } = setUp({ nodes: { main: [root()] }, evaluate: () => { throw new Error('Evaluation failed'); } });
     const tree = await api.readPageTree(session);
-    expect(tree).toMatchObject({ title: '', text: '', hint: expect.stringContaining('No text or controls') });
+    expect(tree).toMatchObject({ title: '', text: '', hint: 'EMPTY' });
     expect(tree).not.toHaveProperty('hasLargeCanvas');
   });
 
   it('keeps the empty-tree and frame-error details when a canvas is detected', async () => {
     const { session, sendCommand } = setUp({ evaluate: canvasEvaluation([{ width: 800, height: 400 }]) });
-    expect(await api.readPageTree(session)).toMatchObject({ hint: expect.stringMatching(/^No text or controls.*<canvas>/) });
-    sendCommand.mockImplementationOnce(async () => ({ frameTree: { frame: MAIN } })).mockRejectedValueOnce('AX unavailable');
+    expect(await api.readPageTree(session)).toMatchObject({ hint: 'EMPTY CANVAS' });
+    sendCommand.mockImplementationOnce(async () => ({ frameTree: { frame: MAIN } })).mockResolvedValueOnce({}).mockRejectedValueOnce('AX unavailable');
     expect(await api.readPageTree(session)).toMatchObject({
-      hasLargeCanvas: true, hint: expect.stringMatching(/^Some frames.*<canvas>/),
+      hasLargeCanvas: true, hint: 'FRAMES CANVAS',
       frameStats: [{ url: MAIN.url, nodes: 0, lines: 0, error: 'AX unavailable' }],
     });
   });
@@ -364,8 +366,8 @@ describe('readPageTree', () => {
   it('reports an unreadable child target in debug stats even without a canvas', async () => {
     const { session, checkTarget } = setUp({ children: true });
     checkTarget.mockImplementationOnce(() => { throw new Error('FRAME_GONE'); });
-    expect(await api.readPageTree(session, 15_000, true)).toMatchObject({
-      frames: 3, hint: 'Some frames could not be read; see frameStats.',
+    expect(await api.readPageTree(session, { debug: true })).toMatchObject({
+      frames: 3, hint: 'FRAMES',
       frameStats: expect.arrayContaining([{ url: CROSS.url, nodes: 0, lines: 0, error: 'FRAME_GONE' }]),
     });
   });
@@ -375,17 +377,17 @@ describe('readPageTree', () => {
     const { session, sendCommand, axCalls, checkTarget } = setUp({ children: true, crossInRoot, nodes: { main } });
     const tree = await api.readPageTree(session);
     expect(tree).toMatchObject({ title: 'Title', frames: 3, truncated: true });
-    expect(tree.text).toContain('... (truncated:');
+    expect(tree.text).toContain('... (truncated)');
     expect(axCalls()).toEqual([['', 'main']]);
     expect(checkTarget).not.toHaveBeenCalled();
-    expect(sendCommand).toHaveBeenCalledTimes(2);
+    expect(sendCommand).toHaveBeenCalledTimes(3);
   });
 
   it('reads all frames for debug stats even after the text reaches the budget', async () => {
     const { session, axCalls } = setUp({ children: true, crossInRoot: true, nodes: {
       main: [root('Title'), button(1)], same: [button(2)], cross: [button(3)], 'cross-nested': [button(4)],
     } });
-    const tree = await api.readPageTree(session, 1, true);
+    const tree = await api.readPageTree(session, { maxChars: 1, debug: true });
     expect(tree).toMatchObject({ truncated: true, frames: 4, frameStats: [
       { url: MAIN.url, nodes: 2, lines: 0 }, { url: SAME.url, nodes: 1, lines: 0 },
       { url: CROSS.url, nodes: 1, lines: 0 }, { url: CROSS_NESTED.url, nodes: 1, lines: 0 },
@@ -427,6 +429,7 @@ describe('readPageTree', () => {
     expect(tree.hasLargeCanvas).toBe(true);
     expect(tree.text.split('\n')).toEqual([
       'img "Photo"', 'img "Icon"', '[e1] combobox "Choices"',
+      '  options: "Hidden option", "Hidden option", "Hidden option"',
       '[e2] checkbox "States" checked selected expanded disabled required focused', '[e3] button "Button 4"',
     ]);
   });
@@ -442,6 +445,18 @@ describe('readPageTree', () => {
     ] } });
     const tree = await api.readPageTree(session);
     expect(tree.text.split('\n')).toEqual(['[e1] textbox "Fecha factura" = "2026-01-15"', '[e2] textbox "Hora cita"', '[e3] textbox "Color marca"']);
+  });
+
+  // Found by the tester on 2026-12-24: Chrome rounds the number to a float, and 1234.56005859375 was hidden as a phone.
+  it('shows the exact amount of a number field', async () => {
+    const number = (id: string, value: number, ...childIds: string[]) => ax(id, 'spinbutton', id, { backendDOMNodeId: Number(id.slice(1)), value: { type: 'number', value }, childIds });
+    const { session } = setUp({ nodes: { main: [
+      root('Title', 'n1', 'n2', 'n3'),
+      number('n1', 123456.78125, 'box'), { ...ax('box', 'none', ''), ignored: true, childIds: ['text'] }, ax('text', 'StaticText', '123456.78'),
+      number('n2', 1234.56005859375), number('n3', 12),
+    ] } });
+    const { text } = await api.readPageTree(session);
+    for (const shown of ['"n1" = "123456.78"', '"n2" = "1234.56"', '"n3" = "12"']) expect(text).toContain(shown);
   });
 
   // Found by the tester on 2026-12-17: a long paragraph was cut mid-word without any sign.
@@ -493,10 +508,10 @@ describe('readPageTree', () => {
         { name: 'checked', value: { value: 'true' } }, { name: 'selected', value: { value: true } },
       ] }),
     ] } });
-    expect(await api.readPageTree(session, 15_000, false, true)).toMatchObject({
+    expect(await api.readPageTree(session, { diff: true })).toMatchObject({
       title: 'Title', text: '[e1] button "Button 1"\n[e2] checkbox "States" checked focused', diff: false,
     });
-    expect(await api.readPageTree(session, 15_000, false, true)).toMatchObject({ diff: true, unchanged: true });
+    expect(await api.readPageTree(session, { diff: true })).toMatchObject({ diff: true, unchanged: true });
     expect(role).not.toHaveBeenCalled();
     expect(properties).not.toHaveBeenCalled();
   });
@@ -557,7 +572,7 @@ describe('readPageTree views', () => {
     } });
     expect((await api.readPageTree(session, { filter: '  revision ' })).text)
       .toBe(`REVISIÓN pendiente\n[e1] button "Revisión"\n--- frame ${CROSS.url}\n## Revisión completa`);
-    expect(api.listTabRefs(7)).toEqual([{ ref: 'e1', frameKey: '', frameId: MAIN.id, backendNodeId: 2 }]);
+    expect(api.listTabRefs(7)).toEqual([{ ref: 'e1', fk: '', frameId: MAIN.id, backendNodeId: 2 }]);
     expect(api.listTabRefs(8)).toEqual([]);
     expect(() => api.lookupRef(7, 'e2')).toThrow('REF_UNKNOWN');
     expect((await api.readPageTree(session, { interactiveOnly: true, filter: 'revision' })).text)
@@ -590,7 +605,7 @@ describe('readPageTree views', () => {
     [MAIN, '', ''],
     [SAME, '', `--- frame ${SAME.url}\n`],
     [CROSS_NESTED, CROSS.id, `--- frame ${CROSS_NESTED.url}\n`],
-  ] as const)('reads just a scoped subtree in frame %j', async (frame, frameKey, header) => {
+  ] as const)('reads just a scoped subtree in frame %j', async (frame, fk, header) => {
     const { session, axCalls, sendCommand } = setUp({ children: true, nodes: {
       [frame.id]: [
         root('Title', 'text', 'b1', 'b2'), ax('text', 'StaticText', 'Outside'),
@@ -602,9 +617,9 @@ describe('readPageTree views', () => {
     expect(await api.readPageTree(session, { scope })).toMatchObject({
       frames: 1, title: 'Title', url: frame.url, text: `${header}[e1] button "Scoped"\n[e2] button "Descendant"`,
     });
-    expect(axCalls()).toEqual([[frameKey, frame.id]]);
+    expect(axCalls()).toEqual([[fk, frame.id]]);
     expect(sendCommand.mock.calls.map(([target, method]) => [target.sessionId ?? '', method])).toEqual([
-      [frameKey, 'Page.getFrameTree'], [frameKey, 'Accessibility.getFullAXTree'],
+      [fk, 'Page.getFrameTree'], ...(fk || frame.id !== 'main' ? [] : [['', 'Runtime.evaluate']]), [fk, 'Accessibility.getFullAXTree'],
     ]);
   });
 
@@ -658,17 +673,17 @@ describe('readPageTree diff', () => {
       expect(await api.readPageTree(session, { ...options, diff: true })).toMatchObject({ diff: true, unchanged: true });
     }
     main[0] = ax('text', 'StaticText', 'After');
-    expect(await api.readPageTree(session, 15_000, false, true)).toMatchObject({ diff: true, text: '- Before\n+ After' });
+    expect(await api.readPageTree(session, { diff: true })).toMatchObject({ diff: true, text: '- Before\n+ After' });
     onCommitted.mock.calls[0]![0]({ tabId: 7, frameId: 0 });
     expect(await api.readPageTree(session, { filter: 'save', diff: true })).toMatchObject({ diff: false });
     expect(await api.readPageTree(session, { interactiveOnly: true, diff: true })).toMatchObject({ diff: false });
   });
   it('returns a full tree on the first read and reports identical lines on the next read', async () => {
     const { session } = setUp({ nodes: { main: [root('Title'), button(1), button(2), button(3)] } });
-    const first = await api.readPageTree(session, 15_000, false, true);
+    const first = await api.readPageTree(session, { diff: true });
     expect(first).toMatchObject({ diff: false, text: '[e1] button "Button 1"\n[e2] button "Button 2"\n[e3] button "Button 3"' });
 
-    expect(await api.readPageTree(session, 15_000, false, true)).toEqual({
+    expect(await api.readPageTree(session, { diff: true })).toEqual({
       ...first, diff: true, text: '(no changes since last read)', unchanged: true, unchangedLines: 3,
       savedChars: first.text.length - '(no changes since last read)'.length,
     });
@@ -682,35 +697,35 @@ describe('readPageTree diff', () => {
     } });
     await api.readPageTree(session, { debug: true });
     nodes.same = [button(9, 'Después'), button(7, 'Igual'), button(11, 'Nuevo'), button(8, 'Final')];
-    const changed = await api.readPageTree(session, 15_000, true, true);
+    const changed = await api.readPageTree(session, { debug: true, diff: true });
     expect(changed).toMatchObject({
       url: MAIN.url, title: 'Title', frames: 4, truncated: false, diff: true, unchanged: false, unchangedLines: 10,
       text: `--- frame ${SAME.url}\n- [e6] button "Antes"\n+ [e10] button "Después"\n+ [e11] button "Nuevo"`,
       frameStats: expect.arrayContaining([expect.objectContaining({ url: SAME.url, lines: 4 })]),
     });
-    expect(api.lookupRef(session.tabId, 'e10')).toEqual({ frameKey: '', frameId: 'same', backendNodeId: 9 });
-    expect(api.lookupRef(session.tabId, 'e11')).toEqual({ frameKey: '', frameId: 'same', backendNodeId: 11 });
+    expect(api.lookupRef(session.tabId, 'e10')).toEqual({ fk: '', frameId: 'same', backendNodeId: 9 });
+    expect(api.lookupRef(session.tabId, 'e11')).toEqual({ fk: '', frameId: 'same', backendNodeId: 11 });
     const full = await api.readPageTree(session);
     expect(changed.savedChars).toBe(full.text.length - changed.text.length);
   });
 
   it('returns a full tree when maxChars changes even if both reads are complete', async () => {
     const { session } = setUp({ nodes: { main: [button(1)] } });
-    const first = await api.readPageTree(session, 100);
-    expect(await api.readPageTree(session, 200, false, true)).toEqual({ ...first, diff: false });
-    expect(await api.readPageTree(session, 200, false, true)).toMatchObject({ diff: true, unchanged: true });
+    const first = await api.readPageTree(session, { maxChars: 100 });
+    expect(await api.readPageTree(session, { maxChars: 200, diff: true })).toEqual({ ...first, diff: false });
+    expect(await api.readPageTree(session, { maxChars: 200, diff: true })).toMatchObject({ diff: true, unchanged: true });
   });
 
   it('returns full trees when either read was truncated at the same maxChars', async () => {
     const { session, nodes } = setUp({ nodes: { main: [button(1, 'Open')] } });
-    await api.readPageTree(session, 23);
+    await api.readPageTree(session, { maxChars: 23 });
     nodes.main = [button(1, 'Open'), button(2)];
-    expect(await api.readPageTree(session, 23, false, true)).toMatchObject({
+    expect(await api.readPageTree(session, { maxChars: 23, diff: true })).toMatchObject({
       diff: false, truncated: true,
-      text: '[e1] button "Open"\n... (truncated: raise maxChars or use read on a ref)',
+      text: '[e1] button "Open"\n... (truncated)',
     });
     nodes.main = [button(1, 'Open')];
-    expect(await api.readPageTree(session, 23, false, true)).toMatchObject({
+    expect(await api.readPageTree(session, { maxChars: 23, diff: true })).toMatchObject({
       diff: false, truncated: false, text: '[e1] button "Open"',
     });
   });
@@ -725,11 +740,11 @@ describe('readPageTree diff', () => {
     });
     const full = await api.readPageTree(session);
     unavailable = true;
-    expect(await api.readPageTree(session, 15_000, false, true)).toMatchObject({
+    expect(await api.readPageTree(session, { diff: true })).toMatchObject({
       diff: false, truncated: false, text: '[e1] button "Button 1"',
     });
     unavailable = false;
-    expect(await api.readPageTree(session, 15_000, false, true)).toEqual({ ...full, diff: false });
+    expect(await api.readPageTree(session, { diff: true })).toEqual({ ...full, diff: false });
   });
 
   it('only emits already redacted lines when an editable field changes', async () => {
@@ -737,7 +752,7 @@ describe('readPageTree diff', () => {
     const { session, nodes } = setUp({ nodes: { main: [field('Password', 'sample-before')] } });
     await api.readPageTree(session);
     nodes.main = [field('New password', 'sample-after')];
-    expect(await api.readPageTree(session, 15_000, false, true)).toMatchObject({
+    expect(await api.readPageTree(session, { diff: true })).toMatchObject({
       diff: true, text: '- [e1] textbox "Password" = "[REDACTED]"\n+ [e1] textbox "New password" = "[REDACTED]"',
     });
   });
@@ -747,11 +762,11 @@ describe('readPageTree diff', () => {
     frameTrees[''] = { frame: { ...MAIN, url: MAIN.url + '?code=sample' } };
     await api.readPageTree(session);
     frameTrees[''] = { frame: { ...MAIN, url: MAIN.url + '?code=other' } };
-    expect(await api.readPageTree(session, 15_000, false, true)).toMatchObject({
+    expect(await api.readPageTree(session, { diff: true })).toMatchObject({
       url: MAIN.url + '?code=REDACTED', diff: true, unchanged: true, savedChars: 0,
     });
     frameTrees[''] = { frame: { ...MAIN, url: MAIN.url + 'new' } };
-    expect(await api.readPageTree(session, 15_000, false, true)).toMatchObject({ url: MAIN.url + 'new', diff: false });
+    expect(await api.readPageTree(session, { diff: true })).toMatchObject({ url: MAIN.url + 'new', diff: false });
   });
 
   it('clears the baseline when the main frame commits or the tab is closed', async () => {
@@ -759,16 +774,16 @@ describe('readPageTree diff', () => {
     await api.readPageTree(session);
     const committed = onCommitted.mock.calls[0]![0];
     committed({ tabId: 7, frameId: 2 });
-    expect(await api.readPageTree(session, 15_000, false, true)).toMatchObject({ diff: true, unchanged: true });
+    expect(await api.readPageTree(session, { diff: true })).toMatchObject({ diff: true, unchanged: true });
     committed({ tabId: 7, frameId: 0 });
-    expect(await api.readPageTree(session, 15_000, false, true)).toMatchObject({ diff: false, text: '[e2] button "Button 1"' });
+    expect(await api.readPageTree(session, { diff: true })).toMatchObject({ diff: false, text: '[e2] button "Button 1"' });
     onRemoved.mock.calls[0]![0](7);
-    expect(await api.readPageTree(session, 15_000, false, true)).toMatchObject({ diff: false });
+    expect(await api.readPageTree(session, { diff: true })).toMatchObject({ diff: false });
   });
 
   it('evicts the least recently read baseline beyond 32 tabs', async () => {
     const { session } = setUp();
-    const read = (tabId: number) => api.readPageTree({ ...session, tabId }, 15_000, false, true);
+    const read = (tabId: number) => api.readPageTree({ ...session, tabId }, { diff: true });
     for (let tabId = 1; tabId <= 32; tabId++) await read(tabId);
     expect(await read(1)).toMatchObject({ diff: true, unchanged: true });
     await read(33);
@@ -850,6 +865,42 @@ describe('readPageTree diff', () => {
     expect(tree.text).toBe('Row A\n[e1] button "Edit A"\nRow B | OK');
   });
 
+  // Found by the tester on 2026-12-24: a filter and a change showed the password of a row, without its header.
+  it('hides the cells of a password column in filters, changes and rows with buttons', async () => {
+    const rows: Record<string, string> = { h: 'h', a: 'r1', b: 'r2', c: 'o1' };
+    const cell = (id: string, value: string, role = 'cell') => [ax(id, role, undefined, { parentId: rows[id[0]!]!, childIds: [`${id}t`] }), ax(`${id}t`, 'StaticText', value, { parentId: id })];
+    const nodes = (state: string) => [
+      root('Title', 'tbl', 'other'),
+      ax('tbl', 'table', undefined, { parentId: 'root', childIds: ['h', 'r1', 'r2'] }),
+      ax('h', 'row', undefined, { parentId: 'tbl', childIds: ['h1', 'h2', 'h3'] }), ...cell('h1', 'Usuario', 'columnheader'), ...cell('h2', 'Contraseña', 'columnheader'), ...cell('h3', 'Estado', 'columnheader'),
+      ax('r1', 'row', undefined, { parentId: 'tbl', childIds: ['a1', 'a2', 'a3'] }), ...cell('a1', 'lucia'), ...cell('a2', 'mangoverde'), ...cell('a3', state),
+      ax('r2', 'row', undefined, { parentId: 'tbl', childIds: ['b1', 'b2', 'b3'] }), ...cell('b1', 'pepe'), ...cell('b2', 'perroazul'), ax('b3', 'cell', undefined, { parentId: 'r2', childIds: ['n1'] }), ax('n1', 'button', 'Editar', { parentId: 'b3', backendDOMNodeId: 1 }),
+      ax('other', 'table', undefined, { parentId: 'root', childIds: ['o1'] }),
+      ax('o1', 'row', undefined, { parentId: 'other', childIds: ['c1', 'c2'] }), ...cell('c1', 'Total'), ...cell('c2', 'visible'),
+    ];
+    const main = nodes('Pendiente');
+    const { session } = setUp({ nodes: { main } });
+    expect((await api.readPageTree(session)).text).toBe('Usuario | Contraseña | Estado\nlucia | [REDACTED] | Pendiente\npepe\n"[REDACTED]"\n[e1] button "Editar"\nTotal | visible');
+    expect((await api.readPageTree(session, { filter: 'lucia' })).text).toBe('lucia | [REDACTED] | Pendiente');
+  });
+
+  // Found by the tester on 2026-12-24: the messages of a mailbox had no ref and could not be found by role.
+  it('gives a ref to a row that takes the focus and finds it by its words', async () => {
+    const focusable = { properties: [{ name: 'focusable', value: { value: true } }] };
+    const { session } = setUp({ nodes: { main: [
+      root('Title', 'r1', 'r2', 'r3'),
+      ax('r1', 'row', undefined, { ...focusable, backendDOMNodeId: 21, childIds: ['t1', 't2'] }),
+      ax('t1', 'StaticText', 'Marta Ruiz', { parentId: 'r1', backendDOMNodeId: 31 }), ax('t2', 'StaticText', 'Reunión del jueves', { parentId: 'r1', backendDOMNodeId: 32 }),
+      ax('r2', 'row', undefined, { ...focusable, backendDOMNodeId: 22, childIds: ['t3', 'b1'] }),
+      ax('t3', 'StaticText', 'Luis', { parentId: 'r2', backendDOMNodeId: 33 }), button(1, 'Borrar'),
+      ax('r3', 'row', undefined, { backendDOMNodeId: 23, childIds: ['t4'] }), ax('t4', 'StaticText', 'Sin foco', { backendDOMNodeId: 34 }),
+    ] } });
+    expect((await api.readPageTree(session)).text).toBe('[e1] row Marta Ruiz | Reunión del jueves\n[e2] row\nLuis\n[e3] button "Borrar"\nSin foco');
+    expect(api.lookupRef(7, 'e1').backendNodeId).toBe(21);
+    const ref = await api.findElement(session, { role: 'row', name: 'Marta Ruiz' });
+    expect(api.lookupRef(7, ref).backendNodeId).toBe(21);
+  });
+
   it('groups unified diff hunks, suppresses in-place control churn, and preserves name/ref changes', async () => {
     const { session, nodes } = setUp({ nodes: { main: [
       root('Title', 'f1', 'o1', 'o2', 'o3', 'o4', 'tail'),
@@ -885,25 +936,45 @@ describe('readPageTree diff', () => {
 });
 
 describe('findElement', () => {
-  it.each([{ role: 'button', name: 'enviar', exact: true, nth: 1 }, { name: 'envi' }])(
+  it.each([{ role: 'button', name: 'enviar', exact: true, nth: 1 }, { name: 'enviar' }, { name: 'envi', nth: 0 }])(
     'returns a winning main-frame match without querying any other frame (%j)', async query => {
       const { session, axCalls, sendCommand, checkTarget } = setUp({ children: true, nodes: {
         main: [ax('heading', 'heading', 'Enviar', { backendDOMNodeId: 10 }), button(1, 'Enviár'), button(2, 'Enviar')],
       } });
       const ref = await api.findElement(session, query);
-      expect(api.lookupRef(session.tabId, ref)).toEqual({ frameKey: '', frameId: 'main', backendNodeId: query.nth === 1 ? 2 : 1 });
+      expect(api.lookupRef(session.tabId, ref)).toEqual({ fk: '', frameId: 'main', backendNodeId: query.nth === 1 ? 2 : 1 });
       expect(axCalls()).toEqual([['', 'main']]);
-      expect(sendCommand).toHaveBeenCalledTimes(2);
+      expect(sendCommand.mock.calls.filter(([, method]) => !/^(?:DOM\.getDocument|Page\.getFrameTree|Page\.createIsolatedWorld|Runtime\.evaluate)$/.test(method))).toHaveLength(1);
       expect(checkTarget).not.toHaveBeenCalled();
     },
   );
+
+  // Found by the tester on 2026-12-23: "Eliminar" pressed "Eliminar todos", which came first.
+  it('prefers the control with exactly that name over an earlier one that contains it', async () => {
+    const { session } = setUp({ children: true, crossInRoot: true, nodes: { main: [root('T'), button(1, 'Eliminar todos'), button(2, 'Eliminar'), button(3, 'Pulsado en marco')], cross: [button(4, 'En marco')] } });
+    const found = async (query: Parameters<typeof api.findElement>[1]) => api.lookupRef(session.tabId, await api.findElement(session, query)).backendNodeId;
+    expect(await found({ name: 'Eliminar' })).toBe(2);
+    expect(await found({ name: 'Eliminar', role: 'button' })).toBe(2);
+    expect(await found({ name: 'Eliminar', nth: 0 })).toBe(1);
+    expect(await found({ name: 'en marco' })).toBe(4);
+    expect(await found({ name: 'elimi' })).toBe(1);
+  });
+
+  // Found by the tester on 2026-12-24: filling "Buscar" reached the button, not the field "Buscar producto".
+  it('prefers a field over a button with exactly that name when the step writes a value', async () => {
+    const { session } = setUp({ nodes: { main: [root('T'), button(1, 'Buscar'), ax('f', 'textbox', 'Buscar producto', { backendDOMNodeId: 2 }), button(3, 'Pagar')] } });
+    const found = async (query: Parameters<typeof api.findElement>[1]) => api.lookupRef(session.tabId, await api.findElement(session, query)).backendNodeId;
+    expect(await found({ name: 'Buscar', field: true })).toBe(2);
+    expect(await found({ name: 'Buscar' })).toBe(1);
+    expect(await found({ name: 'Pagar', field: true })).toBe(3);
+  });
 
   it('searches cross-site frames for a control before returning a heading in the main frame', async () => {
     const { session, axCalls } = setUp({ children: true, crossInRoot: true, nodes: {
       main: [root('Submit'), ax('h', 'heading', 'Submit', { backendDOMNodeId: 1 })], cross: [button(1, 'Submit')],
     } });
     const ref = await api.findElement(session, { name: 'submit' });
-    expect(api.lookupRef(session.tabId, ref)).toEqual({ frameKey: 'cross', frameId: 'cross', backendNodeId: 1 });
+    expect(api.lookupRef(session.tabId, ref)).toEqual({ fk: 'cross', frameId: 'cross', backendNodeId: 1 });
     expect(axCalls()).toEqual([['', 'main'], ['', 'same'], ['cross', 'cross'], ['cross', 'cross-nested']]);
   });
 
@@ -936,13 +1007,13 @@ describe('findElement', () => {
     const ref = await api.findElement(session, query, true);
     expect(await api.findElement(session, query, true)).toBe(ref);
     expect(axCalls()).toHaveLength(4);
-    expect(sendCommand.mock.calls.filter(([, method]) => method === 'Page.getFrameTree')).toHaveLength(2);
+    expect(sendCommand.mock.calls.filter(([, method]) => method === 'Page.getFrameTree')).toHaveLength(3);
     api.invalidateTreeCache(session);
     nodes.cross = [button(3, 'Button 2')];
     const fresh = await api.findElement(session, query, true);
     expect(api.lookupRef(session.tabId, fresh).backendNodeId).toBe(3);
     expect(axCalls()).toHaveLength(8);
-    expect(sendCommand.mock.calls.filter(([, method]) => method === 'Page.getFrameTree')).toHaveLength(4);
+    expect(sendCommand.mock.calls.filter(([, method]) => method === 'Page.getFrameTree')).toHaveLength(6);
   });
 
   it('reloads a cache after a URL change or a new document at the same URL', async () => {
@@ -956,7 +1027,7 @@ describe('findElement', () => {
     const ref = await api.findElement(session, query, true);
     expect(api.lookupRef(session.tabId, ref).backendNodeId).toBe(2);
     expect(await api.findElement(session, query, true)).toBe(ref);
-    session.navSeq = 1;
+    session.navs = 1;
     expect(await api.findElement(session, query, true)).toBe(ref);
     expect(axCalls()).toHaveLength(3);
   });
@@ -970,12 +1041,45 @@ describe('findElement', () => {
     expect(axCalls()).toHaveLength(2);
   });
 
+  // Found by the tester on 2026-12-24: reading a table of 20,000 rows whole took Chrome down.
+  it('opens only the first items of each list on a very large page and refuses to search it whole', async () => {
+    const kids: Record<string, unknown[]> = {
+      root: Array.from({ length: 9000 }, (_, i) => ax('w' + i, 'generic', undefined, { parentId: 'root', childIds: ['b' + i] })),
+    };
+    for (let i = 0; i < 40; i++) kids['w' + i] = [ax('b' + i, 'button', 'Buy ' + i, { parentId: 'w' + i, backendDOMNodeId: 100 + i })];
+    const top = root('Shop', ...kids.root!.map((_, i) => 'w' + i));
+    const { session, sendCommand, axCalls } = setUp({ evaluate: () => ({ result: { value: 90_000 } }) });
+    const answer = sendCommand.getMockImplementation()!;
+    sendCommand.mockImplementation(async (target, method, params) => method === 'Accessibility.getRootAXNode' ? { node: top }
+      : method === 'Accessibility.getChildAXNodes' ? { nodes: kids[String(params?.id)] ?? [] }
+      : /^Accessibility\.(?:en|dis)able$/.test(method) ? {} : answer(target, method, params));
+    const tree = await api.readPageTree(session);
+    expect(tree).toMatchObject({ title: 'Shop', hint: 'BIG' });
+    expect(tree.text).toContain('button "Buy 0"');
+    expect(axCalls()).toEqual([]);
+    expect(sendCommand.mock.calls.filter(([, method]) => method === 'Accessibility.getChildAXNodes')).toHaveLength(41);
+    expect(sendCommand.mock.calls.at(-1)![1]).not.toBe('Accessibility.enable');
+    expect(await api.readPageTree(session, { filter: 'Buy' })).toMatchObject({ hint: 'FRAMES', frameStats: [{ error: 'PAGE_TOO_LARGE' }] });
+    expect(axCalls()).toEqual([]);
+  });
+
+  // Found by the tester on 2026-12-24: one click took 15 seconds on a page of 8000 items.
+  it('takes an exact name from the quick search without reading the whole page', async () => {
+    const { session, sendCommand, axCalls } = setUp({ nodes: { main: [button(1, 'Buy 5')] } });
+    const answer = sendCommand.getMockImplementation()!;
+    sendCommand.mockImplementation(async (target, method, params) => method === 'DOM.getDocument' ? { root: { nodeId: 1 } }
+      : method === 'Accessibility.queryAXTree' ? { nodes: [button(5, 'Buy 5')] } : answer(target, method, params));
+    expect(api.lookupRef(session.tabId, await api.findElement(session, { name: 'Buy 5' })).backendNodeId).toBe(5);
+    expect(axCalls()).toHaveLength(0);
+  });
+
   it('retries failed frame and AX requests on later cached lookups', async () => {
     const { session, sendCommand, axCalls } = setUp({ nodes: { main: [button(1)] } });
     const query = { name: 'Button 1' };
-    sendCommand.mockRejectedValueOnce(new Error('FRAME_GONE'));
+    const quick = () => sendCommand.mockRejectedValueOnce(new Error('no quick search'));
+    quick().mockRejectedValueOnce(new Error('FRAME_GONE'));
     await expect(api.findElement(session, query, true)).rejects.toThrow('FRAME_GONE');
-    sendCommand.mockResolvedValueOnce({ frameTree: { frame: MAIN } }).mockRejectedValueOnce(new Error('AX unavailable'));
+    quick().mockResolvedValueOnce({ frameTree: { frame: MAIN } }).mockRejectedValueOnce(new Error('no page search')).mockResolvedValueOnce({ frameTree: { frame: MAIN } }).mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('AX unavailable'));
     await expect(api.findElement(session, query, true)).rejects.toThrow('FIND_NO_MATCH');
     expect(await api.findElement(session, query, true)).toBe('e1');
     expect(axCalls()).toHaveLength(2);
@@ -988,6 +1092,13 @@ describe('page text and refs', () => {
       expect(api.pageLine(value)).toBe(JSON.stringify(value.replace(/[\u2066\u0000]/g, '')));
     },
   );
+
+  it('keeps the old and the current price of a card that is one long link', async () => {
+    const { session } = setUp({ nodes: { main: [
+      root('Title'), ax('a', 'link', `${'Monitor '.repeat(20)}-49% 449,00 € 449,00 € 227,00 € 227,00 €`, { backendDOMNodeId: 1 }),
+    ] } });
+    expect((await api.readPageTree(session)).text).toMatch(/\.\.\. 449,00 € 227,00 €"/);
+  });
 
   it('cleans control, bidi and invisible characters in AX text before checking syntax or field labels', async () => {
     const { session } = setUp({ nodes: { main: [
@@ -1039,7 +1150,7 @@ describe('page text and refs', () => {
     const { session, onRemoved, onCommitted } = setUp({ nodes: {
       main: [root('Title'), ...Array.from({ length: 5_001 }, (_, i) => button(i + 1))],
     } });
-    const tree = await api.readPageTree(session, 300_000);
+    const tree = await api.readPageTree(session, { maxChars: 300_000 });
     expect(tree.truncated).toBe(true);
     expect(api.lookupRef(7, 'e1').backendNodeId).toBe(1);
     expect(() => api.lookupRef(7, 'e5001')).toThrow('REF_UNKNOWN');
@@ -1057,10 +1168,10 @@ describe('page text and refs', () => {
   it('renders all existing refs when the tab already holds 5000 refs', async () => {
     const main = [root('Title'), ...Array.from({ length: 5_000 }, (_, i) => button(i + 1))];
     const { session } = setUp({ nodes: { main } });
-    await api.readPageTree(session, 300_000);
+    await api.readPageTree(session, { maxChars: 300_000 });
     expect(api.lookupRef(7, 'e5000').backendNodeId).toBe(5_000);
     api.invalidateTreeCache(session);
-    const tree = await api.readPageTree(session, 300_000);
+    const tree = await api.readPageTree(session, { maxChars: 300_000 });
     expect(tree.truncated).toBeFalsy();
     expect(tree.text).toContain('[e5000] button "Button 5000"');
   });
@@ -1090,7 +1201,7 @@ describe('page text and refs', () => {
     frameTrees['']!.childFrames = frames;
     expect(await api.findElement(session, { name: 'Button 7' })).toBe('e1');
     expect(axCalls()).toHaveLength(5);
-    expect((await api.readPageTree(session, 5)).truncated).toBe(true);
+    expect((await api.readPageTree(session, { maxChars: 5 })).truncated).toBe(true);
     expect(axCalls()).toHaveLength(10);
   });
 });

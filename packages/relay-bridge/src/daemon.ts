@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { EvalStepSchema, OriginSchema } from '@browsen/core-protocol';
+import { permissionLevel } from './recipes/plans.js';
+import { IsolatedSessionManager } from './isolated-session.js';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, unwatchFile, watchFile, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -6,20 +9,23 @@ import { blockedSiteOrigin, CollectSchema, ExtensionViewerPayloadSchema, Handsha
 import { startBridge } from '@browsen/native-host';
 import type { BridgePeer, TransportOptions } from '@browsen/native-host';
 import { z } from 'zod';
-import { scrubText } from './data/scrub.js';
+import { keepVisibleMatches, nameBareLines, searchLines } from './data/page-search.js';
+import { scrubPart, scrubText } from './data/scrub.js';
 import { CollectJobs, type CollectChunk } from './data/collect-jobs.js';
 import { parseRecording, saveRecording } from './io/recording.js';
 import { savePdf } from './io/pdf.js';
 import { agentTools, createAgentToolContext, LONG_EXEC_MS, runAgentTool, type CallExtension } from './agent-tools.js';
+import { BatchReads, unsupportedBatch } from './jobs/batch.js';
 import { detectPasswordManagers, PasswordManagerHub } from './auth/password-managers.js';
 import { CredentialVault, normalizeLoginOrigin } from './auth/vault.js';
 import type { BlindLoginField } from './auth/vault.js';
 import { PiiScrubber, redactSessionSecrets, registerSessionSecret } from './pii/scrubber.js';
 import { BitwardenSession, bitwardenRunner, defaultBitwardenSession, type BitwardenRunner } from './auth/bitwarden.js';
-import { attachSecrets, finishSecretRun, prepareSecretRun, rememberNewPassword, saveAccountInVault, type SecretRun } from './secrets.js';
+import { attachSecrets, discardStaged, finishSecretRun, prepareSecretRun, rememberNewPassword, saveAccountInVault, type SecretRun } from './secrets.js';
 import { RecipeSchedules, type Batch as ScheduleBatch } from './recipes/schedules.js';
+import { RecipeJobs } from './recipes/jobs.js';
 import { daemonDataRoot, readSitePolicy } from './site-policy.js';
-import { ActivityLog, activityOrigin, collectEvidence, type Activity } from './activity-log.js';
+import { ActivityLog, logQuerySchema, activityOrigin, collectEvidence, type Activity } from './activity-log.js';
 import { ViewerHub, type ViewerExtensionHandle } from './viewer-hub.js';
 
 const EXEC_TIMEOUT_MS = 20_000;
@@ -32,6 +38,8 @@ const MAX_CONCURRENT_PER_PEER = 32;
 const PANIC_ACK_MS = 1500;
 const MAX_PENDING_WRITES = 64;
 const MAX_PENDING_WRITE_BYTES = 4 * 1024 * 1024;
+// Answers asked for at the same time wait their turn up to here.
+const MAX_PENDING_RESULT_BYTES = 32 * 1024 * 1024;
 
 function actionTimeout(action: string): number {
   if (LONG_ACTIONS.has(action)) return LONG_EXEC_MS;
@@ -40,13 +48,24 @@ function actionTimeout(action: string): number {
 const handshake = {
   minVersion: PROTOCOL_VERSION, maxVersion: PROTOCOL_VERSION, capabilities: { features: [], security: [] },
 };
+// Other roles retain their existing handshake.
+function negotiateClient(client: z.infer<typeof HandshakeRequestSchema>) {
+  if (client.maxVersion < 3 || client.minVersion > 3) return negotiateCapabilities(client, handshake);
+  if (client.capabilities.security.length) return { ok: false, code: 'SECURITY_DOWNGRADE' } as const;
+  const features: string[] = client.capabilities.features.filter(feature => feature === 'ownership-v1' || feature === 'batch-read-v1');
+  if (client.requiredFeatures?.some(feature => !features.includes(feature))) {
+    return { ok: false, code: 'CAPABILITY_INCOMPATIBLE' } as const;
+  }
+  return { ok: true, version: 3, capabilities: { features, security: [] } } as const;
+}
 const id = z.string().min(1).max(256);
 const mode = z.enum(['strict_read', 'interactive']);
 const browserName = z.string().min(1).max(32);
 const profileName = z.string().trim().min(1).max(40);
 const command = z.discriminatedUnion('type', [
   z.object({ type: z.literal('cli:status'), requestId: id }),
-  z.object({ type: z.literal('cli:panic'), requestId: id }),
+  z.object({ type: z.literal('cli:panic'), requestId: id, operation: z.enum(['stop', 'status', 'reset']).optional() }),
+  z.strictObject({ type: z.literal('cli:isolated'), requestId: id, isolated: z.literal(true) }),
   z.object({ type: z.literal('cli:cancel'), requestId: id }),
   z.object({ type: z.literal('cli:exec'), requestId: id, action: id, args: z.json(), mode, browser: browserName.optional(), profile: profileName.optional() }),
   z.object({ type: z.literal('cli:tool'), requestId: id, name: id, arguments: z.json(), mode, browser: browserName.optional(), profile: profileName.optional() }),
@@ -56,12 +75,15 @@ const command = z.discriminatedUnion('type', [
 const extensionIds = { connectionId: id, panicId: z.string().max(256) };
 const panicState = z.array(z.tuple([browserName, extensionIds.panicId.nullable()]));
 const extensionMessage = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('extension:hello'), ...extensionIds, browser: browserName.optional(), profile: profileName.optional().catch(undefined), viewer: z.literal(1).optional() }),
+  z.object({ type: z.literal('extension:hello'), ...extensionIds, browser: browserName.optional(), profile: profileName.optional().catch(undefined), install: z.uuid().optional().catch(undefined), viewer: z.literal(1).optional(),
+    resumedPanicId: extensionIds.panicId.optional().catch(undefined) }),
   z.object({ type: z.literal('extension:viewer'), ...extensionIds, payload: ExtensionViewerPayloadSchema }),
   z.object({ type: z.literal('extension:panic'), ...extensionIds }),
   z.object({ type: z.literal('extension:resume'), ...extensionIds }),
   z.object({ type: z.literal('extension:log'), ...extensionIds, requestId: id, day: z.string().max(10),
-    offset: z.int().nonnegative().optional(), image: z.string().max(100).optional() }),
+    // What the log page asks for. The extension passes it on as it is.
+    // A page from before 0.14 sends a number.
+    offset: z.union([logQuerySchema, z.int().nonnegative().transform(before => before ? { before } : {})]).optional(), image: z.string().max(100).optional() }),
   z.object({ type: z.literal('extension:pdf'), ...extensionIds, requestId: id,
     step: z.int().min(0).max(49), folder: z.string().max(128), name: z.string().max(120), data: z.string() }),
   z.object({ type: z.literal('extension:collect'), ...extensionIds, requestId: id,
@@ -69,7 +91,8 @@ const extensionMessage = z.discriminatedUnion('type', [
     bodyError: z.boolean().optional(), skippedLarge: z.boolean().optional(),
     visible: z.enum(['visible', 'hidden']).optional(), scrolled: z.boolean().optional(),
     retryAfter: z.int().min(0).max(86400).optional(), remaining: z.int().nonnegative().optional(), reset: z.int().min(0).max(4_000_000_000).optional(),
-    dom: z.array(z.object({ key: z.string().max(8192), text: z.string().max(8192), date: z.string().max(200).optional() })).max(100).optional() }),
+    dom: z.array(z.object({ key: z.string().max(8192), text: z.string().max(8192), date: z.string().max(200).optional(),
+      cells: z.array(z.tuple([z.string().max(200), z.string().max(8192)])).max(30).optional() })).max(100).optional() }),
   z.object({ type: z.literal('extension:exec-result'), requestId: id, ok: z.boolean(),
     result: z.json().optional(), error: z.string().optional(), logOrigin: z.string().max(2048).optional(),
     connectionId: extensionIds.connectionId.optional(), panicId: extensionIds.panicId.optional() }),
@@ -88,6 +111,8 @@ const extensionMessage = z.discriminatedUnion('type', [
 type Json = z.infer<ReturnType<typeof z.json>>;
 type Result = { ok: true; result: Json } | { ok: false; error: string };
 interface Extension {
+  session: symbol;
+  spaces: Map<number, string>;
   peer: BridgePeer;
   signal: AbortSignal;
   write(message: object, canSend?: () => boolean): Promise<void>;
@@ -96,6 +121,8 @@ interface Extension {
   browser: string;
   /** Name the user gave this browser profile in the popup. */
   profile?: string;
+  /** Tells two profiles with the same name apart. */
+  install?: string | undefined;
   viewerSupported: boolean;
 }
 
@@ -115,8 +142,139 @@ const interactiveActions = new Set(['tabs.open', 'tab.act', 'tab.run', 'tab.clos
 function withoutDaemonArgs(value: Json): Json {
   if (Array.isArray(value)) return value.map(withoutDaemonArgs);
   if (!value || typeof value !== 'object') return value;
-  return Object.fromEntries(Object.entries(value).filter(([key]) => key !== '__daemon')
+  return Object.fromEntries(Object.entries(value).filter(([key]) => key !== '__daemon' && key !== 'ownerId')
     .map(([key, entry]) => [key, withoutDaemonArgs(entry)]));
+}
+
+type Owner = { ownerId: string; space: string };
+const objectValue = (value: Json): value is Record<string, Json> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+// One instance per authenticated CLI peer and live extension epoch. A display name is
+// never forwarded as an authority-bearing group key, even when supplied explicitly.
+class ClientScope {
+  readonly ownerId = randomUUID();
+  readonly spaces = new Map<string, Owner>();
+  readonly tabs = new Map<number, Owner>();
+  readonly sharedTabs = new Set<number>();
+  readonly handovers = new Set<string>();
+  lastTab: number | undefined;
+  readonly tools;
+  constructor(root: string, readonly epoch: AbortSignal) {
+    this.tools = createAgentToolContext(root, this.ownerId);
+  }
+
+  async run(action: string, input: Json, send: (args: Json, owner?: Owner) => Promise<Result>): Promise<Result> {
+    if (!objectValue(input)) return { ok: false, error: 'INVALID_REQUEST' };
+    const args = { ...input };
+    // Neither tool asks for a tab, so they follow the one this client used last.
+    if (args.tabId === undefined && this.lastTab !== undefined && (action === 'download.watch' || (action === 'user.handover' && args.handoverId !== undefined))) {
+      args.tabId = this.lastTab;
+    }
+    const tabId = args.tabId;
+    let owner = typeof tabId === 'number' ? this.tabs.get(tabId) : undefined;
+    const isShared = typeof tabId === 'number' && this.sharedTabs.has(tabId);
+    if ((action === 'tab.close' || action === 'tabs.open') && isShared) return { ok: false, error: 'TAB_NOT_AUTHORIZED' };
+    if ((tabId !== undefined || action.startsWith('tab.') || action === 'user.handover' || action === 'download.watch') && !owner && !isShared) {
+      return { ok: false, error: 'TAB_NOT_AUTHORIZED' };
+    }
+    if (typeof tabId === 'number' && action !== 'tab.close') this.lastTab = tabId;
+    if (args.target !== undefined) {
+      const target = snapshotTarget.safeParse(args.target);
+      if (!target.success || target.data.document.tabId !== tabId) return { ok: false, error: 'INVALID_TARGET' };
+    }
+    if (action === 'tabs.open' || action === 'space.close') {
+      const space = (typeof args.space === 'string' && args.space.replace(/\s+/g, ' ').trim().slice(0, 40).trimEnd()) || 'agente';
+      owner ??= this.spaces.get(space);
+      // Nothing of this session is open there: closing it is already done.
+      if (action === 'space.close' && (!owner || owner.space !== space)) return { ok: true, result: { space: scrubText(space), closed: 0 } };
+      if (!owner) {
+        owner = { ownerId: randomUUID(), space };
+        this.spaces.set(space, owner);
+      }
+      args.space = owner.ownerId;
+      if (action === 'tabs.open') {
+        args.spaceLabel = owner.space;
+        args.active = false;
+        args.reuseUserTabs = false;
+      }
+    }
+    const reply = await send(args, owner);
+    // The person took the tab back, by closing it or by changing the permission level: its request ended with it.
+    if (!reply.ok && action === 'user.handover' && /^TAB_NOT_AUTHORIZED/.test(reply.error) && typeof args.handoverId === 'string' && this.handovers.delete(args.handoverId))
+      return { ok: true, result: { status: 'cancelled', ...(typeof tabId === 'number' && { tabId }) } };
+    if (!reply.ok) return reply;
+    const value = reply.result;
+    if (action === 'tab.read' && typeof args.search === 'string' && args.search.trim() && objectValue(value) && typeof value.text === 'string' && value.matches === undefined) {
+      const { text, matches } = searchLines(scrubText(value.text), args.search);
+      const limit = typeof args.maxChars === 'number' ? Math.min(Math.max(args.maxChars, 500), 50_000) : 15_000;
+      return { ok: true, result: { ...value, text: text.slice(0, limit).trimEnd(), matches, truncated: value.truncated === true || text.length > limit,
+        ...(value.truncated === true && { hint: 'The page is longer than what was searched: text further down may exist. Filter or search inside the page itself, or go to its last page.' }) } };
+    }
+    if (action === 'tab.tree' && typeof args.filter === 'string' && objectValue(value) && typeof value.text === 'string') {
+      return { ok: true, result: { ...value, text: keepVisibleMatches(scrubText(value.text), args.filter) } };
+    }
+    if (action === 'tabs.list' || action === 'spaces.list') {
+      const rows = Array.isArray(value) ? value.filter(objectValue) : [];
+      const owned = (tab: Json, group?: Owner) => objectValue(tab) && typeof tab.id === 'number' &&
+        this.tabs.has(tab.id) && (!group || this.tabs.get(tab.id) === group);
+      if (action === 'tabs.list') {
+        const nextShared = new Set<number>();
+        const visible = rows.filter(tab => {
+          // A window the page opened after the call ended: the extension took it in, and only this list can tell.
+          const late = [...this.spaces.values()].find(group => '/' + group.ownerId === tab.owner);
+          delete tab.owner;
+          if (late && typeof tab.id === 'number' && !this.tabs.has(tab.id)) this.tabs.set(tab.id, late);
+          if (owned(tab)) return true;
+          if (objectValue(tab) && typeof tab.id === 'number' && tab.shared === true) {
+            nextShared.add(tab.id);
+            return true;
+          }
+          return false;
+        });
+        this.sharedTabs.clear();
+        for (const id of nextShared) this.sharedTabs.add(id);
+        return { ok: true, result: visible };
+      }
+      const groups = new Map([...this.spaces.values()].map(group => [group.ownerId, group]));
+      // Some UUIDs match redaction patterns. Match the private group key before
+      // scrubbing, then redact the complete public result including page titles.
+      return { ok: true, result: scrubResult(rows.flatMap(row => {
+        const group = typeof row.space === 'string' && groups.get(row.space);
+        return group && Array.isArray(row.tabs) ? [{ space: group.space, tabs: row.tabs.filter(tab => owned(tab, group)) }] : [];
+      })) };
+    }
+    if (action === 'user.handover' && objectValue(value) && typeof value.handoverId === 'string') this.handovers.add(value.handoverId);
+    if (owner && objectValue(value)) {
+      if (action === 'tabs.open' && typeof value.id === 'number') {
+        if ((value.reused === true || tabId !== undefined) && this.tabs.get(value.id) !== owner) {
+          return { ok: false, error: 'TAB_NOT_AUTHORIZED' };
+        }
+        this.tabs.set(value.id, owner);
+        this.lastTab = value.id;
+        return { ok: true, result: { ...value, space: scrubText(owner.space) } };
+      }
+      // The extension already took these in; without this the agent sees their ids but cannot use them.
+      if (Array.isArray(value.newTabs)) for (const tab of value.newTabs) {
+        if (objectValue(tab) && typeof tab.id === 'number' && !this.tabs.has(tab.id)) this.tabs.set(tab.id, owner);
+      }
+      if (action === 'tab.close' && value.closed === true && typeof tabId === 'number') { this.tabs.delete(tabId); this.#forgetLast(); }
+      if (action === 'space.close') {
+        if (!value.skippedActive) {
+          for (const [id, group] of this.tabs) if (group === owner) this.tabs.delete(id);
+          this.spaces.delete(owner.space);
+        }
+        this.#forgetLast();
+        return { ok: true, result: { ...value, space: scrubText(owner.space) } };
+      }
+    }
+    return reply;
+  }
+
+  /** A closed tab cannot be the one a tool without tabId follows. */
+  #forgetLast() {
+    if (this.lastTab !== undefined && !this.tabs.has(this.lastTab) && !this.sharedTabs.has(this.lastTab)) this.lastTab = [...this.tabs.keys()].at(-1);
+  }
 }
 
 function scrubResult(value: Json, recipeIds = false): Json {
@@ -128,8 +286,20 @@ function scrubResult(value: Json, recipeIds = false): Json {
 
 const recipeResultId = z.uuid();
 
+const treeHints: Record<string, string> = {
+  BIG: 'Very large page: long lists show only their first items. For the rest use browsen_read with search, or browsen_extract_table with maxRows.',
+  EMPTY: 'No text or controls in the accessibility tree: page may be loading, canvas-based or hidden from AT. Retry after wait, or use read/extract_table.',
+  NOMATCH: 'No tree lines match the filter.',
+  FRAMES: 'Some frames could not be read; see frameStats. PAGE_TOO_LARGE there means the page is too big to search this way: use browsen_read with search.',
+  CANVAS: 'Large <canvas>: content not in tree. Use browsen_screenshot with maskSensitive:false, then act with at{x,y}.',
+};
+
 function scrubObject(value: Record<string, Json>, recipeIds = false): Record<string, Json> {
-  return Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'evidence').map(([key, entry]) => {
+  const { __whole: whole, ...own } = value;
+  if (own.truncated === true && typeof own.text === 'string') own.text = own.text.replace(/\n\.\.\. \(truncated\)$/, '\n... (truncated: raise maxChars or use read on a ref)');
+  if (typeof own.hint === 'string' && typeof own.text === 'string') own.hint = own.hint.split(' ').map(word => treeHints[word] ?? word).join(' ');
+  if (typeof whole === 'string' && typeof own.text === 'string') own.text = scrubPart(own.diff === undefined ? nameBareLines(own.text, whole) : own.text, whole);
+  return Object.fromEntries(Object.entries(own).filter(([key]) => key !== 'evidence').map(([key, entry]) => {
     if (recipeIds && ((key === 'jobId' || key === 'scheduleId') && recipeResultId.safeParse(entry).success ||
         typeof entry === 'string' && (key === 'planId' && entry.startsWith('p_') || key === 'snapshotId' && entry.startsWith('r_')) &&
         recipeResultId.safeParse(entry.slice(2)).success)) return [key, entry];
@@ -160,6 +330,22 @@ async function addPdfFiles(result: Record<string, Json>, saves?: PdfSaves): Prom
   }) : undefined;
   return { ...result, results, ...(steps && { steps }),
     ...([...changes.values()].some(saved => 'error' in saved) && { ok: false }) };
+}
+
+const nameOf = (file: Json | undefined) => file !== undefined && objectValue(file) && typeof file.filename === 'string'
+  ? { filename: redactSessionSecrets(file.filename), ...(typeof file.path === 'string' && { path: redactSessionSecrets(file.path) }) } : {};
+
+/** A saved file is no use to the agent if part of its name comes back hidden. */
+function keepFileNames(original: Json, scrubbed: Json): Record<string, Json> {
+  const out = scrubbed as Record<string, Json>, before = (original as Record<string, Json>).results;
+  if (!Array.isArray(before) || !Array.isArray(out.results)) return out;
+  return { ...out, results: out.results.map((step, index) => {
+    const saved = before[index];
+    if (objectValue(step) && step.download !== undefined && objectValue(step.download) && saved !== undefined && objectValue(saved))
+      return { ...step, download: { ...step.download, ...nameOf(saved.download) } };
+    return objectValue(step) && step.do === 'pdf' && saved !== undefined && objectValue(saved) && typeof saved.file === 'string'
+      ? { ...step, file: redactSessionSecrets(saved.file) } : step;
+  }) };
 }
 
 /** Identifiers that passed their format check go back unmasked; everything else stays scrubbed. */
@@ -233,13 +419,6 @@ function isLoginOriginError(error: string | undefined) {
   return error === 'ORIGIN_CHANGED' || error === 'CROSS_ORIGIN_FORM_ACTION';
 }
 
-function defaultLoginVault(): CredentialVault | null {
-  if (process.platform !== 'win32' || !process.env.LOCALAPPDATA) return null;
-  const root = join(process.env.LOCALAPPDATA, 'Browsen');
-  const path = join(root, 'vault.json');
-  const legacy = join(root, 'credentials.dpapi');
-  return new CredentialVault(!existsSync(path) && existsSync(legacy) ? legacy : path);
-}
 
 /** Internal steps that are not part of a login, so their errors reach the agent as they are. */
 const OWN_ERRORS = new Set(['tab.fields', 'permissions.batch', 'tab.recipe_record', 'tab.session_export', 'tab.state_blocks']);
@@ -383,6 +562,10 @@ async function silentLogin(
 }
 
 interface DaemonOptions extends TransportOptions {
+  /** How long a call waits for the browser after the daemon starts. */
+  extensionGraceMs?: number;
+  isolatedSessions?: IsolatedSessionManager;
+  isolatedExecutable?: string;
   credentialVault?: CredentialVault | null;
   passwordManagerHub?: PasswordManagerHub;
   bitwardenSession?: BitwardenSession | null;
@@ -394,8 +577,19 @@ interface DaemonOptions extends TransportOptions {
 export async function startDaemon(options: DaemonOptions = {}) {
   const root = options.root ?? daemonDataRoot();
   const activityLog = new ActivityLog(process.env.BROWSEN_LOG_DIR ?? join(root, 'registro'));
+  const lastOrigins = new Map<string, string>();
   function logActivity(tool: string, input: Json, result: { ok: boolean; result?: Json; error?: string }, activity: Activity, startedAt: Date, scheduled = false) {
-    try { activityLog.append({ tool, input, result, activity, startedAt, scheduled }); }
+    // Asking again about a handover that is still open is not another request for the user.
+    const [asked, reply] = [input, result.result].map(value => Object(value) as { handoverId?: unknown; status?: unknown; id?: unknown });
+    if (tool === 'browsen_handover' && asked!.handoverId !== undefined && reply!.status === 'waiting') return;
+    // Found by the tester on 2026-12-24: an action stopped before it began did not say on which site.
+    const tab = `${activity.browser}:${(Object(input) as { tabId?: unknown }).tabId ?? reply!.id}`;
+    if (activity.origin) {
+      lastOrigins.delete(tab); lastOrigins.set(tab, activity.origin);
+      if (lastOrigins.size > 500) lastOrigins.delete(lastOrigins.keys().next().value!);
+    }
+    const origin = activity.origin ?? (result.ok ? undefined : lastOrigins.get(tab));
+    try { activityLog.append({ tool, input, result, activity: { ...activity, ...(origin && { origin }) }, startedAt, scheduled }); }
     catch { /* Logging must not alter the outcome of an action. */ }
   }
   const sitePath = join(root, 'sites.json');
@@ -428,15 +622,36 @@ export async function startDaemon(options: DaemonOptions = {}) {
         step.do === 'goto' ? [step.url] : []);
     } else return;
     const origin = targets.map(url => blockedSiteOrigin(sitePolicy, url)).find(Boolean);
-    if (origin) return { ok: false, error: `SITE_BLOCKED:${origin}` };
+    if (origin) return { ok: false, error: sitePolicy ? `SITE_BLOCKED:${origin}` : 'SITE_POLICY_UNREADABLE' };
   }
   refreshSitePolicy();
+  // The browser retries on its own schedule: measured at 6 to 11 seconds after a cold start.
+  const graceMs = options.extensionGraceMs ?? 12_000;
+  let extensionGraceEnds = Date.now() + graceMs;
+  const extensionWaiters = new Set<() => void>();
+  function waitForNextExtension(timeoutMs: number, abort: AbortSignal): Promise<void> {
+    if (abort.aborted || timeoutMs <= 0) return Promise.resolve();
+    return new Promise(resolve => {
+      const done = () => {
+        clearTimeout(timer);
+        abort.removeEventListener('abort', done);
+        extensionWaiters.delete(done);
+        resolve();
+      };
+      const timer = setTimeout(done, timeoutMs);
+      abort.addEventListener('abort', done, { once: true });
+      extensionWaiters.add(done);
+    });
+  }
   const firefox: { latestSnapshot: Json } = { latestSnapshot: null };
   let firefoxPeer: BridgePeer | undefined;
   const pending = new Map<string, { extension: Extension; action: string; internal: boolean; activity: Activity | undefined; pdfs?: PdfSaves;
-    secrets?: SecretRun | undefined; finish(result: Result): void;
+    tools: ReturnType<typeof createAgentToolContext>;
+    tabId: number | undefined; discardNetwork?: boolean; secrets?: SecretRun | undefined; finish(result: Result): void;
     onChunk?: ((chunk: CollectChunk) => void) | undefined; origin?: string | undefined }>();
   let panicActive = existsSync(panicPath);
+  let modeEpoch = Date.now();
+  let shutdown = Promise.resolve(true);
   let panic = new AbortController();
   // A browser has a confirmed panic ID, an empty ID while unconfirmed, or null once resumed.
   const affected = new Map<string, string | null>();
@@ -450,12 +665,29 @@ export async function startDaemon(options: DaemonOptions = {}) {
   let panicWait: { promise: Promise<void>; finish(): void } | undefined;
   const loginInProgress = new Set<Extension>();
   const toolContext = createAgentToolContext(root);
+  const sharedJobs = () => toolContext.jobs ??= new RecipeJobs(toolContext.recipes);
+  const batches = new BatchReads();
+  const claimedJobs = new Set<string>();
+  const networkStores = new Set([toolContext.network!]);
+  function purgeNetworks(session?: symbol, tabId?: number) {
+    for (const store of networkStores) store.purge(session, tabId);
+  }
+  function forgetTab(extension: Extension, tabId: number) {
+    extension.spaces.delete(tabId);
+    purgeNetworks(extension.session, tabId);
+    // A concurrent run can still deliver its capture after the close reply.
+    for (const request of pending.values()) {
+      if (request.extension === extension && request.tabId === tabId && request.action === 'tab.run') {
+        request.discardNetwork = true;
+      }
+    }
+  }
   const schedules = toolContext.schedules = new RecipeSchedules(toolContext.recipes);
   const scheduler = new AbortController();
-  const { credentialVault = defaultLoginVault(), passwordManagerHub = new PasswordManagerHub({
+  const { credentialVault = CredentialVault.default(root), passwordManagerHub = new PasswordManagerHub({
     vault: credentialVault, isPanicActive: () => panicActive,
   }), bitwardenSession = defaultBitwardenSession(), bitwardenRunner: bitwarden = bitwardenRunner(bitwardenSession),
-  secretsHome, ...transportOptions } = options;
+  secretsHome, isolatedSessions = new IsolatedSessionManager(), isolatedExecutable, ...transportOptions } = options;
   const secretDeps = { vault: credentialVault, bitwarden };
 
   function persistPanic() {
@@ -497,12 +729,23 @@ export async function startDaemon(options: DaemonOptions = {}) {
     });
   }
 
+  // The user already resumed the browser this call goes to: name the one that keeps everything stopped.
+  function panicError(extension?: Extension) {
+    const others = [...affected].filter(([browser, id]) => id !== null && browser !== extension?.browser).map(([browser]) => browser);
+    return extension && affected.get(extension.browser) === null && others.length ? `PANIC_ACTIVE:${others.join(',')}` : 'PANIC_ACTIVE';
+  }
+
   function acknowledgedPanic(peer: BridgePeer) {
     if (awaitingPanic.delete(peer) && !awaitingPanic.size) panicWait?.finish();
   }
 
   function activatePanic(source?: Extension) {
     const wasActive = panicActive;
+    if (!wasActive) {
+      modeEpoch++;
+      logActivity('panic', null, { ok: true }, { evidence: [], browser: source?.browser }, new Date());
+    }
+    shutdown = isolatedSessions.closeAll();
     panicActive = true;
     firefox.latestSnapshot = null;
     panic.abort('PANIC_ACTIVE');
@@ -519,6 +762,15 @@ export async function startDaemon(options: DaemonOptions = {}) {
       for (const extension of toConfirm) confirmPanic(extension);
       viewerHub.notifyPanicChanged();
     }
+  }
+
+  function resetPanic() {
+    rmSync(panicPath, { force: true });
+    affected.clear();
+    panicActive = false;
+    logActivity('resume', null, { ok: true }, { evidence: [] }, new Date());
+    panic = new AbortController();
+    viewerHub.notifyPanicChanged();
   }
 
   const viewerHub = new ViewerHub({
@@ -543,10 +795,23 @@ export async function startDaemon(options: DaemonOptions = {}) {
   });
 
   async function execute(extension: Extension, action: string, args: Json, signal: AbortSignal, internal = false,
-    timeoutMs = actionTimeout(action), activity?: Activity, onChunk?: (chunk: CollectChunk) => void): Promise<Result> {
+    timeoutMs = actionTimeout(action), activity?: Activity, onChunk?: (chunk: CollectChunk) => void,
+    tools = toolContext, owner?: Owner): Promise<Result> {
+    const epoch = modeEpoch;
+    if (panicActive || signal.aborted) return abortResult(signal);
+    if (objectValue(args) && Array.isArray(args.steps) && args.steps.some(s => objectValue(s) && s.do === 'eval')) {
+      if (action !== 'tab.run' || args.steps.some(s => objectValue(s) && s.do === 'eval' && !EvalStepSchema.safeParse(s).success))
+        return { ok: false, error: 'INVALID_REQUEST' };
+      const level = await permissionLevel((name, input) => execute(extension, name, input, signal, true));
+      if (panicActive || signal.aborted || epoch !== modeEpoch) return abortResult(signal);
+      if (level !== 'no_ask') return { ok: false, error: 'EVAL_REQUIRES_NO_ASK' };
+    }
     // Secret fields become daemon-marked steps here, before anything is logged or sent.
     let secrets: SecretRun | undefined;
     const daemonArgs = args && typeof args === 'object' && !Array.isArray(args) ? args.__daemon : undefined;
+    refreshSitePolicy();
+    const refused = siteFailure(action, args);
+    if (refused) return refused;
     const probing = daemonArgs && typeof daemonArgs === 'object' && !Array.isArray(daemonArgs) && daemonArgs.probe === true;
     if (action === 'tab.run' && !internal && !probing) {
       const prepared = await prepareSecretRun(args, secretsHome);
@@ -560,21 +825,23 @@ export async function startDaemon(options: DaemonOptions = {}) {
         const tabs = listed?.ok && Array.isArray(listed.result) ? listed.result : [];
         const url = tabs.map(item => item && typeof item === 'object' && !Array.isArray(item) ? item : {})
           .find(item => item.id === tabId)?.url;
-        if (typeof url !== 'string' || !URL.canParse(url) ||
-            !saveAccountInVault(credentialVault, { ...secrets.account, origin: new URL(url).origin })) {
+        const origin = typeof url === 'string' && URL.canParse(url) ? new URL(url).origin : undefined;
+        const stagedId = origin && saveAccountInVault(credentialVault, { ...secrets.account, origin }, true);
+        if (!origin || !stagedId) {
           return { ok: false, error: 'NEW_PASSWORD_NOT_SAVED' };
         }
-        rememberNewPassword(tabId as number, secrets.account.password);
+        Object.assign(secrets.account, { stagedOrigin: origin, stagedId, tabId });
+        rememberNewPassword(tabId as number, secrets.account.password, origin);
       }
     }
     if (activity && args && typeof args === 'object' && !Array.isArray(args)) {
       activity.origin ??= activityOrigin(args.url);
       if (action === 'tab.run' && Array.isArray(args.steps)) activity.steps = args.steps;
     }
-    if (signal.aborted) return Promise.resolve(abortResult(signal));
-    refreshSitePolicy();
-    const blocked = siteFailure(action, args);
-    if (blocked) return Promise.resolve(blocked);
+    if (panicActive || signal.aborted || epoch !== modeEpoch) {
+      discardStaged(secrets, credentialVault);
+      return abortResult(signal);
+    }
     // Use a new ID so independent clients can use the same request ID safely.
     const requestId = randomUUID();
     return new Promise(resolve => {
@@ -595,11 +862,13 @@ export async function startDaemon(options: DaemonOptions = {}) {
       }
       const origin = action === 'tab.collect' && args && typeof args === 'object' && !Array.isArray(args) &&
         typeof args.expectedOrigin === 'string' ? args.expectedOrigin : undefined;
-      pending.set(requestId, { extension, action, internal, activity, secrets, finish, onChunk, origin });
+      const tabId = args && typeof args === 'object' && !Array.isArray(args) && typeof args.tabId === 'number' ? args.tabId : undefined;
+      pending.set(requestId, { extension, action, internal, activity, secrets, finish, onChunk, origin, tools, tabId });
       signal.addEventListener('abort', onAbort, { once: true });
       const deadlineAt = Date.now() + Math.max(1000, timeoutMs - DEADLINE_MARGIN_MS);
       void sendToExtension(extension, {
-        type: 'host:exec', requestId, action, args, deadlineAt, ...(activity && { __daemon: { log: true } }),
+        type: 'host:exec', requestId, action, args, deadlineAt, ...(owner && { ownerId: owner.ownerId }),
+        ...(activity && { __daemon: { log: true } }),
       }, () => pending.has(requestId))
         .catch(() => finish({ ok: false, error: 'EXTENSION_DISCONNECTED' }));
     });
@@ -615,7 +884,7 @@ export async function startDaemon(options: DaemonOptions = {}) {
 
   function tickSchedules() {
     const extension = chooseExtension([...extensions.values()]);
-    return schedules.tick(!!extension, async (recipeId, _scheduleId, values, approved, batch) => {
+    return schedules.tick(!!extension && !panicActive, async (recipeId, _scheduleId, values, approved, batch) => {
       const startedAt = new Date();
       const activity: Activity = { browser: extension?.browser, evidence: [] };
       let outcome: Awaited<ReturnType<typeof runScheduledRecipe>> = { ok: false, error: 'RECIPE_RUN_FAILED' };
@@ -623,13 +892,16 @@ export async function startDaemon(options: DaemonOptions = {}) {
         outcome = await runScheduledRecipe(recipeId, values, extension, activity, approved, batch);
         return outcome;
       } finally {
-        logActivity('browsen_recipe_run', null, outcome, activity, startedAt, true);
+        logActivity('browsen_recipe_run', { name: await schedules.name(recipeId) ?? null }, outcome, activity, startedAt, true);
       }
     }, (recipeId, result) => {
       // Only the daemon sends this action; agents cannot (it is in neither action list).
       const live = extension && extensions.has(extension.peer) ? extension : chooseExtension([...extensions.values()]);
-      if (live) void execute(live, 'notify.recipe', { recipeId, ok: result.ok, ...(result.error && { error: result.error }) },
-        AbortSignal.timeout(10_000)).catch(() => undefined);
+      if (live) void schedules.told(recipeId, result).then(told => execute(live, 'notify.recipe', told, AbortSignal.timeout(10_000))).catch(() => undefined);
+    }, (recipeId, result) => {
+      // The notification goes away in seconds. The log still says that it did not happen.
+      const now = new Date();
+      void schedules.name(recipeId).then(name => logActivity('browsen_recipe_run', { name: name ?? null }, { ok: false, error: result.error ?? 'SCHEDULE_MISSED' }, { evidence: [] }, now, true));
     });
   }
 
@@ -675,21 +947,32 @@ export async function startDaemon(options: DaemonOptions = {}) {
         return { ok: false, error };
       }
       await execute(extension, 'space.close', { space }, signal).catch(() => undefined);
-      return { ok: true, ...(job.success && { jobId: job.data.jobId }) };
+      const files = [...JSON.stringify(result.result ?? null).matchAll(/"filename":("(?:[^"\\]|\\.)*")/g)].map(match => String(JSON.parse(match[1]!)));
+      return { ok: true, ...(job.success && { jobId: job.data.jobId }), ...(files.length && { files }) };
   }
 
+  const dispatch = execute;
   const bridge = await startBridge(async peer => {
-    const handshakeTimeout = setTimeout(() => peer.close(), 5000);
+    const scopes = new WeakMap<Extension, ClientScope>();
+    // Tabs are lost with a stop or a reconnection; what this client already collected or started is not.
+    const kept = new Map<string, Pick<ClientScope['tools'], 'tables' | 'collections' | 'ownedJobs' | 'sessions'>>();
+    const isolatedOwner = randomUUID();
+    const handshakeTimeout = setTimeout(() => peer.close(), 5000).unref();
     const disconnected = new AbortController();
     const clientControllers = new Map<string, AbortController>();
     // Keep at most one framed write waiting on backpressure per socket.
     let writeTail = Promise.resolve();
     let queuedWrites = 0;
     let queuedBytes = 0;
-    const write = (message: object, canSend?: () => boolean) => {
+    const write = (message: object, canSend?: () => boolean): Promise<void> => {
       if (disconnected.signal.aborted) return Promise.reject(new Error('PEER_DISCONNECTED'));
       const bytes = 4 + Buffer.byteLength(JSON.stringify(message));
-      if (queuedWrites >= MAX_PENDING_WRITES || queuedBytes + bytes > MAX_PENDING_WRITE_BYTES) {
+      // One answer that can never fit must not cost the client its connection and its data.
+      const isAnswer = 'requestId' in message && 'result' in message;
+      if (isAnswer && (bytes > MAX_PENDING_WRITE_BYTES || (bytes > 1024 && queuedBytes + bytes > MAX_PENDING_RESULT_BYTES))) {
+        return write({ type: 'cli:result', requestId: message.requestId, ok: false, error: 'RESULT_TOO_LARGE' }, canSend);
+      }
+      if (queuedWrites >= MAX_PENDING_WRITES || queuedBytes + bytes > (peer.role === 'cli' ? MAX_PENDING_RESULT_BYTES + MAX_PENDING_WRITE_BYTES : MAX_PENDING_WRITE_BYTES)) {
         disconnected.abort();
         peer.close();
         return Promise.reject(new Error('WRITE_QUEUE_OVERFLOW'));
@@ -710,8 +993,9 @@ export async function startDaemon(options: DaemonOptions = {}) {
       const first = await peer.messages.next();
       if (first.done) return;
       const parsed = HandshakeRequestSchema.safeParse(first.value);
-      const negotiated = parsed.success ? negotiateCapabilities(parsed.data, handshake)
-        : { ok: false, code: 'INVALID_HANDSHAKE' };
+      const negotiated = parsed.success
+        ? peer.role === 'cli' ? negotiateClient(parsed.data) : negotiateCapabilities(parsed.data, handshake)
+        : { ok: false, code: 'INVALID_HANDSHAKE' } as const;
       await peer.send(negotiated);
       clearTimeout(handshakeTimeout);
       if (!negotiated.ok) return;
@@ -731,13 +1015,19 @@ export async function startDaemon(options: DaemonOptions = {}) {
             await write({ type: 'host:firefox-structure-received' });
           } else if (message.type === 'extension:hello' && !extension) {
             const registered: Extension = {
+              session: Symbol(), spaces: new Map(),
               peer, write, signal: disconnected.signal, connectionId: message.connectionId, panicId: message.panicId,
               browser: (message.browser ?? 'chromium').toLowerCase(),
-              ...(message.profile && { profile: message.profile }),
+              ...(message.profile && { profile: message.profile }), install: message.install,
               viewerSupported: message.viewer === 1,
             };
             refreshSitePolicy();
+            disconnected.signal.addEventListener('abort', () => {
+              registered.spaces.clear();
+              purgeNetworks(registered.session);
+            }, { once: true });
             extensions.set(peer, registered);
+            for (const wake of [...extensionWaiters]) wake();
             sendSitePolicy(registered);
             if (panicActive && affected.get(registered.browser) === null) {
               if (registered.panicId) {
@@ -747,6 +1037,12 @@ export async function startDaemon(options: DaemonOptions = {}) {
               }
             } else if (registered.panicId) {
               activatePanic(registered);
+            } else if (panicActive && message.resumedPanicId && affected.get(registered.browser) === message.resumedPanicId) {
+              // The user pressed Reanudar while this process was away.
+              affected.set(registered.browser, null);
+              if ([...affected.values()].every(id => id === null) && !awaitingPanic.size) {
+                if (await shutdown && panicActive && [...affected.values()].every(id => id === null)) resetPanic();
+              } else persistPanic();
             } else if (panicActive) {
               if (!affected.has(registered.browser)) {
                 affected.set(registered.browser, '');
@@ -770,7 +1066,7 @@ export async function startDaemon(options: DaemonOptions = {}) {
             acknowledgedPanic(peer);
             viewerHub.updateExtension(viewerHandle(extension));
           } else if (message.type === 'extension:resume' && extension?.connectionId === message.connectionId) {
-            // Only the user can resume, from the extension popup; agents have no way to send this.
+            // Browser-local stops still require confirmation from the popup.
             if (!panicActive || message.panicId || !extension.panicId || awaitingPanic.has(peer) ||
                 affected.get(extension.browser) == null) continue;
             const confirmed = affected.get(extension.browser) === extension.panicId;
@@ -781,10 +1077,7 @@ export async function startDaemon(options: DaemonOptions = {}) {
               entry.browser === extension.browser && awaitingPanic.has(entry.peer));
             affected.set(extension.browser, other?.panicId ?? (confirming ? '' : null));
             if ([...affected.values()].every(id => id === null) && !awaitingPanic.size) {
-              rmSync(panicPath, { force: true });
-              affected.clear();
-              panicActive = false;
-              panic = new AbortController();
+              if (await shutdown && panicActive && [...affected.values()].every(id => id === null)) resetPanic();
             } else {
               persistPanic();
             }
@@ -792,8 +1085,8 @@ export async function startDaemon(options: DaemonOptions = {}) {
           } else if (message.type === 'extension:log' && extension && message.connectionId === extension.connectionId) {
             let result: Result;
             try {
-              const { day, image, offset = 0 } = message;
-              result = { ok: true, result: image ? activityLog.image(day, image) : activityLog.page(day, offset) };
+              const { day, image, offset } = message;
+              result = { ok: true, result: image ? activityLog.image(day, image) : JSON.parse(JSON.stringify(activityLog.page(day, offset))) as Json };
             } catch {
               result = { ok: false, error: 'LOG_UNAVAILABLE' };
             }
@@ -830,6 +1123,16 @@ export async function startDaemon(options: DaemonOptions = {}) {
             const request = pending.get(message.requestId);
             if (request?.extension === extension) {
               const result = message.result ?? null;
+              if (message.ok && result && typeof result === 'object' && !Array.isArray(result)) {
+                if (request.action === 'tabs.open' && typeof result.id === 'number' && typeof result.space === 'string') {
+                  extension.spaces.set(result.id, result.space);
+                } else if (request.action === 'tab.close' && request.tabId !== undefined) {
+                  // A successful close also forgets an already missing tab.
+                  forgetTab(extension, request.tabId);
+                } else if (request.action === 'space.close' && typeof result.space === 'string') {
+                  for (const [tab, space] of extension.spaces) if (space === result.space) forgetTab(extension, tab);
+                }
+              }
               if (request.activity) {
                 request.activity.origin ??= activityOrigin(message.logOrigin);
                 if (request.action === 'tab.run') collectEvidence(result, request.activity);
@@ -839,26 +1142,34 @@ export async function startDaemon(options: DaemonOptions = {}) {
                   !Array.isArray(result)) {
                 const { recording, networkLog, ...rest } = result;
                 // A full capture stays in the daemon, redacted; the agent gets a short list and an id for browsen_network.
-                const stored = Array.isArray(networkLog) ? toolContext.network!.add(networkLog,
-                  typeof (networkLog[0] as { url?: unknown } | undefined)?.url === 'string' ? (networkLog[0] as { url: string }).url : undefined) : undefined;
+                const stored = !request.discardNetwork && Array.isArray(networkLog) ? request.tools.network!.add(networkLog,
+                  typeof (networkLog[0] as { url?: unknown } | undefined)?.url === 'string' ? (networkLog[0] as { url: string }).url : undefined,
+                  { session: extension.session, tabId: request.tabId }) : undefined;
                 const capture: Record<string, Json> = stored ? { networkId: stored.networkId, networkTotal: stored.total,
                   network: stored.calls as unknown as Json, ...(stored.more && { networkMore: true }) } : {};
                 const parsed = parseRecording(recording);
                 const video = recording === undefined ? {} : (parsed ? saveRecording(parsed) : Promise.reject(new Error('RECORDING_INVALID')))
-                  .then((video): Record<string, Json> => ({ video: { ...video } }), (error: unknown) => ({ videoError: error instanceof Error && /^[A-Z_]+$/.test(error.message)
-                    ? error.message : 'RECORDING_FAILED' }));
+                  .then((video): Record<string, Json> => ({ video: { ...video } }), (error: unknown) => {
+                    const videoError = error instanceof Error && /^[A-Z_]+$/.test(error.message) ? error.message : 'RECORDING_FAILED';
+                    // The run itself went well, so the hints for errors never reach this reply.
+                    return { videoError, ...(videoError === 'RECORDING_EMPTY' && { videoHint: 'The steps ran, but there is no video: pages with frames, canvas or video are never filmed, because what they show cannot be hidden. Use browsen_screenshot there.' }) };
+                  });
                 const files = addPdfFiles(rest, request.pdfs).then(files => finishSecretRun(files, request.secrets, secretDeps));
                 void Promise.all([files, video]).then(([files, video]) => request.finish({ ok: true,
-                  // The video entry is the daemon's own file path: scrubbing took its timestamp for a phone number.
-                  result: attachSecrets({ ...scrubActionResult('tab.run', files.result) as Record<string, Json>, ...video, ...capture }, files.attach) }));
+                  // The video and PDF entries are the daemon's own file paths: scrubbing took a number in them for a phone.
+                  result: attachSecrets({ ...keepFileNames(files.result, scrubActionResult('tab.run', files.result)), ...video, ...capture }, files.attach) }));
                 continue;
               }
-              request.finish(message.ok ? { ok: true, result: request.internal ? result : scrubActionResult(request.action, result) }
+              // The extension refused the whole run, so the page never got the new password.
+              if (!message.ok && !/CANCEL|DEADLINE|DISCONNECT/.test(message.error ?? '')) discardStaged(request.secrets, credentialVault);
+              request.finish(message.ok ? { ok: true, result: request.internal || request.action === 'spaces.list'
+                ? result : request.action === 'download.watch' && result !== undefined && objectValue(result)
+                  ? { ...scrubObject(result), ...nameOf(result) } : scrubActionResult(request.action, result) }
                 // Login steps hide their page errors; tools that keep their reply raw, such as recipe recording
                 // (RECORDING_ACTIVE) or saving a session (TAB_NOT_AUTHORIZED), keep their own codes.
                 : { ok: false, error: request.internal && !OWN_ERRORS.has(request.action) && !/^TAB_PRIVATE_BATCH\b/.test(message.error ?? '') &&
                   !(request.action === 'tab.act' && isLoginOriginError(message.error))
-                  ? 'LOGIN_ACTION_FAILED' : scrubText(message.error ?? 'EXEC_FAILED') });
+                  ? 'LOGIN_ACTION_FAILED' : /"code":-32000.*(?:navigated|context|closed)/.test(message.error ?? '') ? 'DOCUMENT_CHANGED' : scrubText(message.error ?? 'EXEC_FAILED') });
             }
           }
           continue;
@@ -873,6 +1184,11 @@ export async function startDaemon(options: DaemonOptions = {}) {
           continue;
         }
         if (clientControllers.has(requestId)) continue;
+        if (message.type === 'cli:status') {
+          const browsers = [...extensions.values()].map(entry => entry.profile ? `${entry.browser} (${entry.profile})` : entry.browser);
+          await sendReply(requestId, { ok: true, result: { connectedExtensions: extensions.size, browsers, panicActive, pid: process.pid } });
+          continue;
+        }
         const startedAt = new Date();
         const activity: Activity = { evidence: [] };
         const loggedTool = message.type === 'cli:tool' ? (message.name === 'browsen_collect' ? undefined : message.name)
@@ -888,13 +1204,37 @@ export async function startDaemon(options: DaemonOptions = {}) {
           await reply(requestId, { ok: false, error: 'ARGS_TOO_LARGE' });
           continue;
         }
-        if (message.type === 'cli:status') {
-          const browsers = [...extensions.values()].map(entry => entry.profile ? `${entry.browser} (${entry.profile})` : entry.browser);
-          await reply(requestId, { ok: true, result: { connectedExtensions: extensions.size, browsers, panicActive, pid: process.pid } });
-        } else if (message.type === 'cli:panic') {
-          activatePanic();
-          await panicWait?.promise;
-          await reply(requestId, { ok: true, result: { panicActive: true } });
+        if (message.type === 'cli:panic') {
+          if (!message.operation || message.operation === 'stop') activatePanic();
+          if (!message.operation) {
+            await Promise.all([panicWait?.promise, shutdown]);
+            await reply(requestId, { ok: true, result: { panicActive: true } });
+            continue;
+          }
+          const epoch = modeEpoch;
+          const isolatedClosed = await shutdown && !isolatedSessions.active;
+          if (message.operation === 'reset') {
+            if (peer.maxMode !== 'interactive' || !isolatedClosed || epoch !== modeEpoch ||
+                awaitingPanic.size || [...affected.values()].some(value => value !== null)) {
+              await reply(requestId, { ok: false, error: 'ACTION_NOT_ALLOWED' });
+              continue;
+            }
+            if (panicActive) resetPanic();
+          }
+          await reply(requestId, { ok: true, result: { panicActive, panicLatched: panicActive,
+            stopped: panicActive && isolatedClosed, isolatedClosed, epoch: modeEpoch } });
+        } else if (panicActive && (message.type === 'cli:isolated' || message.type === 'cli:bitwarden')) {
+          await reply(requestId, { ok: false, error: 'PANIC_ACTIVE' });
+        } else if (message.type === 'cli:isolated') {
+          if (!isolatedExecutable || peer.maxMode !== 'interactive') {
+            await reply(requestId, { ok: false, error: 'ACTION_NOT_ALLOWED' });
+            continue;
+          }
+          const sessionId = randomUUID();
+          void isolatedSessions.open({ isolated: true, sessionId, ownerId: isolatedOwner, modeEpoch, executable: isolatedExecutable })
+            .then(session => reply(requestId, { ok: true, result: { sessionId, epoch: session.modeEpoch } }),
+              () => reply(requestId, { ok: false, error: panicActive ? 'PANIC_ACTIVE' : 'EXEC_FAILED' }))
+            .catch(() => peer.close());
         } else if (message.type === 'cli:bitwarden') {
           if (peer.maxMode !== 'interactive' || !bitwardenSession) {
             await reply(requestId, { ok: false, error: peer.maxMode !== 'interactive' ? 'ACTION_NOT_ALLOWED' : 'BITWARDEN_UNAVAILABLE' });
@@ -939,8 +1279,28 @@ export async function startDaemon(options: DaemonOptions = {}) {
             await reply(requestId, { ok: false, error: 'UNKNOWN_TOOL' });
             continue;
           }
-          const action = message.type === 'cli:tool' ? (toolActions[message.name] ?? message.name) : message.action;
-          let args = withoutDaemonArgs(message.type === 'cli:tool' ? message.arguments : message.args);
+          let action = message.type === 'cli:tool' ? (toolActions[message.name] ?? message.name) : message.action;
+          const raw = message.type === 'cli:tool' ? message.arguments : message.args;
+          let args = withoutDaemonArgs(raw);
+          if (objectValue(raw) && (action === 'tab.eval' || Object.hasOwn(raw, 'flow') ||
+              Array.isArray(raw.steps) && raw.steps.some(s => objectValue(s) && s.do === 'eval') ||
+              raw.recipe !== undefined && objectValue(raw.recipe) && Array.isArray(raw.recipe.steps) &&
+                raw.recipe.steps.some(s => objectValue(s) && s.do === 'eval')) &&
+              JSON.stringify(raw) !== JSON.stringify(args)) {
+            await reply(requestId, { ok: false, error: 'INVALID_REQUEST' });
+            continue;
+          }
+          if (action === 'tab.eval') {
+            const input = z.strictObject({ tabId: z.int().nonnegative(), expectedOrigin: OriginSchema.optional(),
+              code: z.string(), world: z.enum(['ISOLATED', 'MAIN']).default('ISOLATED') }).safeParse(args);
+            if (!input.success) {
+              await reply(requestId, { ok: false, error: 'INVALID_REQUEST' });
+              continue;
+            }
+            const { tabId, expectedOrigin, ...step } = input.data;
+            args = { tabId, ...(expectedOrigin !== undefined ? { expectedOrigin } : {}), steps: [{ do: 'eval', ...step }] };
+            action = 'tab.run';
+          }
           const recordingRecipe = action === 'browsen_recipe_run' && args !== null &&
             typeof args === 'object' && !Array.isArray(args) && args.record !== undefined;
           if (message.mode === 'strict_read' && action === 'tab.screenshot' &&
@@ -960,14 +1320,66 @@ export async function startDaemon(options: DaemonOptions = {}) {
           const requestedBrowser = message.browser?.toLowerCase();
           const requestedProfile = message.profile;
           const choose = (entries: Extension[], browser?: string) => chooseExtension(entries, browser, requestedProfile);
-          const missing = requestedProfile ? `PROFILE_NOT_CONNECTED:${requestedProfile}`
-            : requestedBrowser ? `BROWSER_NOT_CONNECTED:${requestedBrowser}` : undefined;
+          // Another browser may connect first, so wait for the requested one.
+          while (!panicActive && !signal.aborted && !choose([...extensions.values()], requestedBrowser)) {
+            const remainingGrace = extensionGraceEnds - Date.now();
+            if (remainingGrace <= 0) break;
+            await waitForNextExtension(remainingGrace, signal);
+          }
           const allExtensions = [...extensions.values()];
           // With some browser connected, a choice that matches none names what is missing; with none, nothing is.
           const notConnected = (browser?: string) => !extensions.size ? 'NO_EXTENSION_CONNECTED'
             : requestedProfile ? `PROFILE_NOT_CONNECTED:${requestedProfile}` : browser ? `BROWSER_NOT_CONNECTED:${browser}` : 'NO_EXTENSION_CONNECTED';
           const extension = choose(allExtensions, requestedBrowser);
           activity.browser = extension?.browser ?? requestedBrowser;
+          if (panicActive || negotiated.version !== 3 || !negotiated.capabilities.features.includes('ownership-v1')) {
+            await reply(requestId, { ok: false, error: panicActive ? panicError(extension) :
+              negotiated.version !== 3 ? 'VERSION_INCOMPATIBLE' : 'CAPABILITY_INCOMPATIBLE' });
+            continue;
+          }
+          const batchRead = message.type === 'cli:tool' && message.name === 'browsen_tree' && objectValue(args) &&
+            (Object.hasOwn(args, 'items') || Object.hasOwn(args, 'jobId'));
+          if (batchRead && !negotiated.capabilities.features.includes('batch-read-v1')) {
+            await reply(requestId, { ok: false, error: unsupportedBatch });
+            continue;
+          }
+          if (!extension) {
+            await reply(requestId, { ok: false, error: notConnected(requestedBrowser) });
+            continue;
+          }
+          let scope = scopes.get(extension);
+          const keptKey = extension.install ?? JSON.stringify([extension.browser, extension.profile]);
+          if (!scope || scope.epoch !== panic.signal) {
+            scope = new ClientScope(root, panic.signal);
+            scope.tools.schedules = schedules;
+            scope.tools.batches = batches;
+            scope.tools.claimedJobs = claimedJobs;
+            // One list of running batches for the whole daemon: a second one would take them for dead and let them run twice.
+            scope.tools.jobs = sharedJobs();
+            const { tables, sessions } = scope.tools, ownedJobs = scope.tools.ownedJobs!;
+            const work = kept.get(keptKey) ?? { tables, ownedJobs, collections: new CollectJobs(tables), ...(sessions && { sessions }) };
+            kept.set(keptKey, work);
+            Object.assign(scope.tools, work);
+            const net = scope.tools.network!;
+            networkStores.add(net);
+            disconnected.signal.addEventListener('abort', () => { net.purge(); networkStores.delete(net); }, { once: true });
+            scopes.set(extension, scope);
+          } else if (!kept.has(keptKey)) {
+            // The user renamed the profile: same browser, same connection, so this client keeps its tabs and its data.
+            const { tables, ownedJobs, collections, sessions } = scope.tools;
+            kept.set(keptKey, { tables, ownedJobs: ownedJobs!, collections: collections!, ...(sessions && { sessions }) });
+          }
+          const current = scope;
+          const toolContext = current.tools;
+          const execute = (live: Extension, step: string, input: Json, lifetime: AbortSignal, internal = false,
+            timeout?: number, item?: Activity, chunk?: (value: CollectChunk) => void): Promise<Result> => {
+            if (live !== extension || live.signal.aborted ||
+                current.epoch.aborted || disconnected.signal.aborted) {
+              return Promise.resolve({ ok: false, error: 'EXTENSION_DISCONNECTED' });
+            }
+            return current.run(step, input, (safe, owner) => dispatch(live, step, safe,
+              AbortSignal.any([lifetime, disconnected.signal, current.epoch]), internal, timeout, item, chunk, toolContext, owner));
+          };
           refreshSitePolicy();
           if (message.type === 'cli:tool' && message.name === 'browsen_collect') {
             const request = CollectSchema.safeParse(args);
@@ -1005,7 +1417,18 @@ export async function startDaemon(options: DaemonOptions = {}) {
             await reply(requestId, { ok: false, error: 'ACTION_NOT_ALLOWED' });
             continue;
           }
-          if (message.type === 'cli:tool' && Object.hasOwn(agentTools, message.name)) {
+          const directProfileTool = message.type === 'cli:exec' && objectValue(args) && (
+            action === 'tab.run' && (Object.hasOwn(args, 'flow') || Object.hasOwn(args, 'profile')) ? 'browsen_run'
+              : action === 'tab.timings' && (Object.hasOwn(args, 'memory') || Object.hasOwn(args, 'audit') || args.cssCoverage === true) ? 'browsen_timings'
+                : action === 'tab.diagnostics' && (Object.hasOwn(args, 'coverage') || args.cssCoverage === true) ? 'browsen_diagnostics'
+                  : undefined);
+          if (directProfileTool) {
+            startRequest(() => runAgentTool(toolContext, directProfileTool, args,
+              (step, input, timeout) => execute(extension, step, input, signal, false, timeout, activity),
+              signal, message.mode, undefined, { ownerId: current.ownerId, sessionId: current.ownerId,
+                jobId: requestId, actionId: action, revision: 1, mode: message.mode,
+                get modeEpoch() { return modeEpoch; }, get panicLatched() { return panicActive; } }));
+          } else if (message.type === 'cli:tool' && (batchRead || Object.hasOwn(agentTools, message.name))) {
             const jobStatus = message.name === 'browsen_recipe_run' && args && typeof args === 'object' &&
               !Array.isArray(args) && typeof args.jobId === 'string' && (args.resume === undefined || args.resume === false) &&
               Object.keys(args).every(key => ['jobId', 'resume', 'report', 'wait', 'browser'].includes(key));
@@ -1020,26 +1443,14 @@ export async function startDaemon(options: DaemonOptions = {}) {
             } else if (agentTools[message.name] === 'interactive' && message.mode !== 'interactive') {
               await reply(requestId, { ok: false, error: 'ACTION_NOT_ALLOWED' });
             } else {
-              const error = missing && allExtensions.length ? missing : 'NO_EXTENSION_CONNECTED';
               startRequest(async () => {
                 const isRecipe = message.name === 'browsen_recipe_run';
-                let recipeExtension = extension;
-                let recipeBrowser = extension?.browser ?? requestedBrowser;
-                const result = await runAgentTool(toolContext, message.name, args, (step, input, timeoutMs) => {
-                  if (isRecipe && step === 'tabs.open' && (!recipeExtension || recipeExtension.signal.aborted)) {
-                    recipeExtension = choose([...extensions.values()], recipeBrowser);
-                    recipeBrowser ??= recipeExtension?.browser;
-                  }
-                  const live = isRecipe ? recipeExtension : extension;
+                const result = await runAgentTool(toolContext, message.name, args, (step, input, timeoutMs, stream) => {
                   // Recorder metadata and field candidates are kept raw here; the tool reply is scrubbed.
-                  if (live && extensions.has(live.peer)) {
-                    return execute(live, step, input, signal,
+                  const lifetime = batchRead ? stream?.signal ?? current.epoch : signal;
+                  return execute(extension, step, input, lifetime,
                       // A session export holds cookie values: the daemon encrypts it and the agent never sees it.
                       step === 'tab.state_blocks' || step === 'tab.recipe_record' || step === 'tab.fields' || step === 'tab.session_export', timeoutMs, activity);
-                  }
-                  refreshSitePolicy();
-                  return Promise.resolve(siteFailure(step, input) ?? { ok: false,
-                    error: isRecipe ? live ? 'EXTENSION_DISCONNECTED' : notConnected(recipeBrowser) : error });
                 }, signal, message.mode, isRecipe ? {
                   background: browser => {
                     const selected = choose([...extensions.values()], browser ?? requestedBrowser);
@@ -1061,7 +1472,11 @@ export async function startDaemon(options: DaemonOptions = {}) {
                       },
                     };
                   },
-                } : undefined);
+                } : undefined, {
+                  ownerId: current.ownerId, sessionId: current.ownerId, jobId: requestId,
+                  actionId: message.name, revision: 1, mode: message.mode,
+                  get modeEpoch() { return modeEpoch; }, get panicLatched() { return panicActive; },
+                });
                 // Field checks and recordings need the original page data locally, just as state inspection needs the
                 // original JSON, so their replies are scrubbed here before they reach the agent.
                 const raw = message.name === 'browsen_extract_fields' || message.name === 'browsen_recipe_run';
@@ -1070,11 +1485,6 @@ export async function startDaemon(options: DaemonOptions = {}) {
                 return { ok: true, result: message.name === 'browsen_extract_fields' ? keepCheckedIds(args, result.result, scrubbed) : scrubbed };
               });
             }
-          } else if (panicActive || !extension) {
-            const error = panicActive ? 'PANIC_ACTIVE'
-              : missing && allExtensions.length ? missing : 'NO_EXTENSION_CONNECTED';
-            const blocked = !panicActive && message.mode === 'interactive' && siteFailure(action, args);
-            await reply(requestId, blocked ? { ok: false, error: scrubText(blocked.error) } : { ok: false, error });
           } else if (!readActions.has(action) && !(message.mode === 'interactive' &&
               (interactiveActions.has(action) || action === 'auth.silent_login'))) {
             await reply(requestId, { ok: false, error: 'ACTION_NOT_ALLOWED' });
@@ -1095,7 +1505,10 @@ export async function startDaemon(options: DaemonOptions = {}) {
       }
     } finally {
       disconnected.abort();
+      if (peer.role === 'extension' && extensions.has(peer)) void isolatedSessions.closeAll();
+      if (peer.role === 'cli') void isolatedSessions.closeAll(isolatedOwner);
       clearTimeout(handshakeTimeout);
+      clientControllers.clear();
       if (peer.role === 'viewer') viewerHub.detachClient(peer);
       extensions.delete(peer);
       viewerHub.unregisterExtension(peer);
@@ -1112,6 +1525,8 @@ export async function startDaemon(options: DaemonOptions = {}) {
       peer.close();
     }
   }, transportOptions);
+  // Opening the channel takes part of the wait, so the browser still gets its full turn to come back.
+  extensionGraceEnds = Date.now() + graceMs;
   const ticks = new Set<Promise<void>>();
   let storageFailed = false;
   const poll = () => {
@@ -1129,7 +1544,10 @@ export async function startDaemon(options: DaemonOptions = {}) {
     clearInterval(timer);
     unwatchFile(sitePath, refreshSitePolicy);
     scheduler.abort();
-    await bridge.close();
+    purgeNetworks();
+    panicWait?.finish();
+    const [closed] = await Promise.all([isolatedSessions.closeAll(), bridge.close()]);
+    if (!closed) throw new Error('Isolated session cleanup failed');
     await Promise.all([Promise.all(ticks), toolContext.jobs?.settle()]);
   } };
 }

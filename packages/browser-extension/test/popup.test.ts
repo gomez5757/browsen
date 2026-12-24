@@ -85,6 +85,7 @@ class DialogStub extends ElementStub {
 }
 
 class DocumentStub {
+  addEventListener() {}
   readonly documentElement = new ElementStub('html');
   activeElement: ElementStub | undefined;
   private readonly elements = new Map<string, ElementStub>();
@@ -153,7 +154,7 @@ async function openPopup(initial = status(), messages: Record<string, string> = 
 
   vi.stubGlobal('document', document);
   vi.stubGlobal('chrome', {
-    runtime: { id, sendMessage, onMessage: { addListener }, getURL: (path: string) => `chrome-extension://${id}/${path}` },
+    runtime: { id, sendMessage, onMessage: { addListener }, getManifest: () => ({ version: '0.13.0.1' }), getURL: (path: string) => `chrome-extension://${id}/${path}` },
     tabs: { create: createTab },
     ...(storage && { storage }),
     i18n: { getMessage: (key: string, substitutions?: string[]) =>
@@ -180,7 +181,7 @@ it('lists host permissions with their expiry and only removes a host on a truste
   expect(node('site-permissions').hidden).toBe(false);
   const list = node('site-permissions-list');
   expect(list.children[0]?.textContent).toContain('always.test · Sin caducidad');
-  expect(list.children[1]?.textContent).toContain('today.test:8443 · ' +
+  expect(list.children[1]?.textContent).toContain('today.test:8443 · hasta ' +
     new Intl.DateTimeFormat('en', { dateStyle: 'short', timeStyle: 'short' }).format(expiry));
   const button = list.children[0]!.children[1]!;
   button.dispatchEvent(new Event('click'));
@@ -202,6 +203,7 @@ it('shows pending permission prompts and answers one only on a trusted click', a
   const list = node('approvals-list');
   expect(list.children[0]?.textContent).toContain('El agente quiere abrir ejemplo.test.');
   const allow = list.children[0]!.children[1]!;
+  const now = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 1000);
   allow.dispatchEvent(new Event('click'));
   expect(sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'browsen:approval-answer' }));
   const click = new Event('click');
@@ -210,6 +212,7 @@ it('shows pending permission prompts and answers one only on a trusted click', a
   await flush();
   expect(sendMessage).toHaveBeenCalledWith({ type: 'browsen:approval-answer', id: 'abcdefghijklmnop', answer: 'done' });
   expect(node('approvals').hidden).toBe(true);
+  now.mockRestore();
 });
 
 it('shows the saved profile name and sends a new one to the worker on a user change', async () => {
@@ -228,6 +231,13 @@ it('shows the saved profile name and sends a new one to the worker on a user cha
   await flush();
   expect(sendMessage).toHaveBeenCalledWith({ type: 'browsen:profile', name: 'Expertis' });
   expect(node('feedback').textContent).toBe('Perfil guardado.');
+  // Found by the tester on 2026-12-24: closing the menu while typing lost the name.
+  input.value = 'Trabajo';
+  const typed = new Event('input');
+  Object.defineProperty(typed, 'isTrusted', { value: true });
+  input.dispatchEvent(typed);
+  await new Promise(resolve => { setTimeout(resolve, 350); });
+  expect(sendMessage).toHaveBeenLastCalledWith({ type: 'browsen:profile', name: 'Trabajo' });
 });
 
 it('opens the activity log only when the user clicks its button', async () => {
@@ -251,6 +261,7 @@ it('declares live status, the agent spaces section and semantic keyboard shortcu
 
 it.each([
   ['idle', {}, 'No session in this tab'],
+  ['active', { runningCount: 1 }, 'Connected · working in background'],
   ['panicked', { panicked: true }, 'Stopped. Agents cannot act until you resume.'],
   ['disconnected', { connected: false }, 'Browsen is disconnected'],
 ] as const)('renders the %s status with a textual label', async (name, fields, label) => {
@@ -286,11 +297,11 @@ it.each(['resolves', 'rejects'])('ignores a superseded refresh that %s', async o
       : () => reject(new Error('Old request'));
   }));
   notify();
-  await refresh(status({ spaces }));
+  await refresh(status({ spaces, runningCount: 1 }));
   complete();
   await flush();
 
-  expect(node('status').dataset.state).toBe('idle');
+  expect(node('status').dataset.state).toBe('active');
   expect(node('spaces-list').children).toHaveLength(2);
 });
 
@@ -320,7 +331,7 @@ it('shows activity and space controls, then confirms and refreshes after closing
   close!.click();
   expect(node('close-space')).toMatchObject({ open: true });
   expect(node('close-space-details').textContent).toBe(`Space: \u2068${firstSpace.space}\u2069. Tabs to close: 2.`);
-  expect(node('confirm-close-space').textContent).toBe('Close the tabs in this space');
+  expect(node('confirm-close-space').textContent).toBe('Close');
   expect(sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'browsen:close-space' }));
   node('cancel-close-space').click();
   expect(node('close-space')).toMatchObject({ open: false });
@@ -372,6 +383,20 @@ it('keeps focus and reuses a space row when counts and other spaces change', asy
   expect(list.children).not.toContain(first);
   expect(second!.children[1]!.textContent).toBe('4');
   expect(document.activeElement).toBe(button);
+});
+
+it('keeps duplicate space display names separate by key and sends key when closing', async () => {
+  const { node, sendMessage } = await openPopup(status({
+    spaces: [{ key: '12', space: 'comun', count: 1 }, { key: '13', space: 'comun', count: 2 }],
+    runningCount: 0,
+  }));
+  expect(node('status').dataset.state).toBe('idle');
+  expect(node('spaces-list').children).toHaveLength(2);
+  node('spaces-list').children[1]!.children[2]!.click();
+  expect(node('close-space-details').textContent).toContain('2');
+  node('confirm-close-space').click();
+  await flush();
+  expect(sendMessage).toHaveBeenCalledWith({ type: 'browsen:close-space', space: 'comun', key: '13' });
 });
 
 it('localises counts', async () => {
@@ -429,8 +454,8 @@ it.each(['ar', 'he'])('sets RTL for %s and isolates shortcuts in LTR keyboard el
   expect(node('panic-key').children[0]).toMatchObject({ tag: 'kbd', dir: 'ltr', textContent: 'Alt+Shift+X' });
 
   await refresh(status({ shortcuts: {} }));
-  expect(node('panic-key').children).toHaveLength(0);
-  expect(node('panic-key').textContent).toBe('No shortcut assigned');
+  // Without a shortcut the line offers to set one.
+  expect([node('panic-key').hidden, node('panic-none').hidden]).toEqual([true, false]);
 });
 
 it('refreshes only for the extension message sent outside a tab', async () => {
@@ -449,4 +474,69 @@ it('refreshes only for the extension message sent outside a tab', async () => {
   await flush();
   expect(sendMessage.mock.calls.filter(([message]) => message.type === 'browsen:status')).toHaveLength(2);
   expect(node('status').dataset.state).toBe('disconnected');
+});
+
+it('shares and unshares the current web tab only on a trusted click', async () => {
+  const { node, sendMessage, setStatus } = await openPopup(status({ currentTab: { id: 42, shared: false, shareable: true, origin: 'https://app.test' } }));
+  const share = node('share-tab');
+  expect(share.hidden).toBe(false);
+  expect(share.textContent).toBe('Share this tab with the agent');
+  share.dispatchEvent(new Event('click'));
+  expect(sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'browsen:share-tab' }));
+  // The extension counts a shared tab as the agent's too: the user must still be able to stop sharing it.
+  setStatus(status({ currentTab: { id: 42, own: true, shared: true, shareable: true } }));
+  const click = new Event('click');
+  Object.defineProperty(click, 'isTrusted', { value: true });
+  share.dispatchEvent(click);
+  await flush();
+  expect(sendMessage).toHaveBeenCalledWith({ type: 'browsen:share-tab', tabId: 42, share: true, origin: 'https://app.test' });
+  expect(share.className).toBe('shared');
+  expect(share.textContent).toBe('Stop sharing this tab');
+  expect(node('status').dataset.state).toBe('active');
+  expect(node('status').textContent).toBe('This tab is shared with the agent');
+});
+
+it('keeps pending rows in place and ignores a click on one that just moved', async () => {
+  const pending = ['aaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbb'].map(id => ({ id, text: id, origin: '' }));
+  const { node, notify, sendMessage } = await openPopup(status(), {}, undefined, [], pending);
+  let time = performance.now() + 1000;
+  const now = vi.spyOn(performance, 'now').mockImplementation(() => time);
+  const press = async (target: { dispatchEvent(event: Event): unknown }) => {
+    const click = new Event('click');
+    Object.defineProperty(click, 'isTrusted', { value: true });
+    target.dispatchEvent(click);
+    await flush();
+  };
+  const list = node('approvals-list');
+  const second = list.children[1]!;
+  notify();
+  await flush();
+  expect(list.children[1]).toBe(second);
+  expect(node('approvals-status').textContent).toContain('bbbbbbbbbbbbbbbb');
+  await press(list.children[0]!.children[1]!);
+  expect(list.children).toHaveLength(1);
+  const answer = { type: 'browsen:approval-answer', id: 'bbbbbbbbbbbbbbbb', answer: 'done' };
+  await press(second.children[1]!);
+  expect(sendMessage).not.toHaveBeenCalledWith(answer);
+  time += 501;
+  await press(second.children[1]!);
+  expect(sendMessage).toHaveBeenCalledWith(answer);
+  now.mockRestore();
+});
+
+it.each([['0.13.0.2', true], ['0.13.0.1', false]])('says that another build waits on disk when it finds %s', async (version, waits) => {
+  vi.stubGlobal('fetch', async () => ({ json: async () => ({ version }) }));
+  const { node } = await openPopup();
+  expect(node('status').textContent.includes('Browsen was updated')).toBe(waits);
+});
+
+it('says that it got no answer instead of staying blank', async () => {
+  const { node, notify, sendMessage } = await openPopup();
+  vi.useFakeTimers();
+  try {
+    sendMessage.mockImplementation(() => new Promise<never>(() => {}));
+    notify();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(node('status').textContent).toBe('Could not check the status');
+  } finally { vi.useRealTimers(); }
 });

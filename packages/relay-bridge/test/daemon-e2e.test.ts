@@ -3,6 +3,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PROTOCOL_VERSION } from '@browsen/core-protocol';
+import { ownershipHandshake } from '../../cli-mcp/src/agent-space.js';
 import { connectBridge } from '@browsen/native-host';
 import type { BridgePeer, TransportOptions } from '@browsen/native-host';
 import { expect, it, vi } from 'vitest';
@@ -18,7 +19,8 @@ const version = {
 };
 
 async function receive(peer: BridgePeer, sitePolicy = false) {
-  const timer = setTimeout(() => peer.close(), process.platform === 'win32' ? 10_000 : 3_000);
+  // Only so that a lost reply ends the test: a busy machine takes several seconds to stream 5,000 rows.
+  const timer = setTimeout(() => peer.close(), 25_000);
   try {
     let message = await peer.messages.next();
     while (!sitePolicy && message.value?.type === 'host:site-policy') message = await peer.messages.next();
@@ -32,9 +34,10 @@ async function receive(peer: BridgePeer, sitePolicy = false) {
 async function openPeer(options: TransportOptions, role: BridgePeer['role'] = 'cli', mode: BridgePeer['maxMode'] = 'interactive') {
   const peer = await connectBridge({ ...options, role, mode });
   try {
-    await peer.send(version);
+    const hello = role === 'cli' ? ownershipHandshake : version;
+    await peer.send(hello);
     expect(await receive(peer)).toEqual({
-      ok: true, version: PROTOCOL_VERSION, capabilities: version.capabilities,
+      ok: true, version: hello.maxVersion, capabilities: hello.capabilities,
     });
     return peer;
   } catch (error) {
@@ -43,9 +46,21 @@ async function openPeer(options: TransportOptions, role: BridgePeer['role'] = 'c
   }
 }
 
+async function openTab(cli: BridgePeer, extension: BridgePeer, id: number): Promise<string> {
+  const requestId = randomUUID();
+  await cli.send({ type: 'cli:exec', action: 'tabs.open', requestId, mode: 'interactive',
+    args: { url: 'https://portal.example.test/', reuseExisting: false } });
+  const open = await receive(extension);
+  expect(open).toMatchObject({ action: 'tabs.open', ownerId: expect.any(String), args: { active: false, reuseUserTabs: false } });
+  await extension.send({ type: 'extension:exec-result', connectionId: open.connectionId, panicId: open.panicId,
+    requestId: open.requestId, ok: true, result: { id } });
+  expect(await receive(cli)).toMatchObject({ requestId, ok: true, result: { id } });
+  return open.ownerId;
+}
+
 it('streams 5,000 collection rows, redacts every collection output and resumes after a rate limit', async () => {
   const sandbox = await mkdtemp(join(tmpdir(), 'browsen-collect-bridge-'));
-  const options = { root: join(sandbox, 'bridge'), namespace: randomUUID(), helperPath: join(sandbox, 'bridge.exe') };
+  const options = { root: join(sandbox, 'bridge'), namespace: randomUUID(), helperPath: process.platform === 'win32' ? join(sandbox, 'bridge.exe') : '' };
   vi.stubEnv('BROWSEN_DATA_DIR', join(sandbox, 'data'));
   vi.stubEnv('BROWSEN_RECIPES_DIR', join(sandbox, 'recipes'));
   try {
@@ -163,16 +178,18 @@ it('streams 5,000 collection rows, redacts every collection output and resumes a
       expect(action.args.fresh).toBe(false);
       const active = (await another).result.jobId;
       await extension.send({ type: 'extension:panic', ...ids, panicId: randomUUID() });
-      await expect.poll(() => command('browsen_collect', { jobId: active, wait: 0 }), { timeout: 10_000 })
-        .toMatchObject({ result: { status: 'stopped' } });
+      expect(await receive(extension)).toMatchObject({ type: 'host:cancel', requestId: action.requestId });
+      await expect(command('browsen_collect', { jobId: active, wait: 0 }))
+        .resolves.toMatchObject({ ok: false, error: 'PANIC_ACTIVE' });
       await expect(command('browsen_collect', { jobId: active, resume: true, wait: 0 }))
-        .resolves.toMatchObject({ result: { ok: false, error: 'PANIC_ACTIVE' } });
+        .resolves.toMatchObject({ ok: false, error: 'PANIC_ACTIVE' });
       await extension.send({ type: 'extension:resume', ...ids });
       await expect.poll(async () => {
         await cli.send({ type: 'cli:status', requestId: randomUUID() });
         return receive(cli);
       }, { timeout: 10_000 }).toMatchObject({ result: { panicActive: false } });
-      await expect(command('browsen_collect', { jobId: active, wait: 0 })).resolves.toMatchObject({ result: { status: 'stopped' } });
+      await expect(command('browsen_collect', { jobId: active, wait: 0 }))
+        .resolves.toMatchObject({ result: { jobId: active, status: 'stopped' } });
       vi.setSystemTime(Date.now() + 2 * 60 * 60_000 + 1);
       await expect(command('browsen_collect', { jobId, wait: 0 }))
         .resolves.toMatchObject({ result: { ok: false, error: 'COLLECT_UNKNOWN' } });
@@ -182,21 +199,23 @@ it('streams 5,000 collection rows, redacts every collection output and resumes a
     vi.unstubAllEnvs();
     await rm(sandbox, { recursive: true, force: true });
   }
-}, 25_000);
+}, 60_000);
 
 // Encargo 2026-12-17: the Expertis bot must drive the Chrome profile "Browser 2" while another profile is open.
 it('routes tools to the named browser profile and says when that profile is not connected', async () => {
   const sandbox = await mkdtemp(join(tmpdir(), 'browsen-profile-'));
-  const options = { root: join(sandbox, 'bridge'), namespace: randomUUID(), helperPath: join(sandbox, 'bridge.exe') };
+  const options = { root: join(sandbox, 'bridge'), namespace: randomUUID(), helperPath: process.platform === 'win32' ? join(sandbox, 'bridge.exe') : '' };
   try {
     if (process.platform === 'win32') await compileWindowsHelper(options.helperPath);
-    const daemon = await startDaemon(options);
+    const daemon = await startDaemon({ ...options, extensionGraceMs: 0 });
     try {
       const work = await openPeer(options, 'extension');
       const bot = await openPeer(options, 'extension');
       const cli = await openPeer(options);
       const botIds = { connectionId: randomUUID(), panicId: '' };
       await work.send({ type: 'extension:hello', connectionId: randomUUID(), panicId: '', browser: 'chrome', profile: 'Trabajo' });
+      // Sends on independent pipes may arrive out of order. Wait for registration before the second hello.
+      expect(await receive(work, true)).toMatchObject({ type: 'host:site-policy' });
       await bot.send({ type: 'extension:hello', ...botIds, browser: 'chrome' });
       // Named later from the popup, on the same connection.
       await bot.send({ type: 'extension:hello', ...botIds, browser: 'chrome', profile: 'Browser 2' });
@@ -226,7 +245,7 @@ it('routes tools to the named browser profile and says when that profile is not 
 
 it('saves run PDFs through the bridge and omits the bytes and evidence from the MCP reply', async () => {
   const sandbox = await mkdtemp(join(tmpdir(), 'browsen-pdf-bridge-'));
-  const options = { root: join(sandbox, 'bridge'), namespace: randomUUID(), helperPath: join(sandbox, 'bridge.exe') };
+  const options = { root: join(sandbox, 'bridge'), namespace: randomUUID(), helperPath: process.platform === 'win32' ? join(sandbox, 'bridge.exe') : '' };
   vi.stubEnv('BROWSEN_DOWNLOAD_DIR', join(sandbox, 'downloads'));
   try {
     if (process.platform === 'win32') await compileWindowsHelper(options.helperPath);
@@ -240,20 +259,23 @@ it('saves run PDFs through the bridge and omits the bytes and evidence from the 
         await cli.send({ type: 'cli:status', requestId: randomUUID() });
         return receive(cli);
       }, { timeout: 10_000 }).toMatchObject({ result: { connectedExtensions: 1 } });
-      const steps = [{ do: 'pdf', name: 'Report' }];
+      await openTab(cli, extension, 7);
+      // The number in the name looks like a phone; the path has to work all the same.
+      const steps = [{ do: 'pdf', name: 'Factura 2026 1234567' }];
       await cli.send({ type: 'cli:tool', requestId: randomUUID(), name: 'browsen_run', mode: 'interactive',
         arguments: { tabId: 7, steps, __daemon: { folder: 'forged' } } });
       const outbound = await receive(extension);
       expect(outbound.args).toEqual({ tabId: 7, steps });
       const data = Buffer.from('%PDF-1.7\nprivate content').toString('base64');
       await extension.send({ type: 'extension:pdf', ...ids, requestId: outbound.requestId,
-        step: 0, data, name: 'Report', folder: 'Browsen/site.test' });
+        step: 0, data, name: 'Factura 2026 1234567', folder: 'Browsen/site.test' });
       await extension.send({ type: 'extension:exec-result', ...ids, requestId: outbound.requestId, ok: true,
         result: { ok: true, results: [{ step: 0, do: 'pdf', ok: true, evidence: { before: { data } } }] } });
       const reply = await receive(cli);
       const file = reply.result.results[0].file;
       expect(reply.result.results).toEqual([{ step: 0, do: 'pdf', ok: true, file }]);
       expect(file).toContain(join('downloads', 'Browsen', 'site.test'));
+      expect(file).toContain('Factura 2026 1234567.pdf');
       expect(JSON.stringify(reply)).not.toContain(data);
       expect(await readFile(file, 'base64')).toBe(data);
     } finally {
@@ -267,7 +289,7 @@ it('saves run PDFs through the bridge and omits the bytes and evidence from the 
 
 it('returns the recorded video path intact while still scrubbing page text', async () => {
   const sandbox = await mkdtemp(join(tmpdir(), 'browsen-video-bridge-'));
-  const options = { root: join(sandbox, 'bridge'), namespace: randomUUID(), helperPath: join(sandbox, 'bridge.exe') };
+  const options = { root: join(sandbox, 'bridge'), namespace: randomUUID(), helperPath: process.platform === 'win32' ? join(sandbox, 'bridge.exe') : '' };
   vi.stubEnv('BROWSEN_RECORDING_DIR', join(sandbox, 'videos'));
   vi.stubEnv('BROWSEN_FFMPEG', join(sandbox, 'no-ffmpeg.exe'));
   try {
@@ -282,6 +304,7 @@ it('returns the recorded video path intact while still scrubbing page text', asy
         await cli.send({ type: 'cli:status', requestId: randomUUID() });
         return receive(cli);
       }, { timeout: 10_000 }).toMatchObject({ result: { connectedExtensions: 1 } });
+      await openTab(cli, extension, 7);
       await cli.send({ type: 'cli:tool', requestId: randomUUID(), name: 'browsen_run', mode: 'interactive',
         arguments: { tabId: 7, steps: [{ do: 'tree' }], record: true } });
       const outbound = await receive(extension);
@@ -294,6 +317,12 @@ it('returns the recorded video path intact while still scrubbing page text', asy
       expect(reply.result.video.file).toMatch(/grabacion-\d{8}-\d{6}-[a-z0-9]+\.avi$/);
       expect((await readdir(join(sandbox, 'videos'))).map(name => join(sandbox, 'videos', name))).toContain(reply.result.video.file);
       expect(JSON.stringify(reply)).not.toContain('person@example.test');
+      await cli.send({ type: 'cli:tool', requestId: randomUUID(), name: 'browsen_run', mode: 'interactive',
+        arguments: { tabId: 7, steps: [{ do: 'tree' }], record: true } });
+      const unfilmed = await receive(extension);
+      await extension.send({ type: 'extension:exec-result', ...ids, requestId: unfilmed.requestId, ok: true, result: {
+        ok: true, results: [], recording: { frames: [], end: 1 } } });
+      expect((await receive(cli)).result).toMatchObject({ ok: true, videoError: 'RECORDING_EMPTY', videoHint: expect.stringContaining('frames') });
     } finally {
       await daemon.close();
     }
@@ -305,7 +334,7 @@ it('returns the recorded video path intact while still scrubbing page text', asy
 
 it('keeps a full network capture in the daemon, redacted, and serves one request and a HAR file by id', async () => {
   const sandbox = await mkdtemp(join(tmpdir(), 'browsen-network-bridge-'));
-  const options = { root: join(sandbox, 'bridge'), namespace: randomUUID(), helperPath: join(sandbox, 'bridge.exe') };
+  const options = { root: join(sandbox, 'bridge'), namespace: randomUUID(), helperPath: process.platform === 'win32' ? join(sandbox, 'bridge.exe') : '' };
   vi.stubEnv('BROWSEN_DOWNLOAD_DIR', join(sandbox, 'downloads'));
   try {
     if (process.platform === 'win32') await compileWindowsHelper(options.helperPath);
@@ -319,19 +348,20 @@ it('keeps a full network capture in the daemon, redacted, and serves one request
         await cli.send({ type: 'cli:status', requestId: randomUUID() });
         return receive(cli);
       }, { timeout: 10_000 }).toMatchObject({ result: { connectedExtensions: 1 } });
+      await openTab(cli, extension, 7);
       await cli.send({ type: 'cli:tool', requestId: randomUUID(), name: 'browsen_run', mode: 'interactive',
         arguments: { tabId: 7, steps: [{ do: 'tree' }], capture: { full: true } } });
       const outbound = await receive(extension);
       expect(outbound.args.capture).toEqual({ full: true });
       const networkLog = Array.from({ length: 35 }, (_, index) => ({ method: 'GET', url: `https://shop.test/api/${index}`, type: 'Fetch', status: 200,
         mime: 'application/json', headers: { 'Set-Cookie': 'sid=1', 'X-Api-Key': 'k-1', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: 'abc', owner: 'person@example.test', n: index }) }));
+        body: JSON.stringify({ token: 'tok-zz', owner: 'person@example.test', n: index }) }));
       await extension.send({ type: 'extension:exec-result', ...ids, requestId: outbound.requestId, ok: true, result: {
         ok: true, results: [{ step: 0, do: 'tree', ok: true }], networkLog } });
       const reply = await receive(cli);
       expect(reply.result).toMatchObject({ networkTotal: 35, networkMore: true, networkId: expect.stringMatching(/^n_/) });
       expect(reply.result.network).toHaveLength(30);
-      expect(JSON.stringify(reply.result)).not.toMatch(/abc|person@example|sid=1/);
+      expect(JSON.stringify(reply.result)).not.toMatch(/tok-zz|person@example|sid=1/);
       const call = async (args: object) => {
         await cli.send({ type: 'cli:tool', requestId: randomUUID(), name: 'browsen_network', mode: 'interactive', arguments: args });
         return receive(cli);
@@ -344,7 +374,7 @@ it('keeps a full network capture in the daemon, redacted, and serves one request
       expect(har.result).toEqual({ file: expect.stringContaining(join(sandbox, 'downloads', 'Browsen', 'red')), entries: 35 });
       const saved = JSON.parse(await readFile(har.result.file, 'utf8'));
       expect(saved.log.entries[0].request).toMatchObject({ headers: [], cookies: [] });
-      expect(JSON.stringify(saved)).not.toMatch(/abc|person@example|sid=1|k-1/);
+      expect(JSON.stringify(saved)).not.toMatch(/tok-zz|person@example|sid=1|k-1/);
       expect(await call({ networkId: 'n_00000000-0000-0000-0000-000000000000' })).toMatchObject({ ok: false, error: 'NETWORK_NOT_FOUND' });
     } finally {
       await daemon.close();
@@ -357,7 +387,7 @@ it('keeps a full network capture in the daemon, redacted, and serves one request
 
 it('runs a due recipe in its background space and requests sign-in handover', async () => {
   const sandbox = await mkdtemp(join(tmpdir(), 'browsen-scheduled-live-'));
-  const options = { root: join(sandbox, 'bridge'), namespace: randomUUID(), helperPath: join(sandbox, 'bridge.exe') };
+  const options = { root: join(sandbox, 'bridge'), namespace: randomUUID(), helperPath: process.platform === 'win32' ? join(sandbox, 'bridge.exe') : '' };
   const dir = join(sandbox, 'recipes');
   vi.stubEnv('BROWSEN_RECIPES_DIR', dir);
   try {
@@ -375,9 +405,6 @@ it('runs a due recipe in its background space and requests sign-in handover', as
         await cli.send({ type: 'cli:tool', requestId: randomUUID(), name: 'browsen_recipe_run', arguments: args, mode });
         return receive(cli);
       };
-      await expect(command({ action: 'list' }, 'strict_read')).resolves.toMatchObject({ error: 'ACTION_NOT_ALLOWED' });
-      await expect(command({ recipeId: 'report', every: 'daily', at: '09:00' }))
-        .resolves.toMatchObject({ error: expect.stringMatching(/^INVALID_SCHEDULE: /) });
       const extension = await openPeer(options, 'extension');
       const ids = { connectionId: randomUUID(), panicId: '' };
       await extension.send({ type: 'extension:hello', ...ids });
@@ -385,6 +412,9 @@ it('runs a due recipe in its background space and requests sign-in handover', as
         await cli.send({ type: 'cli:status', requestId: randomUUID() });
         return receive(cli);
       }, { timeout: 10_000 }).toMatchObject({ result: { connectedExtensions: 1 } });
+      await expect(command({ action: 'list' }, 'strict_read')).resolves.toMatchObject({ error: 'ACTION_NOT_ALLOWED' });
+      await expect(command({ recipeId: 'report', every: 'daily', at: '09:00' }))
+        .resolves.toMatchObject({ error: expect.stringMatching(/^INVALID_SCHEDULE: /) });
       const step = async (action: string, args: object, result: object) => {
         const outbound = await receive(extension);
         expect(outbound).toMatchObject({ type: 'host:exec', action, args });
@@ -394,11 +424,11 @@ it('runs a due recipe in its background space and requests sign-in handover', as
       const adding = command({ action: 'add', recipeId: 'report', every: 'once', date: '2026-12-07',
         at: '09:00', values: { query: 'ready' } });
       // Found by the final tester on 2026-12-18: the prompt said only the recipe, so two prompts could not be told apart.
-      await step('permissions.schedule', { recipeId: 'report', summary: 'once 2026-12-07 09:00 · query=ready' }, { approved: true });
+      await step('permissions.schedule', { recipeId: 'report', summary: 'query=ready · una vez, el 07/12/2026 a las 09:00 · site.test' }, { approved: true });
       await expect(adding).resolves.toMatchObject({ ok: true, result: { schedule: { recipeId: 'report', approved: true } } });
       // ...and pressing Cancel still saved the schedule.
       const refused = command({ action: 'add', recipeId: 'report', every: 'daily', at: '10:15', values: { query: 'no' } });
-      await step('permissions.schedule', { recipeId: 'report', summary: 'daily 10:15 · query=no' }, { approved: false, denied: true });
+      await step('permissions.schedule', { recipeId: 'report', summary: 'query=no · cada día a las 10:15 · site.test' }, { approved: false, denied: true });
       await expect(refused).resolves.toMatchObject({ ok: false, error: 'APPROVAL_DENIED' });
       await expect(command({ action: 'list' })).resolves.toMatchObject({ ok: true, result: { schedules: [{ every: 'once' }] } });
       await vi.advanceTimersByTimeAsync(60_000);
@@ -414,7 +444,7 @@ it('runs a due recipe in its background space and requests sign-in handover', as
         schedules: [{ nextDue: null, last: { ok: false, error: 'HANDOVER_REQUIRED' } }],
       } });
       expect(new ActivityLog(join(options.root, 'registro')).read('2026-12-07')).toContainEqual(expect.objectContaining({
-        tool: 'browsen_recipe_run', origin: 'https://site.test', summary: 'Ejecutar receta programada', outcome: 'HANDOVER_REQUIRED',
+        tool: 'browsen_recipe_run', origin: 'https://site.test', summary: expect.stringMatching(/^Ejecutar receta programada «.+»$/), outcome: 'HANDOVER_REQUIRED',
       }));
     } finally {
       await daemon.close();
@@ -429,16 +459,13 @@ it('runs a due recipe in its background space and requests sign-in handover', as
 
 it('routes authenticated CLI and MCP requests, scrubs output and stops execution on panic', async () => {
   const sandbox = await mkdtemp(join(tmpdir(), 'browsen-live-'));
-  const options = { root: join(sandbox, 'bridge'), namespace: randomUUID(), helperPath: join(sandbox, 'bridge.exe') };
+  const options = { root: join(sandbox, 'bridge'), namespace: randomUUID(), helperPath: process.platform === 'win32' ? join(sandbox, 'bridge.exe') : '' };
   const recipeDir = join(sandbox, 'recipes');
   try {
     if (process.platform === 'win32') await compileWindowsHelper(options.helperPath);
-    const previousRecipeDir = process.env.BROWSEN_RECIPES_DIR;
-    process.env.BROWSEN_RECIPES_DIR = recipeDir;
-    const daemon = await startDaemon(options).finally(() => {
-      if (previousRecipeDir === undefined) delete process.env.BROWSEN_RECIPES_DIR;
-      else process.env.BROWSEN_RECIPES_DIR = previousRecipeDir;
-    });
+    // Each connected agent creates its store lazily on the first browser command.
+    vi.stubEnv('BROWSEN_RECIPES_DIR', recipeDir);
+    const daemon = await startDaemon({ ...options, extensionGraceMs: 0 });
     try {
       if (process.platform === 'win32') expect(daemon.lock.endpoint.kind).toBe('pipe');
       const cli = await openPeer(options);
@@ -489,6 +516,9 @@ it('routes authenticated CLI and MCP requests, scrubs output and stops execution
         return receive(cli);
       }).toMatchObject({ ok: true, result: { connectedExtensions: 1, panicActive: false, pid: process.pid } });
 
+      const ownerId = await openTab(cli, extension, 1);
+      expect(await openTab(cli, extension, 7)).toBe(ownerId);
+      await openTab(cli, extension, 2);
       const approvalRequest = randomUUID();
       await cli.send({ type: 'cli:tool', requestId: approvalRequest, name: 'browsen_run', mode: 'interactive',
         arguments: { tabId: 7, steps: [{ do: 'click', ref: 'e1' }], __daemon: { approval: 'schedule' } } });
@@ -521,9 +551,9 @@ it('routes authenticated CLI and MCP requests, scrubs output and stops execution
         { ...exec, action: 'tab.screenshot', args: unmaskedArgs },
       ];
       const readArgs = { tabId: 1, maxChars: 800, scope: 'e2', includeLinks: false };
-      const closeTool = { type: 'cli:tool', name: 'browsen_tab_close', arguments: { tabId: 1 }, mode: 'interactive' };
+      const closeTool = { type: 'cli:tool', name: 'browsen_tab_close', arguments: { tabId: 2 }, mode: 'interactive' };
       const cases = [
-        { message: exec, action: 'tabs.list', result: [{ title: 'Portal', tabId: 1 }], sanitized: [{ title: 'Portal', tabId: 1 }] },
+        { message: exec, action: 'tabs.list', result: [{ title: 'Portal', id: 1 }], sanitized: [{ title: 'Portal', id: 1 }] },
         { message: { ...exec, action: 'tab.snapshot', args: { tabId: 1 } }, action: 'tab.snapshot',
           result: { rows: ['DNI 12345678Z', { password: 'unknown-secret', email: 'person@example.test' }, 'sessionId=secret-xyz'] },
           sanitized: { rows: ['DNI [REDACTED]', { password: '[REDACTED]', email: '[REDACTED]' }, 'sessionId=[REDACTED]'] } },
@@ -541,7 +571,7 @@ it('routes authenticated CLI and MCP requests, scrubs output and stops execution
           result: { text: 'Contact person@example.test' }, sanitized: { text: 'Contact [REDACTED]' } },
         { message: { type: 'cli:tool', name: 'browsen_read', arguments: readArgs, mode: 'strict_read' },
           action: 'tab.read', result: png, sanitized: scrubImage(png) },
-        { message: closeTool, action: 'tab.close', result: { tabId: 1, closed: true }, sanitized: { tabId: 1, closed: true } },
+        { message: closeTool, action: 'tab.close', result: { tabId: 2, closed: true }, sanitized: { tabId: 2, closed: true } },
         ...[{ find: { name: 'Ready' } }, { urlContains: '/ready' }, { idleMs: 200, idle: true }].map(condition => ({
           message: { type: 'cli:tool', name: 'browsen_wait_settled',
             arguments: { tabId: 1, ...('idleMs' in condition ? { idleMs: condition.idleMs } : condition) }, mode: 'strict_read' },
@@ -566,7 +596,7 @@ it('routes authenticated CLI and MCP requests, scrubs output and stops execution
           message: { ...message, mode: 'interactive' }, action: 'tab.screenshot', result: png, sanitized: png,
         })),
         { message: { type: 'cli:tool', name: 'browsen_open', arguments: { url: 'https://portal.example.test/' }, mode: 'interactive' },
-          action: 'tabs.open', result: { id: 7 }, sanitized: { id: 7 } },
+          action: 'tabs.open', result: { id: 7, reused: true }, sanitized: { id: 7, reused: true, space: 'agente' } },
         { message: { type: 'cli:tool', name: 'browsen_diagnostics', arguments: { tabId: 1 }, mode: 'strict_read' },
           action: 'tab.diagnostics', result: { errors: ['Request failed for person@example.test'] },
           sanitized: { errors: ['Request failed for [REDACTED]'] } },
@@ -577,7 +607,9 @@ it('routes authenticated CLI and MCP requests, scrubs output and stops execution
         const outbound = await receive(extension) as { requestId: string; deadlineAt: number };
         const args = ('args' in entry ? entry.args : undefined) ??
           ('args' in entry.message ? entry.message.args : entry.message.arguments);
-        expect(outbound).toEqual({ type: 'host:exec', ...ids, requestId: expect.any(String), action: entry.action, args,
+        expect(outbound).toEqual({ type: 'host:exec', ...ids, requestId: expect.any(String), action: entry.action,
+          ...(entry.action !== 'tabs.list' && { ownerId }),
+          args: entry.action === 'tabs.open' ? { ...args, active: false, reuseUserTabs: false, space: ownerId, spaceLabel: 'agente' } : args,
           deadlineAt: expect.any(Number),
           ...((entry.message.type === 'cli:tool' || entry.action === 'tab.run') && { __daemon: { log: true } }) });
         if (entry.action === 'tab.read' || entry.action === 'tab.wait') expect(outbound.deadlineAt - Date.now()).toBeGreaterThan(20_000);
@@ -606,7 +638,7 @@ it('routes authenticated CLI and MCP requests, scrubs output and stops execution
       const entries = log.read(day);
       const row = entries.filter(entry => entry.tool === 'browsen_run').at(-1);
       expect(row).toMatchObject({ origin: 'https://portal.example.test', browser: 'chrome', outcome: 'ok',
-        summary: expect.stringContaining(`(${fillValue.length} caracteres)`) });
+        summary: expect.stringContaining('Rellenar un campo'), approved: 'user' });
       expect(JSON.stringify(entries)).not.toContain(fillValue);
       const before = row?.evidence?.[0]?.before;
       const after = row?.evidence?.[0]?.after;
@@ -617,7 +649,7 @@ it('routes authenticated CLI and MCP requests, scrubs output and stops execution
       await extension.send({ type: 'extension:log', ...ids, requestId: 'viewer', day, offset: 0 });
       expect(await receive(extension)).toMatchObject({ type: 'host:log', requestId: 'viewer', ...ids, ok: true,
         result: { rows: expect.arrayContaining([expect.objectContaining({
-          origin: 'https://portal.example.test', images: { before, after },
+          origin: 'https://portal.example.test', images: [{ before, after }], approved: 'user',
         })]) } });
       await extension.send({ type: 'extension:log', ...ids, requestId: 'image', day, image: before });
       expect(await receive(extension)).toMatchObject({ type: 'host:log', requestId: 'image', ok: true,
@@ -704,9 +736,10 @@ it('routes authenticated CLI and MCP requests, scrubs output and stops execution
       for (const requestId of outstanding) expect(await receive(extension)).toEqual({ type: 'host:cancel', ...ids, requestId });
 
       const leavingCli = await openPeer(options);
+      expect(await openTab(leavingCli, extension, 3)).not.toBe(ownerId);
       const requests = [];
       for (const action of ['tab.run', 'tab.snapshot']) {
-        await leavingCli.send({ ...exec, action, mode: 'interactive', args: { tabId: 1 }, requestId: randomUUID() });
+        await leavingCli.send({ ...exec, action, mode: 'interactive', args: { tabId: 3 }, requestId: randomUUID() });
         const outbound = await receive(extension) as { requestId: string };
         expect(outbound).toMatchObject({ type: 'host:exec', action });
         requests.push(outbound.requestId);
@@ -759,15 +792,17 @@ it('routes authenticated CLI and MCP requests, scrubs output and stops execution
     } finally {
       await daemon.close();
     }
-    expect(await readdir(options.root)).toEqual(['registro']);
+    // macOS and Linux keep the helper they compiled there.
+    expect((await readdir(options.root)).filter(name => !name.startsWith('peer-'))).toEqual(['registro']);
   } finally {
+    vi.unstubAllEnvs();
     await rm(sandbox, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }, process.platform === 'win32' ? 45_000 : 20_000);
 
 it('persists panic, closes an unresponsive browser and adopts panic from a browser hello', async () => {
   const sandbox = await mkdtemp(join(tmpdir(), 'browsen-panic-'));
-  const options = { root: join(sandbox, 'bridge'), namespace: randomUUID(), helperPath: join(sandbox, 'bridge.exe') };
+  const options = { root: join(sandbox, 'bridge'), namespace: randomUUID(), helperPath: process.platform === 'win32' ? join(sandbox, 'bridge.exe') : '' };
   const status = async (cli: BridgePeer) => {
     await cli.send({ type: 'cli:status', requestId: randomUUID() });
     return receive(cli);
@@ -809,6 +844,7 @@ it('persists panic, closes an unresponsive browser and adopts panic from a brows
       const brave = await openPeer(options, 'extension');
       const late = await openPeer(options, 'extension');
       const edgeIds = { connectionId: randomUUID(), panicId: '' };
+      await openTab(cli, chrome, 7);
       await cli.send({ type: 'cli:exec', action: 'auth.silent_login', requestId: 'redirect', mode: 'interactive',
         args: { tabId: 7, url: 'https://wanted.test/' } });
       const snapshot = await receive(chrome);
@@ -842,9 +878,11 @@ it('persists panic, closes an unresponsive browser and adopts panic from a brows
         ['browsen_state_peek', { tabId: 999999, fields: ['count'] }, 'tab.state_blocks', 'TAB_NOT_AUTHORIZED'],
       ] as const) {
         await cli.send({ type: 'cli:tool', name, requestId: `own-${error}-${action}`, mode: 'interactive', arguments: args });
-        const step = await receive(chrome);
-        expect(step).toMatchObject({ action });
-        await chrome.send({ type: 'extension:exec-result', requestId: step.requestId, ok: false, error });
+        if (args.tabId === 7) {
+          const step = await receive(chrome);
+          expect(step).toMatchObject({ action });
+          await chrome.send({ type: 'extension:exec-result', requestId: step.requestId, ok: false, error });
+        }
         expect(await receive(cli)).toMatchObject({ requestId: `own-${error}-${action}`, ok: false, error });
       }
 
@@ -902,7 +940,7 @@ it('persists panic, closes an unresponsive browser and adopts panic from a brows
 
 it.skipIf(process.platform !== 'win32')('signs in with the Windows vault and keeps credentials out of CLI replies', async () => {
   const sandbox = await mkdtemp(join(tmpdir(), 'browsen-login-'));
-  const options = { root: join(sandbox, 'bridge'), namespace: randomUUID(), helperPath: join(sandbox, 'bridge.exe') };
+  const options = { root: join(sandbox, 'bridge'), namespace: randomUUID(), helperPath: process.platform === 'win32' ? join(sandbox, 'bridge.exe') : '' };
   const origin = 'https://portal.example.test';
   const url = origin + '/login';
   const username = 'fake-user@example.test';
@@ -930,9 +968,13 @@ it.skipIf(process.platform !== 'win32')('signs in with the Windows vault and kee
       const requestId = randomUUID();
       await cli.send({ ...login, requestId, mode: 'interactive' });
 
+      let ownerId: string | undefined;
       const step = async (action: string, args: object, result: unknown) => {
-        const outbound = await receive(extension) as { requestId: string; args: { value?: string } };
-        expect(outbound).toEqual({ type: 'host:exec', ...ids, requestId: expect.any(String), action, args, deadlineAt: expect.any(Number) });
+        const outbound = await receive(extension) as { requestId: string; ownerId: string; args: { value?: string } };
+        ownerId ??= outbound.ownerId;
+        expect(ownerId).toEqual(expect.any(String));
+        expect(outbound).toEqual({ type: 'host:exec', ...ids, requestId: expect.any(String), action, ownerId,
+          args: action === 'tabs.open' ? { ...args, space: ownerId, spaceLabel: 'agente', reuseUserTabs: false } : args, deadlineAt: expect.any(Number) });
         await extension.send({ type: 'extension:exec-result', ...ids, requestId: outbound.requestId, ok: true, result });
         return outbound.args.value;
       };
@@ -992,7 +1034,7 @@ it('sends requests without a named browser to Chrome, even when Brave connected 
     return receive(cli);
   };
   const sandbox = await mkdtemp(join(tmpdir(), 'browsen-live-'));
-  const options = { root: join(sandbox, 'bridge'), namespace: randomUUID(), helperPath: join(sandbox, 'bridge.exe') };
+  const options = { root: join(sandbox, 'bridge'), namespace: randomUUID(), helperPath: process.platform === 'win32' ? join(sandbox, 'bridge.exe') : '' };
   try {
     if (process.platform === 'win32') await compileWindowsHelper(options.helperPath);
     const daemon = await startDaemon(options);
@@ -1000,6 +1042,7 @@ it('sends requests without a named browser to Chrome, even when Brave connected 
       const cli = await openPeer(options);
       const chrome = await openPeer(options, 'extension');
       await chrome.send({ type: 'extension:hello', connectionId: randomUUID(), panicId: '', browser: 'chrome' });
+      expect(await receive(chrome, true)).toMatchObject({ type: 'host:site-policy' });
       const brave = await openPeer(options, 'extension');
       await brave.send({ type: 'extension:hello', connectionId: randomUUID(), panicId: '', browser: 'brave' });
       await expect.poll(() => status(cli)).toMatchObject({ result: { browsers: ['chrome', 'brave'] } });

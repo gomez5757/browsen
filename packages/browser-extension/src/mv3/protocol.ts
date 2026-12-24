@@ -1,7 +1,14 @@
 import type { SitePolicy } from '@browsen/core-protocol';
+export type { Audit, CssCoverage, Emulate, Memory, Waterfall } from '@browsen/core-protocol';
+export const EMULATION_METHODS = ['Emulation.setCPUThrottlingRate', 'Network.emulateNetworkConditions', 'Network.enable'];
 import { hasOwn, isArr, isInt, isRecord, isStr, parseUrl, st } from './cdp-session.js';
+export const isWeb = (url: string) => /^https?:\/\//i.test(url);
+
+export type PanicAck = { epoch: number; latched: true; revokedAt: number };
 
 export const PROTOCOL_VERSION = 2, MIN_PROTOCOL_VERSION = 1, MAX_PDF_BYTES = 12_000_000;
+// Opt-in ceiling. The service worker still offers v2.
+export const MAX_PROTOCOL_VERSION = 3;
 export const isId = (v: unknown): v is string => isStr(v) && v.length > 0 && v.length <= 256 && v.trim() === v;
 const isNonNegInt = (v: unknown): v is number => isInt(v) && v >= 0;
 const exactKeys = (o: unknown, spec: string): o is Record<string, unknown> => {
@@ -14,7 +21,7 @@ const exactKeys = (o: unknown, spec: string): o is Record<string, unknown> => {
 const originOf = (u: URL) => `${u.protocol}//${u.hostname.replace(/\.$/, '')}${u.port ? ':' + u.port : ''}`;
 
 export function normalizeSitePattern(input: string): string | undefined {
-  const p = input.trim(), origin = /^https?:\/\//i.test(p), wild = p.startsWith('*.');
+  const p = input.trim(), origin = isWeb(p), wild = p.startsWith('*.');
   const auth = origin ? p.replace(/^https?:\/\//i, '').replace(/\/$/, '') : wild ? p.slice(2) : p;
   if (!auth || p.length > 512 || /[\s\\/?#@%*]/.test(auth) || (!origin && auth.includes(':') && !/^\[[a-f\d:]+\]$/i.test(auth))) return;
   const u = parseUrl(origin ? p : `https://${auth}`);
@@ -49,7 +56,7 @@ function parseCapList(input: unknown): string[] | undefined {
 export function parseHandshakeResponse(input: unknown): { ok: true; version: number; capabilities: { features: string[]; security: string[] } } | { ok: false; code: string } | undefined {
   if (exactKeys(input, 'ok,version,capabilities') && input.ok === true) {
     const { version, capabilities: cap } = input;
-    if (isInt(version) && version > 0 && exactKeys(cap, 'features,security')) {
+    if (isInt(version) && version > 0 && version <= MAX_PROTOCOL_VERSION && exactKeys(cap, 'features,security')) {
       const features = parseCapList(cap.features), security = parseCapList(cap.security);
       if (features && security && !security.some(n => features.includes(n))) return { ok: true, version, capabilities: { features, security } };
     }

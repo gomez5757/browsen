@@ -1,3 +1,4 @@
+import { i18n } from './i18n.js';
 import { runInNewContext } from 'node:vm';
 import { afterEach, assert, describe, expect, it, vi } from 'vitest';
 import { callWebmcpTool, listWebmcpTools } from '../src/mv3/page-webmcp.js';
@@ -20,7 +21,7 @@ const search = { name: 'search', title: 'Search', annotations: { readOnlyHint: t
 function setup({
   tools = () => [search] as unknown[],
   execute = vi.fn(async (..._args: unknown[]): Promise<unknown> => 'found'),
-  level = 'read_only',
+  level = 'no_ask',
   api = 'modern',
 } = {}) {
   const getTools = vi.fn(tools);
@@ -38,10 +39,10 @@ function setup({
     const value: unknown = await runInNewContext(params!.expression, globals);
     return { result: { value } };
   });
-  vi.stubGlobal('chrome', { debugger: { sendCommand: send }, storage: { local: { get: async () => ({ permissionLevel: level }) } } });
+  vi.stubGlobal('chrome', { i18n, debugger: { sendCommand: send }, storage: { local: { get: async () => ({ permissionLevel: level }) } } });
   const session: TabSession = {
     tabId, root: { tabId }, children: new Map(), target: () => ({ tabId }),
-    check: vi.fn(), remaining: () => Infinity, inflight: new Map(), networkTracked: false, loading: false,
+    check: vi.fn(), left: () => Infinity, reqs: new Map(), netOn: false, loading: false,
   };
   return { globals, session, send, getTools, execute };
 }
@@ -95,15 +96,10 @@ describe('WebMCP worker', () => {
     expect(getTools).toHaveBeenCalledTimes(2);
   });
 
-  it('allows a declared read in read_only without approval or write authorization', async () => {
-    const { session, execute } = setup();
-    const authorize = vi.fn();
-    await expect(callWebmcpTool(session, { name: 'search', input: { q: 'paper' } }, authorize)).resolves.toEqual({
-      status: 'ok', output: 'found', truncated: false, untrusted: true, untrustedContentHint: true,
-    });
-    expect(execute).toHaveBeenCalledWith(search, { q: 'paper' }, { signal: expect.any(AbortSignal) });
-    expect(approveAction).not.toHaveBeenCalled();
-    expect(authorize).not.toHaveBeenCalled();
+  it('rejects a declared read in read_only before execution', async () => {
+    const { session, execute } = setup({ level: 'read_only' });
+    await expect(callWebmcpTool(session, { name: 'search' })).rejects.toThrow('ACTION_NOT_ALLOWED');
+    expect(execute).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -118,7 +114,7 @@ describe('WebMCP worker', () => {
     });
     await expect(callWebmcpTool(session, { name: tool.name }, authorize)).resolves.toMatchObject({ status: 'ok' });
     expect(authorize).toHaveBeenCalledWith(tabId, 'write', { origin });
-    expect(approveAction).toHaveBeenCalledWith('ask_sensitive', 'webmcp', { url, delicate: true, label: tool.title }, session);
+    expect(approveAction).toHaveBeenCalledWith('ask_sensitive', 'webmcp', { url, delicate: true, label: tool.name }, session);
     expect(handover).toHaveBeenCalledOnce();
   });
 
@@ -140,7 +136,7 @@ describe('WebMCP worker', () => {
   });
 
   it('rejects undeclared writes in read_only before requesting approval', async () => {
-    const { session, execute } = setup({ tools: () => [{ name: 'update' }] });
+    const { session, execute } = setup({ level: 'read_only', tools: () => [{ name: 'update' }] });
     await expect(callWebmcpTool(session, { name: 'update' })).rejects.toThrow('ACTION_NOT_ALLOWED');
     expect(approveAction).not.toHaveBeenCalled();
     expect(execute).not.toHaveBeenCalled();
@@ -149,7 +145,7 @@ describe('WebMCP worker', () => {
   it.each(['grant_admin_permissions', 'remover_papel_admin', 'benutzerberechtigungen_entziehen', 'admin_rolle_entfernen'])(
     'blocks the permission change %s in read_only even when the page calls it read-only (tester, 2026-12-18)', async name => {
     const tool = { name, title: '', annotations: { readOnlyHint: true } };
-    const { session, execute } = setup({ tools: () => [tool] });
+    const { session, execute } = setup({ level: 'read_only', tools: () => [tool] });
     await expect(callWebmcpTool(session, { name: tool.name })).rejects.toThrow('ACTION_NOT_ALLOWED');
     expect(execute).not.toHaveBeenCalled();
   });

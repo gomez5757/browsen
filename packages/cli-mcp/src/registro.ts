@@ -1,4 +1,4 @@
-import { ActivityLog, localLogDay } from '@browsen/relay-bridge';
+import { ActivityLog, localLogDay, shownOutcome } from '@browsen/relay-bridge';
 
 export function main(args: string[]): void {
   if (args.length > 1) throw new Error('Uso: browsen registro [AAAA-MM-DD]');
@@ -8,7 +8,7 @@ export function main(args: string[]): void {
     if (!entries.length) console.log(`No hay actividad el ${day}.`);
     for (const entry of entries) {
       const location = [entry.origin, entry.browser].filter(Boolean).join(' · ') || 'Sin web';
-      const outcome = entry.outcome === 'ok' ? 'Correcto' : `Error ${entry.outcome}`;
+      const outcome = entry.outcome === 'ok' ? 'Correcto' : `${shownOutcome({ ...entry, approved: undefined }).trim()} (${entry.outcome})`;
       console.log(`${entry.time} | ${location} | ${entry.summary} | ${outcome} (${entry.durationMs} ms)`);
     }
   } catch (error) {

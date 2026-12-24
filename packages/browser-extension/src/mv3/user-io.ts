@@ -1,4 +1,4 @@
-import { all, assign, callPage, clampNumber, DOM_QUAD, DOM_SCR, E_CANCEL, fail, isStr, keys, max, mp, nop, now, offDebugger, onAbort, onDebugger, parseUrl, pr, quiet, race, send, sendNode, sendQ, setHandedOver, st, stopTimer, timer, toggleListeners, urlOrigin, type TabSession } from './cdp-session.js';
+import { E_CLOSED, all, assign, callPage, clampNumber, DOM_QUAD, DOM_SCR, E_CANCEL, evaluate, fail, isStr, keys, max, mp, nop, now, offDebugger, onAbort, onDebugger, pageCall, parseUrl, pr, quiet, race, send, sendNode, sendQ, setHandedOver, st, stopTimer, timer, toggleListeners, urlOrigin, type TabSession } from './cdp-session.js';
 import { showHandoverCard, type CardHandle, type SiteChoice } from './handover-card.js';
 import { pageScript } from './page-scripts.js';
 import { lookupRef, stale } from './page-tree.js';
@@ -9,14 +9,10 @@ import { datedFileStem, safeFilePart } from './protocol.js';
 export const HANDOVER_REASONS = ['sign_in', 'confirmation', 'browser_prompt', 'manual_step'] as const;
 type HandoverReason = typeof HANDOVER_REASONS[number];
 const H_PFX = 'handover', P_PFX = 'permission';
-const handoverKeys: Record<HandoverReason, [string, string]> = {
-  sign_in: ['SignIn', 'Sign in'],
-  confirmation: ['Confirmation', 'Check the confirmation'],
-  browser_prompt: ['BrowserPrompt', 'Answer the browser prompt'],
-  manual_step: ['ManualStep', 'Finish the manual step'],
-};
+const handoverKeys: Record<HandoverReason, string> = { sign_in: 'SignIn', confirmation: 'Confirmation', browser_prompt: 'BrowserPrompt', manual_step: 'ManualStep' };
 
-const tr = (key: string, fb: string, pfx = H_PFX) => chrome.i18n?.getMessage?.(pfx + key) || fb;
+// Chrome falls back to English by itself when a language lacks a text.
+const tr = (key: string, pfx = H_PFX) => chrome.i18n.getMessage(pfx + key);
 const S_CANC = 'cancelled', S_TO = 'timeout', S_DONE = 'done', S_WAIT = 'waiting', E_HUNK = 'HANDOVER_UNKNOWN';
 let pendingHandovers = 0;
 const badgeState = { handover: false, working: false };
@@ -29,13 +25,15 @@ export async function showBadge(change: Partial<typeof badgeState>): Promise<voi
 }
 
 export async function clearStaleHandovers(): Promise<void> {
+  // An open card keeps its tab attached, and a stop waits for every tab to be let go.
+  for (const h of handovers.values()) h.r(S_CANC);
   const open = await chrome.notifications.getAll?.() ?? {};
   await all(keys(open).filter(id => id.startsWith('browsen-handover-')).map(id => chrome.notifications.clear(id)));
 }
 
 type HandoverStatus = 'done' | 'cancelled' | 'timeout' | 'ended' | SiteChoice;
 interface ActiveHandover {
-  t?: number; l?: string; a?: boolean; p?: { text: string; origin: string }; u?: boolean;
+  t?: number; l?: string; a?: boolean; p?: { text: string; origin: string; tabId?: number | undefined }; u?: boolean;
   s: Promise<HandoverStatus>; r: (status: HandoverStatus) => void;
 }
 export type HandoverResult = { status: HandoverStatus | 'waiting'; tabId?: number; handoverId?: string; link?: string; auto?: true };
@@ -49,11 +47,12 @@ const LINK_MARK = '#browsen-handover=';
 const handovers = mp<string, ActiveHandover>(), finished = mp<string, { s: HandoverStatus; t?: number; u?: boolean; at: number }>();
 export const popupRefresh = () => void quiet(chrome.runtime?.sendMessage?.({ type: 'browsen:refresh' }));
 
-export const pendingApprovals = () => [...handovers].flatMap(([id, h]) => h.a && h.p ? [{ id, ...h.p }] : []);
+export const pendingApprovals = () => [...handovers].flatMap(([id, h]) => h.p ? [{ id, ...h.p }] : []);
 
 export function answerApproval(id: unknown, answer: unknown): boolean {
   const active = isStr(id) ? handovers.get(id) : undefined;
-  if (!active?.a || (answer !== S_DONE && answer !== S_CANC)) return false;
+  if (!active || (answer !== S_DONE && answer !== S_CANC)) return false;
+  delete active.p;
   active.r(answer);
   return true;
 }
@@ -110,17 +109,21 @@ async function openHandover(id: string, args: {
   const promise = pr<HandoverStatus>(r => { resolve = r; });
   let origin = '', link: string | undefined, startPath = '';
   if (tabId !== undefined) {
-    const u = parseUrl((await tabs.get(tabId).catch(() => fail('TAB_CLOSED'))).url ?? '') ?? fail('TAB_CLOSED');
+    const u = parseUrl((await tabs.get(tabId).catch(() => fail(E_CLOSED))).url ?? '') ?? fail(E_CLOSED);
     origin = u.origin; startPath = u.pathname + u.search;
     if (!approval && /^https?:$/.test(u.protocol)) link = `${origin}${u.pathname}${LINK_MARK}${token}`;
   }
-  const focusTab = () => { if (tabId !== undefined) void quiet(tabs.update(tabId, { active: true })); };
+  // Found by the tester on 2026-12-24: the notification stayed over the card, and closing it there refused the permission.
+  const focusTab = () => { if (tabId !== undefined) { void quiet(tabs.update(tabId, { active: true })); if (card) void notifications.clear(nid); } };
   const onClicked = (cid: string) => { if (cid === nid) focusTab(); };
   const onButton = (cid: string, btn: number) => { if (cid === nid) resolve(btn === 0 ? S_DONE : S_CANC); };
-  const onClosed = (cid: string, byUser: boolean) => { if (cid === nid && byUser) resolve(S_CANC); };
+  const onClosed = (cid: string, byUser: boolean) => { if (cid === nid && byUser && approval) resolve(S_CANC); };
   const onRemoved = (rid: number) => { if (rid === tabId) resolve(S_CANC); };
   const onBeforeNav = (d: { tabId: number; frameId: number; url: string }) => {
-    if (d.frameId === 0 && d.tabId !== tabId && d.url.endsWith(LINK_MARK + token)) { void quiet(tabs.remove(d.tabId)); focusTab(); }
+    if (d.frameId === 0 && d.tabId !== tabId && d.url.endsWith(LINK_MARK + token)) {
+      // A tab that already showed a page is the user's: it stays.
+      void quiet(tabs.get(d.tabId).then(t => /^http/.test(t.url ?? '') ? undefined : tabs.remove(d.tabId))); focusTab();
+    }
   };
   let sawAuth = false;
   const onPage = (d: { tabId: number; frameId: number; url: string }) => {
@@ -144,7 +147,7 @@ async function openHandover(id: string, args: {
     try {
       stopTimer(ttl);
       handovers.delete(id);
-      if (approval) popupRefresh();
+      popupRefresh();
       if (tabId !== undefined) setHandedOver(tabId, false);
       toggleListeners(pairs, false);
       await all([notifications.clear(nid), card?.close()]);
@@ -163,13 +166,11 @@ async function openHandover(id: string, args: {
     toggleListeners(pairs, true);
     await showBadge({ handover: true });
     const cleanMsg = message?.replace(INVISIBLE_TEXT, '');
-    const agent = !approval && cleanMsg ? `${tr('AgentSays', 'Agent')}: ${cleanMsg}` : '';
-    const title = approval ? tr('Title', '¿Permitir esta acción?', P_PFX) : tr('Title', 'Browsen needs your help');
-    const [rk, rfb] = handoverKeys[reason];
-    const text = approval ? cleanMsg ?? '' : tr(rk, rfb + ', then click Done.');
-    const done = approval ? tr('Allow', 'Permitir', P_PFX) : tr('Done', 'Done');
-    const cancel = approval ? tr('Cancel', 'Cancelar', P_PFX) : tr('Cancel', 'Cancel');
-    if (approval) { active.p = { text: text.slice(0, 200), origin }; popupRefresh(); }
+    const agent = !approval && cleanMsg ? `${tr('AgentSays')}: ${cleanMsg}` : '';
+    const pfx = approval ? P_PFX : undefined, title = tr('Title', pfx);
+    const text = approval ? cleanMsg ?? '' : tr(handoverKeys[reason]);
+    const done = tr(approval ? 'Allow' : 'Done', pfx), cancel = tr('Cancel', pfx);
+    active.p = { text: (approval ? text : `${text} ${agent}`), origin, ...(!approval && { tabId }) }; popupRefresh();
     await notifications.create(nid, {
       type: 'basic', title, message: [text, agent].filter(Boolean).join(' ').slice(0, 200),
       ...(origin && { contextMessage: origin }), iconUrl: '/icons/icon-128.png', requireInteraction: true,
@@ -177,11 +178,11 @@ async function openHandover(id: string, args: {
     });
     if (tabId !== undefined && /^https?:/.test(origin)) {
       card = await quiet(showHandoverCard(tabId, {
-        title, text, ...(agent && { agent: agent.slice(0, 200) }), origin, done, cancel,
-        blocked: tr('UseNotification', 'Answer in the Browsen notification.'),
+        title, text, ...(agent && { agent }), origin, done, cancel,
+        blocked: tr('UseNotification'),
         ...(approval && args.siteOptions && {
-          site24h: tr('Site24h', 'Permitir en este sitio 24 h', P_PFX),
-          siteAlways: tr('SiteAlways', 'Permitir siempre en este sitio', P_PFX),
+          site24h: tr('Site24h', P_PFX),
+          siteAlways: tr('SiteAlways', P_PFX),
         }),
       }, choice => resolve(choice === 'cancel' ? S_CANC : choice), point, approval));
       if (ended) await card?.close();
@@ -341,18 +342,23 @@ export async function dropFilesAt(session: TabSession, at: { x: number; y: numbe
   target: Parameters<typeof send>[0] = session.root): Promise<{ files: number; dropped: true }> {
   const point = { x: at.x, y: at.y, data: { items: [], files: paths, dragOperationsMask: 1 } };
   session.check();
-  for (const type of ['dragEnter', 'dragOver', 'drop']) await send(target, 'Input.dispatchDragEvent', { type, ...point });
+  const drag = (type: string) => send(target, 'Input.dispatchDragEvent', { type, ...point });
+  const taken = evaluate(target, pageCall(await pageScript('acceptsDrop')));
+  await drag('dragEnter');
+  await drag('dragOver');
+  if (!await taken) { await drag('dragCancel'); fail('INVALID_DROP_TARGET'); }
+  await drag('drop');
   return { files: paths.length, dropped: true };
 }
 
 async function checkFileInput(session: TabSession, ref: string, count: number) {
-  const { frameKey, backendNodeId } = lookupRef(session.tabId, ref), target = session.target(frameKey);
+  const { fk, backendNodeId } = lookupRef(session.tabId, ref), target = session.target(fk);
   const { object } = await sendNode<{ object: { objectId: string } }>(target, 'DOM.resolveNode', backendNodeId).catch(stale);
   const err = (await callPage<string>(target, object, await pageScript(21), [{ value: 21 }, { value: count }]).catch(stale)).result?.value ?? '';
   return { target, backendNodeId, err };
 }
 
-export const fileInputError = async (session: TabSession, ref: string): Promise<string> => (await checkFileInput(session, ref, 1)).err;
+export const fileInputError = async (session: TabSession, ref: string, count = 1): Promise<string> => (await checkFileInput(session, ref, count)).err;
 
 export async function setFileInput(session: TabSession, ref: string, paths: string[], drop = false): Promise<{ files: number; dropped?: true }> {
   const { target, backendNodeId: id, err } = await checkFileInput(session, ref, paths.length);

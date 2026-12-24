@@ -86,15 +86,15 @@ it('checks current authorization only after a queued request acquires the tab lo
   const attachedTabs = new Set<number>();
   const active = withTabSession(7, { attachedTabs }, async () => { entered.open(); await held.opened; });
   await entered.opened;
-  const authorizeTab = vi.fn(async () => { throw new Error('TAB_NOT_AUTHORIZED'); });
+  const auth = vi.fn(async () => { throw new Error('TAB_NOT_AUTHORIZED'); });
   const run = vi.fn(async () => {});
-  const queued = withTabSession(7, { attachedTabs, authorizeTab }, run, { access: 'write' });
+  const queued = withTabSession(7, { attachedTabs, auth }, run, { access: 'write' });
   const rejected = expect(queued).rejects.toThrow('TAB_NOT_AUTHORIZED');
-  expect(authorizeTab).not.toHaveBeenCalled();
+  expect(auth).not.toHaveBeenCalled();
   held.open();
   await active;
   await rejected;
-  expect(authorizeTab).toHaveBeenCalledExactlyOnceWith(7, 'write');
+  expect(auth).toHaveBeenCalledExactlyOnceWith(7, 'write');
   expect(attach).toHaveBeenCalledTimes(1);
   expect(run).not.toHaveBeenCalled();
 });
@@ -149,7 +149,7 @@ it('times out a hung dialog cleanup, forces temporary detach, and releases the l
   hung.open();
 });
 
-it('purges only inflight requests belonging to a detached child target', async () => {
+it('purges only reqs requests belonging to a detached child target', async () => {
   const { emit } = setUp();
   const { withTabSession } = await import('../src/mv3/cdp-session.js');
   const root = { tabId: 7 };
@@ -157,10 +157,10 @@ it('purges only inflight requests belonging to a detached child target', async (
     emit(root, 'Target.attachedToTarget', { sessionId: 'S1', targetInfo: { type: 'iframe', targetId: 'F1' } });
     emit({ ...root, sessionId: 'S1' }, 'Network.requestWillBeSent', { requestId: 'r' });
     emit(root, 'Network.requestWillBeSent', { requestId: 'r' });
-    expect([...session.inflight.keys()]).toEqual(['S1:r', ':r']);
+    expect([...session.reqs.keys()]).toEqual(['S1:r', ':r']);
     emit(root, 'Target.detachedFromTarget', { sessionId: 'S1' });
     expect(session.children.has('F1')).toBe(false);
-    expect([...session.inflight.keys()]).toEqual([':r']);
+    expect([...session.reqs.keys()]).toEqual([':r']);
   });
 });
 
@@ -276,16 +276,65 @@ it('tracks dialogs in existing and newly attached iframe sessions and handles th
     expect(sendCommand.mock.calls.filter(([, method]) => method === 'Page.enable').map(([target]) => target))
       .toEqual([session.root, first, nested]);
 
-    session.dialogPolicy = { action: 'accept', promptText: '' };
+    session.onDlg = { action: 'accept', promptText: '' };
     emit(nested, 'Page.javascriptDialogOpening', { type: 'prompt', message: 'Nombre' });
     expect(sendCommand).toHaveBeenLastCalledWith(nested, 'Page.handleJavaScriptDialog', { accept: true, promptText: '' });
-    expect(session.lastDialog).toEqual({ type: 'prompt', message: 'Nombre', handled: 'accept' });
+    expect(session.dlg).toEqual({ type: 'prompt', message: 'Nombre', handled: 'accept' });
 
-    delete session.dialogPolicy;
+    delete session.onDlg;
     emit(session.root, 'Page.javascriptDialogOpening', {});
     expect(sendCommand).toHaveBeenLastCalledWith(session.root, 'Page.handleJavaScriptDialog', { accept: false });
-    expect(session.unexpectedDialog).toEqual({ type: 'alert', message: '' });
+    expect(session.popup).toEqual({ type: 'alert', message: '' });
   });
+});
+
+it('marks the tab while Chrome brings it to the front to ask about leaving', async () => {
+  const { emit } = setUp();
+  const { settleDialog, trackDialogs, withTabSession } = await import('../src/mv3/cdp-session.js');
+  await withTabSession(7, { attachedTabs: new Set() }, async session => {
+    await trackDialogs(session);
+    emit(session.root, 'Page.javascriptDialogOpening', { type: 'beforeunload' });
+    expect(session.leaving).toBe(true);
+    await settleDialog(session);
+    expect(session.leaving).toBe(false);
+    emit(session.root, 'Page.javascriptDialogOpening', { type: 'alert' });
+    expect(session.leaving).toBe(false);
+  });
+});
+
+it('keeps a draft in a shared tab when a click or key leaves the page, even with dialog accept', async () => {
+  const { emit, sendCommand } = setUp();
+  const { trackDialogs, withTabSession } = await import('../src/mv3/cdp-session.js');
+  await withTabSession(7, { attachedTabs: new Set() }, async session => {
+    await trackDialogs(session);
+    session.onDlg = { action: 'accept' };
+    session.keepsDraft = true;
+    emit(session.root, 'Page.javascriptDialogOpening', { type: 'beforeunload' });
+    expect(sendCommand).toHaveBeenLastCalledWith(session.root, 'Page.handleJavaScriptDialog', { accept: false });
+    expect(session.popup).toMatchObject({ type: 'beforeunload' });
+    emit(session.root, 'Page.javascriptDialogOpening', { type: 'confirm', message: '¿Seguir?' });
+    expect(sendCommand).toHaveBeenLastCalledWith(session.root, 'Page.handleJavaScriptDialog', { accept: true });
+  });
+});
+
+it('asks the page whether it would stay, and silences it only when told to', async () => {
+  const listeners = new Set<(e: { returnValue: string }) => void>([e => { e.returnValue = 'x'; }]);
+  vi.stubGlobal('window', { dispatchEvent: (e: { returnValue: string }) => { listeners.forEach(f => f(e)); } });
+  vi.stubGlobal('document', { createEvent: () => ({ initEvent() {}, defaultPrevented: false, returnValue: '' }), open: () => listeners.clear() });
+  vi.stubGlobal('chrome', { scripting: { executeScript: async ({ func, args }: { func?: (name: string, args: unknown[]) => unknown; args: [string, unknown[]] }) => {
+    // The file takes a moment to load, and nothing may be asked before.
+    if (!func) { await new Promise(resolve => setTimeout(resolve, 20)); vi.stubGlobal('__browsenFrames', await import('../src/page/frames.js')); }
+    return [{ result: func?.(...args) }];
+  } } });
+  const { asksToStay } = await import('../src/mv3/foreign-frames.js');
+  vi.stubGlobal('navigator', { userActivation: { hasBeenActive: false } });
+  expect(await asksToStay(7, true)).toBe(false);
+  expect(listeners.size).toBe(1);
+  vi.stubGlobal('navigator', { userActivation: { hasBeenActive: true } });
+  expect(await asksToStay(7, false)).toBe(true);
+  expect(await asksToStay(7, true)).toBe(false);
+  expect(listeners.size).toBe(0);
+  expect(await asksToStay(7, false)).toBe(false);
 });
 
 it('tracks main-frame navigation and ignores page events from child frames', async () => {
@@ -297,28 +346,28 @@ it('tracks main-frame navigation and ignores page events from child frames', asy
   await withTabSession(7, { attachedTabs: new Set() }, async session => {
     await trackLoading(session);
     emit(session.root, 'Page.frameStartedLoading', { frameId: 'F0' });
-    expect(session).toMatchObject({ loading: true, navSeq: 1 });
+    expect(session).toMatchObject({ loading: true, navs: 1 });
 
     emit({ tabId: 7, sessionId: 'S1' }, 'Page.loadEventFired', {});
     emit(session.root, 'Page.frameNavigated', { frame: { id: 'F1', loaderId: 'child-loader' } });
-    expect(session).toMatchObject({ loading: true, navSeq: 1 });
+    expect(session).toMatchObject({ loading: true, navs: 1 });
     expect(session.lastLoaderId).toBeUndefined();
 
     emit(session.root, 'Page.frameNavigated', { frame: { id: 'F0', loaderId: 'main-loader' } });
-    expect(session).toMatchObject({ loading: true, navSeq: 2, lastLoaderId: 'main-loader' });
+    expect(session).toMatchObject({ loading: true, navs: 2, lastLoaderId: 'main-loader' });
     emit(session.root, 'Page.loadEventFired', { timestamp: 2 });
-    expect(session).toMatchObject({ loading: false, navSeq: 3 });
+    expect(session).toMatchObject({ loading: false, navs: 3 });
 
     emit(session.root, 'Page.frameStartedLoading', { frameId: 'F0' });
     emit(session.root, 'Page.frameStoppedLoading', { frameId: 'F0' });
-    expect(session).toMatchObject({ loading: false, navSeq: 4, lastLoaderId: 'main-loader' });
+    expect(session).toMatchObject({ loading: false, navs: 4, lastLoaderId: 'main-loader' });
 
     emit(session.root, 'Page.frameStartedLoading', { frameId: 'F0' });
     emit(session.root, 'Page.navigatedWithinDocument', { frameId: 'F1' });
     emit({ tabId: 7, sessionId: 'S1' }, 'Page.navigatedWithinDocument', { frameId: 'F0' });
-    expect(session).toMatchObject({ loading: true, navSeq: 5 });
+    expect(session).toMatchObject({ loading: true, navs: 5 });
     emit(session.root, 'Page.navigatedWithinDocument', { frameId: 'F0' });
-    expect(session).toMatchObject({ loading: false, navSeq: 6, lastLoaderId: 'main-loader' });
+    expect(session).toMatchObject({ loading: false, navs: 6, lastLoaderId: 'main-loader' });
   });
 });
 
@@ -336,7 +385,7 @@ it('clears loading on BackForwardCacheRestore frameNavigated events', async () =
       type: 'BackForwardCacheRestore',
       frame: { id: 'F0', loaderId: 'bf-loader' },
     });
-    expect(session).toMatchObject({ loading: false, navSeq: 2, lastLoaderId: 'bf-loader' });
+    expect(session).toMatchObject({ loading: false, navs: 2, lastLoaderId: 'bf-loader' });
   });
 });
 
@@ -369,7 +418,7 @@ it('allows at most one second for a pending dialog before releasing the debugger
   const { detach } = setUp();
   const { withTabSession } = await import('../src/mv3/cdp-session.js');
   const done = withTabSession(7, { attachedTabs: new Set() }, async session => {
-    session.pendingDialog = new Promise(() => {});
+    session.pend = new Promise(() => {});
   });
   await vi.advanceTimersByTimeAsync(999);
   expect(detach).not.toHaveBeenCalled();
@@ -385,9 +434,27 @@ it('refuses agent actions that write to a tab the user has for a handover', asyn
   try {
     await expect(run(41, { attachedTabs: new Set() }, work, { access: 'write' })).rejects.toThrow('HANDOVER_IN_PROGRESS');
     expect(work).not.toHaveBeenCalled();
+    // Letting go of the viewer's control must not end a handover that is still open.
+    setHandedOver(41, true, 2);
+    setHandedOver(41, false, 2);
+    await expect(run(41, { attachedTabs: new Set() }, work, { access: 'write' })).rejects.toThrow('HANDOVER_IN_PROGRESS');
   } finally {
     setHandedOver(41, false);
   }
+});
+
+it('lets go of a tab when the viewer closes during a handover', async () => {
+  const { holdForViewer, holdTab, releaseTab, releaseViewer } = await import('../src/mv3/cdp-session.js');
+  const attach = vi.fn(async () => {}), detach = vi.fn(async () => {});
+  vi.stubGlobal('chrome', { ...globalThis.chrome, debugger: { ...globalThis.chrome?.debugger, attach, detach,
+    onEvent: { addListener() {}, removeListener() {} }, onDetach: { addListener() {}, removeListener() {} } } });
+  await holdForViewer(43);
+  const owns = await holdTab(43);
+  await releaseViewer(43);
+  expect(detach).not.toHaveBeenCalled();
+  await releaseTab(43, owns);
+  expect(attach).toHaveBeenCalledOnce();
+  expect(detach).toHaveBeenCalledOnce();
 });
 
 it('finds a frame that only shows up as a debug target naming the page origin, like a password manager bar', async () => {
@@ -429,7 +496,8 @@ it('names the other extension whose frame keeps the debugger out of the tab', as
 
 it('removes the other extension’s frame and runs again, but never repeats a write that had started', async () => {
   const { attach } = setUp();
-  const executeScript = vi.fn(async (_: { target: { tabId: number; allFrames: boolean }; args: string[] }) => [{ result: 1 }, { result: 0 }]);
+  const executeScript = vi.fn(async (_: { target: { tabId: number; allFrames: boolean }; files?: string[] }) => [{ result: 1 }, { result: 0 }]);
+  const asked = () => executeScript.mock.calls.map(([call]) => call).filter(call => !call.files);
   Object.assign(globalThis.chrome, {
     webNavigation: { getAllFrames: async () => [{ url: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop/bar.html' }] },
     runtime: { getURL: () => 'chrome-extension://own/' },
@@ -440,13 +508,14 @@ it('removes the other extension’s frame and runs again, but never repeats a wr
   const write = vi.fn(async () => 'done');
   await expect(withTabSession(7, { attachedTabs: new Set() }, write, { access: 'write' })).resolves.toBe('done');
   expect(write).toHaveBeenCalledTimes(1);
-  expect(executeScript).toHaveBeenCalledTimes(1);
-  expect(executeScript.mock.calls[0]![0]).toMatchObject({ target: { tabId: 7, allFrames: true }, args: ['chrome-extension://own/'] });
+  expect(asked()).toHaveLength(1);
+  expect(executeScript.mock.calls[0]![0]).toMatchObject({ target: { tabId: 7, allFrames: true }, files: ['page/frames.js'] });
+  expect(asked()[0]).toMatchObject({ target: { tabId: 7, allFrames: true }, args: ['guardFrames', ['chrome-extension://own/']] });
 
   const halfDone = vi.fn(async () => { throw new Error('Detached while handling command.'); });
   await expect(withTabSession(7, { attachedTabs: new Set() }, halfDone, { access: 'write' })).rejects.toThrow('TAB_DISCONNECTED');
   expect(halfDone).toHaveBeenCalledTimes(1);
-  expect(executeScript).toHaveBeenCalledTimes(2);
+  expect(asked()).toHaveLength(2);
 });
 
 it('reads again after the debugger was dropped even if the frame is already gone', async () => {
@@ -492,4 +561,29 @@ it('keeps the debugger between close actions so Chrome does not flash its debugg
   await releaseTab(8, owns);
   expect(detach).toHaveBeenCalledWith({ tabId: 8 });
   expect(attach).toHaveBeenCalledTimes(2);
+});
+
+// Found by the tester on 2026-12-24: a blocked site was read and clicked when another page embedded it.
+it('leaves the frames of a blocked site out of the frame tree', async () => {
+  const { frameTree, gateFrames } = await import('../src/mv3/cdp-session.js');
+  const frame = (id: string, url: string, ...childFrames: object[]) => ({ frame: { id, url }, childFrames });
+  let tree = frame('A', 'https://ok.test/', frame('B', 'https://bad.test/', frame('C', 'https://ok.test/in')), frame('D', 'https://ok.test/d'));
+  vi.stubGlobal('chrome', { debugger: { sendCommand: async () => ({ frameTree: tree }) } });
+  gateFrames(url => url.startsWith('https://bad.test') && 'https://bad.test');
+  try {
+    expect((await frameTree({ tabId: 7 })).childFrames?.map(f => f.frame.id)).toEqual(['D']);
+    tree = frame('B', 'https://bad.test/');
+    await expect(frameTree({ tabId: 7, sessionId: 'S' })).rejects.toThrow('SITE_BLOCKED:https://bad.test');
+  } finally { gateFrames(() => undefined); }
+});
+
+it('stops a running step as soon as Chrome detaches the debugger', async () => {
+  setUp();
+  Object.assign(chrome, { runtime: { getURL: () => 'chrome-extension://own/' }, scripting: { executeScript: async () => [] } });
+  const { withTabSession } = await import('../src/mv3/cdp-session.js');
+  await expect(withTabSession(7, { attachedTabs: new Set() }, async tab => {
+    tab.check();
+    vi.mocked(chrome.debugger.onDetach.addListener).mock.calls.forEach(([gone]) => gone({ tabId: 7 }, 'canceled_by_user' as chrome.debugger.DetachReason));
+    tab.check();
+  }, { access: 'write' })).rejects.toThrow('TAB_DISCONNECTED');
 });

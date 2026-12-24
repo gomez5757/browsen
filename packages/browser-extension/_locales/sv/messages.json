@@ -1,9 +1,9 @@
 {
   "permissionSite24h": {
-    "message": "Tillåt på den här webbplatsen i 24 timmar"
+    "message": "Tillåt allt på den här webbplatsen i 24 timmar, även betalningar"
   },
   "permissionSiteAlways": {
-    "message": "Tillåt alltid på den här webbplatsen"
+    "message": "Tillåt alltid allt på den här webbplatsen, även betalningar"
   },
   "permissionSites": {
     "message": "Webbplatser med behörighet"
@@ -121,6 +121,15 @@
   "permissionAction_check": {
     "message": "ändra en kryssruta"
   },
+  "permissionAction_type": {
+    "message": "skriva"
+  },
+  "permissionAction_mouse": {
+    "message": "använda musen"
+  },
+  "setShortcut": {
+    "message": "Ange ett kortkommando"
+  },
   "permissionAction_press": {
     "message": "trycka på en tangent"
   },
@@ -129,6 +138,9 @@
   },
   "permissionAction_upload": {
     "message": "ladda upp en fil"
+  },
+  "permissionAction_uploads": {
+    "message": "ladda upp flera filer"
   },
   "permissionAction_download": {
     "message": "ladda ner"
@@ -194,7 +206,7 @@
     "message": "Efter"
   },
   "logUnavailable": {
-    "message": "Det gick inte att öppna loggen."
+    "message": "Det gick inte att öppna loggen. Kontrollera i Browsen-menyn att den är ansluten och uppdatera."
   },
   "languageTag": {
     "message": "sv"
@@ -202,14 +214,17 @@
   "cmdPanicStop": {
     "message": "Stoppa nu"
   },
+  "statusWaiting": {
+    "message": "Agenten väntar på ditt svar"
+  },
+  "statusOwn": {
+    "message": "Agenten använder den här fliken"
+  },
   "statusIdle": {
     "message": "Ingen session på den här fliken"
   },
   "statusDisconnected": {
     "message": "Browsen är frånkopplat"
-  },
-  "shortcutUnassigned": {
-    "message": "Inget kortkommando har valts"
   },
   "statusUnavailable": {
     "message": "Det gick inte att kontrollera statusen"
@@ -321,15 +336,158 @@
     "message": "återställa en sparad session"
   },
   "viewerAccessLabel": {
-    "message": "Live viewer"
+    "message": "Livevisning"
   },
   "viewerAccess_off": {
-    "message": "Off"
+    "message": "Av"
   },
   "viewerAccess_agent": {
-    "message": "Agent tabs only"
+    "message": "Endast agentens flikar"
   },
   "viewerAccess_all": {
-    "message": "All tabs"
+    "message": "Alla flikar"
+  },
+  "statusShared": {
+    "message": "Den här fliken delas med agenten"
+  },
+  "statusActive": {
+    "message": "Ansluten · arbetar i bakgrunden"
+  },
+  "shareTab": {
+    "message": "Dela den här fliken med agenten"
+  },
+  "unshareTab": {
+    "message": "Sluta dela den här fliken"
+  },
+  "permissionNoAskWarning": {
+    "message": "Varning. Agenten kan agera utan att fråga dig."
+  },
+  "logFailed": {
+    "message": "Inte slutfört"
+  },
+  "logDenied": {
+    "message": "Behörighet nekad"
+  },
+  "pairTitle": {
+    "message": "Pair this profile with Browsen"
+  },
+  "pairChallenge": {
+    "message": "Code from browsen setup"
+  },
+  "pairConfirm": {
+    "message": "Confirm and show local code"
+  },
+  "pairInvalid": {
+    "message": "That code is not valid. Copy the whole code shown in the terminal."
+  },
+  "updatePending": {
+    "message": "Browsen har uppdaterats. Läs in det igen på tilläggssidan för att använda den nya versionen."
+  },
+  "logTimeout": {
+    "message": "Tiden tog slut"
+  },
+  "logStopped": {
+    "message": "Stoppad"
+  },
+  "logDialog": {
+    "message": "Sidan visade en dialogruta"
+  },
+  "logNotFound": {
+    "message": "Elementet hittades inte"
+  },
+  "logRange": {
+    "message": "Bara de senaste 90 dagarna sparas."
+  },
+  "logMissed": {
+    "message": "Utfördes inte: Browsen var inte igång vid den tiden"
+  },
+  "logDisconnected": {
+    "message": "Webbläsaren var inte ansluten"
+  },
+  "logTabCut": {
+    "message": "Styrningen av fliken avbröts från webbläsaren"
+  },
+  "logNotOwned": {
+    "message": "Fliken tillhörde inte längre agenten"
+  },
+  "permissionSiteUntil": {
+    "message": "till $one$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "goToTab": {
+    "message": "Gå till fliken"
+  },
+  "permissionHelpRead": {
+    "message": "Läser flikarna du delar. Öppnar och ändrar inget."
+  },
+  "permissionHelpAll": {
+    "message": "Frågar före varje ändring på en sida."
+  },
+  "permissionHelpSites": {
+    "message": "På tillåtna webbplatser frågar den bara före permanent radering och ändrad åtkomst."
+  },
+  "permissionHelp": {
+    "message": "Frågar innan något skickas, betalas, raderas eller publiceras."
+  },
+  "viewerHelp": {
+    "message": "Låter dig se och använda agentens flikar från en annan app."
+  },
+  "viewerHelpAll": {
+    "message": "Låter dig se och använda alla dina flikar från en annan app, inte bara agentens."
+  },
+  "pairHelp": {
+    "message": "Klistra in koden som browsen setup visar i terminalen. Det behövs bara en gång."
+  },
+  "disconnectedHelp": {
+    "message": "Öppna din agentapp, till exempel Claude eller Codex, och använd Browsen därifrån."
+  },
+  "pairNext": {
+    "message": "Gå tillbaka till terminalen och upprepa kommandot browsen setup med tillägget: --resume --code"
+  },
+  "statusTaken": {
+    "message": "Agenten använder inte längre fliken. Dela den för att lämna tillbaka den."
+  },
+  "logSearch": {
+    "message": "Sök efter webbplats eller åtgärd"
+  },
+  "logOlder": {
+    "message": "Visa tidigare"
+  },
+  "logFilterAll": {
+    "message": "Alla"
+  },
+  "logFilterDelicate": {
+    "message": "Känsligt"
+  },
+  "logFilterFailed": {
+    "message": "Misslyckade"
+  },
+  "logNoMatch": {
+    "message": "Inget matchar sökningen."
+  },
+  "logByYou": {
+    "message": "Du tillät det"
+  },
+  "logBySite": {
+    "message": "Genom webbplatsens tillstånd"
+  },
+  "logByLevel": {
+    "message": "Utan fråga, enligt din nivå"
+  },
+  "logBySchedule": {
+    "message": "Schemalagd uppgift som du godkänt"
+  },
+  "moreSettings": {
+    "message": "Fler inställningar"
+  },
+  "copy": {
+    "message": "Kopiera"
+  },
+  "copied": {
+    "message": "Kopierat."
   }
 }

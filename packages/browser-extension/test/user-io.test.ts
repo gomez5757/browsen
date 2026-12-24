@@ -1,8 +1,9 @@
+import { i18n } from './i18n.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { lookupRef } from '../src/mv3/page-tree.js';
 import { showHandoverCard, type SiteChoice } from '../src/mv3/handover-card.js';
 import type { TabSession } from '../src/mv3/cdp-session.js';
-import { answerApproval, handover, HANDOVER_TTL_MS, pendingApprovals, setFileInput, watchDownload } from '../src/mv3/user-io.js';
+import { answerApproval, handover, HANDOVER_TTL_MS, clearStaleHandovers, pendingApprovals, setFileInput, watchDownload } from '../src/mv3/user-io.js';
 import { approveAction, askApproval, listSitePermissions, removeSitePermission } from '../src/mv3/permissions.js';
 
 vi.mock('../src/mv3/page-tree.js', () => ({ lookupRef: vi.fn(), stale: () => { throw new Error('REF_STALE'); } }));
@@ -54,7 +55,7 @@ function setUp() {
   type Nav = [{ tabId: number; frameId: number; url: string }];
   const webNavigation = { onBeforeNavigate: event<Nav>(), onCommitted: event<Nav>(), onHistoryStateUpdated: event<Nav>() };
   const sendCommand = vi.fn();
-  vi.stubGlobal('chrome', { notifications, action, downloads, tabs, windows, webNavigation, debugger: { sendCommand } });
+  vi.stubGlobal('chrome', { notifications, action, downloads, tabs, windows, webNavigation, i18n, debugger: { sendCommand } });
   return { notifications, action, downloads, items, tabs, windows, webNavigation, sendCommand };
 }
 
@@ -67,7 +68,8 @@ afterEach(() => {
 describe('handover', () => {
   it.each(['site24h', 'siteAlways'] as const)('stores only the exact host for %s and enforces expiry and revocation', async choice => {
     vi.useFakeTimers();
-    setUp();
+    const { sendCommand } = setUp();
+    sendCommand.mockResolvedValue({ frameTree: { frame: { id: 'main', url: 'https://example.test:8443/path', loaderId: 'one' } } });
     const values: Record<string, unknown> = {};
     vi.stubGlobal('chrome', { ...chrome, storage: { local: {
       get: async (key: string | null) => key === null ? { ...values } : { [key]: values[key] },
@@ -75,12 +77,12 @@ describe('handover', () => {
       remove: async (key: string) => { delete values[key]; },
     } } });
     const url = 'https://example.test:8443/path';
-    const tab = { tabId: 7, remaining: () => 10_000, check() {} } as TabSession;
+    const tab = { tabId: 7, root: { tabId: 7 }, left: () => 10_000, check() {} } as TabSession;
     const info = { url, delicate: true };
     const prompt = approveAction('ask_all', 'click', info, tab);
     await vi.advanceTimersByTimeAsync(0);
     expect(showHandoverCard).toHaveBeenLastCalledWith(7, expect.objectContaining({
-      site24h: 'Permitir en este sitio 24 h', siteAlways: 'Permitir siempre en este sitio',
+      site24h: expect.stringContaining('24'), siteAlways: expect.any(String),
       text: expect.stringContaining('example.test:8443'),
     }), expect.any(Function), undefined, true);
     cardAction(choice);
@@ -128,7 +130,7 @@ describe('handover', () => {
     expect(tabs.update).not.toHaveBeenCalled();
   });
 
-  it.each(['done', 'cancelled by button', 'cancelled by close', 'cancelled in the card', 'done in the card'] as const)(
+  it.each(['done', 'cancelled by button', 'cancelled in the card', 'done in the card'] as const)(
     'cleans up after %s without activating tabs',
     async outcome => {
       vi.useFakeTimers();
@@ -137,24 +139,25 @@ describe('handover', () => {
       await vi.advanceTimersByTimeAsync(0);
       const [id, options] = notifications.create.mock.calls[0]!;
       expect(options).toMatchObject({
-        title: 'Browsen needs your help',
+        title: 'Browsen necesita tu ayuda',
         contextMessage: 'https://example.test',
         iconUrl: '/icons/icon-128.png',
         requireInteraction: true,
-        buttons: [{ title: 'Done' }, { title: 'Cancel' }],
+        buttons: [{ title: 'Hecho' }, { title: 'Cancelar' }],
       });
-      expect(options.message).toMatch(/^Sign in, then click Done\. Agent: x+$/);
+      expect(options.message).toMatch(/^Inicia sesión y pulsa Hecho\. Agente: x+$/);
       expect(options.message).toHaveLength(200);
       expect(action.setBadgeText).toHaveBeenLastCalledWith({ text: '!' });
       expect(showHandoverCard).toHaveBeenCalledExactlyOnceWith(7, {
-        title: 'Browsen needs your help', text: 'Sign in, then click Done.', agent: expect.stringMatching(/^Agent: x+$/),
-        origin: 'https://example.test', done: 'Done', cancel: 'Cancel', blocked: 'Answer in the Browsen notification.',
+        title: 'Browsen necesita tu ayuda', text: 'Inicia sesión y pulsa Hecho.', agent: expect.stringMatching(/^Agente: x+$/),
+        origin: 'https://example.test', done: 'Hecho', cancel: 'Cancelar', blocked: 'Responde en la notificación de Browsen.',
       }, expect.any(Function), undefined, undefined);
-      await notifications.onClosed.emit(id, false);
+      // Closing the notice is not an answer (tester, 2026-12-24): the card and the menu still ask.
+      await notifications.onClosed.emit(id, true);
+      expect(pendingApprovals()).toHaveLength(1);
       await notifications.onButtonClicked.emit('unrelated', 0);
 
-      if (outcome === 'cancelled by close') await notifications.onClosed.emit(id, true);
-      else if (outcome.endsWith('in the card')) cardAction(outcome.startsWith('done') ? 'done' : 'cancel');
+      if (outcome.endsWith('in the card')) cardAction(outcome.startsWith('done') ? 'done' : 'cancel');
       else await notifications.onButtonClicked.emit(id, outcome === 'done' ? 0 : 1);
 
       await expect(result).resolves.toEqual({ status: outcome.startsWith('cancelled') ? 'cancelled' : 'done', tabId: 7 });
@@ -171,6 +174,18 @@ describe('handover', () => {
       expect(windows.update).not.toHaveBeenCalled();
     },
   );
+
+  // Found by the tester on 2026-12-24: a stop with a request for help open never ended, because its card held the tab.
+  it('closes an open request when everything stops', async () => {
+    vi.useFakeTimers();
+    setUp();
+    const result = handover({ tabId: 7, reason: 'manual_step' });
+    await vi.advanceTimersByTimeAsync(0);
+    await clearStaleHandovers();
+    await expect(result).resolves.toEqual({ status: 'cancelled', tabId: 7 });
+    expect(cardClose).toHaveBeenCalledOnce();
+    expect(pendingApprovals()).toEqual([]);
+  });
 
   it('returns waiting with a link, keeps waiting on the next call and ends at the time limit', async () => {
     vi.useFakeTimers();
@@ -204,14 +219,18 @@ describe('handover', () => {
     await expect(handover({ handoverId: waiting.handoverId! })).rejects.toThrow('HANDOVER_UNKNOWN');
   });
 
-  it('opening the link closes the new tab and shows the waiting one', async () => {
+  it('opening the link closes the new tab, never one that already had a page, and shows the waiting one', async () => {
     const { tabs, windows, webNavigation, notifications } = setUp();
     const waiting = await handover({ tabId: 7, reason: 'sign_in', timeoutMs: 0 });
     await webNavigation.onBeforeNavigate.emit({ tabId: 12, frameId: 0, url: 'https://example.test/login#browsen-handover=0000' });
     await webNavigation.onBeforeNavigate.emit({ tabId: 12, frameId: 1, url: waiting.link! });
     expect(tabs.remove).not.toHaveBeenCalled();
+    vi.mocked(tabs.get).mockResolvedValueOnce({ id: 13, url: 'https://mine.test/' } as never).mockResolvedValueOnce({ id: 12, url: '' } as never);
+    await webNavigation.onBeforeNavigate.emit({ tabId: 13, frameId: 0, url: waiting.link! });
+    await vi.waitFor(() => expect(tabs.update).toHaveBeenCalledExactlyOnceWith(7, { active: true }));
+    tabs.update.mockClear();
     await webNavigation.onBeforeNavigate.emit({ tabId: 12, frameId: 0, url: waiting.link! });
-    expect(tabs.remove).toHaveBeenCalledExactlyOnceWith(12);
+    await vi.waitFor(() => expect(tabs.remove).toHaveBeenCalledExactlyOnceWith(12));
     await vi.waitFor(() => expect(tabs.update).toHaveBeenCalledExactlyOnceWith(7, { active: true }));
     expect(windows.update).not.toHaveBeenCalled();
     const [id] = notifications.create.mock.calls[0]!;
@@ -232,7 +251,8 @@ describe('handover', () => {
     await notifications.onClicked.emit(id);
     await vi.waitFor(() => expect(tabs.update).toHaveBeenCalledExactlyOnceWith(7, { active: true }));
     expect(windows.update).not.toHaveBeenCalled();
-    expect(notifications.clear).not.toHaveBeenCalled();
+    // The card in the tab takes over: closing the notification there used to refuse the permission.
+    expect(notifications.clear).toHaveBeenCalledExactlyOnceWith(id);
     await notifications.onButtonClicked.emit(id, 0);
     await expect(result).resolves.toEqual({ status: 'done', tabId: 7 });
   });
@@ -284,19 +304,19 @@ describe('handover', () => {
     await prompt.catch(() => undefined);
   });
 
-  it('lists permission prompts for the popup and lets the popup answer only those', async () => {
+  it('lists permission prompts and tab handovers for the popup and lets it answer both', async () => {
     setUp();
     const waiting = await handover({ tabId: 7, reason: 'sign_in', timeoutMs: 0 });
     const prompt = askApproval({ message: 'El agente quiere abrir ejemplo.test.', timeoutMs: 2000 });
-    await vi.waitFor(() => expect(pendingApprovals()).toHaveLength(1));
-    const [{ id, text, origin }] = pendingApprovals() as [{ id: string; text: string; origin: string }];
+    await vi.waitFor(() => expect(pendingApprovals()).toHaveLength(2));
+    const [turn, { id, text, origin }] = pendingApprovals() as [{ id: string; tabId: number }, { id: string; text: string; origin: string }];
+    expect(turn).toMatchObject({ id: waiting.handoverId, tabId: 7 });
     expect({ text, origin }).toEqual({ text: 'El agente quiere abrir ejemplo.test.', origin: '' });
-    expect(answerApproval(waiting.handoverId, 'done')).toBe(false);
     expect(answerApproval(id, 'maybe')).toBe(false);
     expect(answerApproval(id, 'done')).toBe(true);
     await expect(prompt).resolves.toBeUndefined();
+    expect(answerApproval(waiting.handoverId, 'done')).toBe(true);
     expect(pendingApprovals()).toEqual([]);
-    await handover({ handoverId: waiting.handoverId!, end: true });
   });
 
   it('resolves cancelled when the tab is closed or the request is aborted', async () => {
@@ -333,8 +353,8 @@ describe('handover', () => {
   });
 
   it.each([
-    ['Co\u202En\u200Bfir\u0000m\u007F\u2066\uFEFF.', 'Finish the manual step, then click Done. Agent: Confirm.'],
-    ['\u0000\n\u200F\u202A\u206F\uFEFF', 'Finish the manual step, then click Done.'],
+    ['Co\u202En\u200Bfir\u0000m\u007F\u2066\uFEFF.', 'Completa el paso manual y pulsa Hecho. Agente: Confirm.'],
+    ['\u0000\n\u200F\u202A\u206F\uFEFF', 'Completa el paso manual y pulsa Hecho.'],
   ])('removes controls and bidi characters from the notification message', async (message, expected) => {
     vi.useFakeTimers();
     const { notifications } = setUp();
@@ -565,9 +585,9 @@ describe('setFileInput', () => {
       const check = new Function(`return (${params!.functionDeclaration})`)() as (this: object, ...args: unknown[]) => unknown;
       return { result: { value: check.apply(element, params!.arguments!.map(arg => arg.value)) } };
     });
-    vi.mocked(lookupRef).mockReturnValue({ frameKey: 'iframe', backendNodeId: 12 });
+    vi.mocked(lookupRef).mockReturnValue({ fk: 'iframe', backendNodeId: 12 });
     const target = { tabId: 7, sessionId: 'S1' };
-    const session = { tabId: 7, root: { tabId: 7 }, children: new Map(), target: vi.fn(() => target), check: () => {}, remaining: () => Infinity, inflight: new Map(), networkTracked: false, loading: false };
+    const session = { tabId: 7, root: { tabId: 7 }, children: new Map(), target: vi.fn(() => target), check: () => {}, left: () => Infinity, reqs: new Map(), netOn: false, loading: false };
     return { session, target, sendCommand, tabs, windows };
   }
 
@@ -594,13 +614,21 @@ describe('setFileInput', () => {
   it('drops files on a drop zone only when asked, at its centre, and never sets them on it', async () => {
     const { session, target, sendCommand } = fileInput('DIV', []);
     const original = sendCommand.getMockImplementation()!;
+    let takes = true;
     sendCommand.mockImplementation(async (t: unknown, method: string, params?: Record<string, unknown>) =>
-      method === 'DOM.getContentQuads' ? { quads: [[10, 20, 110, 20, 110, 80, 10, 80]] } : original(t, method, params as never));
+      method === 'DOM.getContentQuads' ? { quads: [[10, 20, 110, 20, 110, 80, 10, 80]] }
+        : method === 'Runtime.evaluate' ? { result: { value: takes } } : original(t, method, params as never));
     await expect(setFileInput(session, 'e1', ['C:/tmp/a.pdf'])).rejects.toThrow(/^NOT_FILE_INPUT$/);
     await expect(setFileInput(session, 'e1', ['C:/tmp/a.pdf'], true)).resolves.toEqual({ files: 1, dropped: true });
     const drags = sendCommand.mock.calls.filter(([, method]) => method === 'Input.dispatchDragEvent');
     expect(drags.map(([t, , params]) => [t, (params as { type: string }).type])).toEqual([[target, 'dragEnter'], [target, 'dragOver'], [target, 'drop']]);
     expect(drags[2]![2]).toMatchObject({ x: 60, y: 50, data: { items: [], files: ['C:/tmp/a.pdf'], dragOperationsMask: 1 } });
+
+    // Found by the tester on 2026-12-24: where nothing takes files, Chrome opened the file in a tab in front of the person.
+    takes = false;
+    sendCommand.mockClear();
+    await expect(setFileInput(session, 'e1', ['C:/tmp/a.pdf'], true)).rejects.toThrow('INVALID_DROP_TARGET');
+    expect(sendCommand.mock.calls.filter(([, method]) => method === 'Input.dispatchDragEvent').map(([, , params]) => (params as { type: string }).type)).toEqual(['dragEnter', 'dragOver', 'dragCancel']);
     expect(sendCommand.mock.calls.some(([, method]) => method === 'DOM.setFileInputFiles')).toBe(false);
   });
 
@@ -627,4 +655,21 @@ describe('setFileInput', () => {
     await expect(setFileInput(session, 'e1', ['one.pdf', 'two.pdf'])).rejects.toThrow(error);
     expect(sendCommand).toHaveBeenCalledTimes(2);
   });
+});
+
+it('asks for every webmcp call even with a saved site grant', async () => {
+  vi.useFakeTimers();
+  const { sendCommand } = setUp();
+  sendCommand.mockResolvedValue({ frameTree: { frame: { id: 'main', url: 'https://example.test/', loaderId: 'one' } } });
+  const values: Record<string, unknown> = { 'permissionSite:example.test': null };
+  vi.stubGlobal('chrome', { ...chrome, storage: { local: {
+    get: async (key: string | null) => key === null ? { ...values } : { [key]: values[key] }, set: async () => {}, remove: async () => {},
+  } } });
+  const tab = { tabId: 7, root: { tabId: 7 }, left: () => 10_000, check() {} } as TabSession;
+  const info = { url: 'https://example.test/', delicate: true };
+  await expect(approveAction('ask_all', 'click', info, tab)).resolves.toBe('site');
+  const asked = expect(approveAction('ask_all', 'webmcp', info, tab)).rejects.toThrow('APPROVAL_DENIED');
+  await vi.advanceTimersByTimeAsync(0);
+  cardAction('cancel');
+  await asked;
 });

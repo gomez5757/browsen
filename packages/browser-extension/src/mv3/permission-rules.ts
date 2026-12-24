@@ -1,16 +1,16 @@
-import type { PermissionRulesJson } from './permission-rules-data.js';
-import { fail, isRecord, isStr, res } from './cdp-session.js';
+import { fail, fromEntries, isRecord, isStr, res } from './cdp-session.js';
 
-export interface CompiledPermissionRules { delicate: RegExp; sensitiveChange: RegExp; permanentDelete: RegExp; oauthTool: RegExp }
+export interface CompiledPermissionRules { delicate: RegExp; sensitiveChange: RegExp; permanentDelete: RegExp; oauthTool: RegExp; actionUrl: RegExp }
 
 const E_MISS = 'PERMISSION_RULES_MISSING';
 let compiled: CompiledPermissionRules | undefined, loading: Promise<CompiledPermissionRules> | undefined;
 
 export function compilePermissionRules(raw: unknown): CompiledPermissionRules {
   if (!isRecord(raw)) fail(E_MISS);
-  const { delicate, sensitiveChange, permanentDelete, oauthTool } = raw as Partial<PermissionRulesJson>;
-  if (!isStr(delicate) || !isStr(sensitiveChange) || !isStr(permanentDelete) || !isStr(oauthTool)) fail(E_MISS);
-  return { delicate: new RegExp(delicate, 'u'), sensitiveChange: new RegExp(sensitiveChange, 'u'), permanentDelete: new RegExp(permanentDelete, 'u'), oauthTool: new RegExp(oauthTool) };
+  return fromEntries(['delicate', 'sensitiveChange', 'permanentDelete', 'oauthTool', 'actionUrl'].map(key => {
+    const source = raw[key];
+    return [key, new RegExp(isStr(source) ? source : fail(E_MISS), 'u')];
+  })) as unknown as CompiledPermissionRules;
 }
 
 export function ensurePermissionRules(): Promise<CompiledPermissionRules> {

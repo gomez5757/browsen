@@ -39,10 +39,11 @@ it('negotiates first, reconnects after disconnection, and drops messages from th
   const popupUrl = 'chrome-extension://browsen/popup/popup.html';
   vi.stubGlobal('chrome', {
     runtime: { id: 'browsen', getURL: () => popupUrl, connectNative, onMessage, sendMessage: async () => {} },
-    storage: { local: { get: async () => ({}) }, session: { get: async () => ({}), set: async () => {}, remove: async () => {} } },
+    storage: { local: { get: async () => ({}), set: async () => {} }, session: { get: async () => ({}), set: async () => {}, remove: async () => {} } },
     debugger: { onDetach: event(), onEvent: event() },
     tabs: { onRemoved: event(), onReplaced: event(), onUpdated: event(), onActivated: event() },
     commands: { getAll: async () => [{ name: 'panic-stop', shortcut: 'Alt+Shift+Y' }], onCommand: event() },
+    notifications: { onClicked: event() },
     webNavigation: { onCommitted: event(), onHistoryStateUpdated: event(), onReferenceFragmentUpdated: event() },
   });
   await import('../src/mv3/service-worker.js');
@@ -109,7 +110,16 @@ async function setup(options: Parameters<typeof mockBrowser>[0] = {}) {
     port.onMessage.emit({ connectionId: hello.connectionId, panicId: chrome.storage.local.data.panicId ?? '', ...message });
   }
 
-  return { ...browser, popup, status, host, messages, hello };
+  const { ownership, register } = await import('../src/mv3/ownership.js');
+  function registerTab(id: number, owner = 'worker') {
+    const owned = { ...tab, id, groupId: 7, windowId: 1, active: false };
+    browser.tabs.set(id, owned);
+    register(id, owned.windowId, '/' + owner, 'proyecto');
+    ownership(id)!.groupId = owned.groupId;
+    return owned;
+  }
+
+  return { ...browser, popup, status, host, messages, hello, registerTab };
 }
 
 function mockBrowser(options: { panicId?: string; journal?: Record<string, unknown>; failPanicRead?: boolean; profileName?: string }) {
@@ -165,6 +175,7 @@ function mockBrowser(options: { panicId?: string; journal?: Record<string, unkno
     action: { setBadgeText: vi.fn(async (_details: object) => {}), setBadgeBackgroundColor: async () => {} },
     commands: { getAll: vi.fn(async () => [] as { name: string; shortcut: string }[]), onCommand: event<[string, TestTab?]>() },
     notifications: {
+      onClicked: event<[string]>(),
       getAll: vi.fn(async () => ({ ...notifications })),
       clear: vi.fn(async (id: string) => delete notifications[id]),
     },
@@ -202,9 +213,10 @@ it('relays activity requests only from the extension log page', async () => {
 });
 
 it('lists owned tabs in the popup and closes only those tabs in the selected space', async () => {
-  const { chrome, tabs, tab, popup, status } = await setup({ journal: { agentSpaces: { groups: [7], tabs: [13, 14] } } });
-  tabs.set(13, { ...tab, id: 13, groupId: 7 });
-  tabs.set(14, { ...tab, id: 14, groupId: 7 });
+  const { chrome, tabs, tab, popup, status, registerTab } = await setup({ journal: { agentSpaces: { groups: [7], tabs: [13, 14] } } });
+  await expect(status()).resolves.toMatchObject({ spaces: [] });
+  registerTab(13);
+  registerTab(14);
   tabs.set(15, { ...tab, id: 15, groupId: 7 });
   tabs.set(16, { ...tab, id: 16, groupId: 8 });
 
@@ -221,7 +233,25 @@ it('lists owned tabs in the popup and closes only those tabs in the selected spa
   expect(chrome.tabs.remove).toHaveBeenCalledExactlyOnceWith([13, 14]);
   expect([...tabs.keys()]).toEqual([12, 15, 16]);
   expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({ type: 'browsen:refresh' });
-  await expect(status()).resolves.toMatchObject({ spaces: [{ space: 'proyecto', count: 0 }] });
+  await expect(status()).resolves.toMatchObject({ spaces: [] });
+});
+
+it('keeps the tab for the agent when the user comes in because it asked, and lets it go when they come in on their own', async () => {
+  const { chrome, registerTab } = await setup();
+  const { setHandedOver } = await import('../src/mv3/cdp-session.js');
+  const { ownership } = await import('../src/mv3/ownership.js');
+  registerTab(13);
+  registerTab(14);
+  const enter = (tabId: number) => (chrome.tabs.onActivated as unknown as { emit(info: object): void }).emit({ tabId, windowId: 1 });
+  setHandedOver(13, true);
+  enter(13);
+  enter(14);
+  expect(ownership(13)).toMatchObject({ guest: true });
+  expect(ownership(14)).toBeUndefined();
+  setHandedOver(13, false);
+  expect(ownership(13)).toBeDefined();
+  enter(13);
+  expect(ownership(13)).toBeUndefined();
 });
 
 it('counts pending actions, refreshes on start and completion, and reports cancellation and execution errors', async () => {
@@ -230,12 +260,12 @@ it('counts pending actions, refreshes on start and completion, and reports cance
   const args = { tabId: 12 };
   waitForAbort();
   chrome.runtime.sendMessage.mockClear();
-  host({ type: 'host:exec', requestId: 'pending', action: 'tab.tree', args, deadlineAt });
+  host({ type: 'host:exec', requestId: 'pending', ownerId: 'worker', action: 'tab.tree', args, deadlineAt });
   await expect(status()).resolves.toMatchObject({ runningCount: 1 });
   expect(execute).toHaveBeenCalledExactlyOnceWith('tab.tree', args, {
-    signal: expect.any(AbortSignal), deadline: deadlineAt,
-    authorizeTab: expect.any(Function), filterAllowedTabs: expect.any(Function), trackTab: expect.any(Function),
-    checkSite: expect.any(Function), guardNewTabs: false, sendPdf: expect.any(Function),
+    ownerId: '/worker', signal: expect.any(AbortSignal), deadline: deadlineAt,
+    auth: expect.any(Function), onlyMine: expect.any(Function), onTab: expect.any(Function),
+    okSite: expect.any(Function), noNew: false, sendPdf: expect.any(Function),
   });
   expect(chrome.runtime.sendMessage).toHaveBeenCalledExactlyOnceWith({ type: 'browsen:refresh' });
 
@@ -312,7 +342,7 @@ it('cleans up after panic even if persisting its state fails', async () => {
 
 it('fails closed when the stored panic state cannot be read, while status and panic-stop still work', async () => {
   const { chrome, host, messages, status } = await setup({ failPanicRead: true });
-  expect(chrome.storage.local.get).toHaveBeenCalledWith(['panicId', 'profileName']);
+  expect(chrome.storage.local.get).toHaveBeenCalledWith(['panicId', 'profileName', 'resumedPanicId', 'installId']);
   host({ type: 'host:exec', action: 'tabs.list', requestId: 'blocked' });
   await expect(status()).resolves.toMatchObject({ connected: true });
   expect(execute).not.toHaveBeenCalled();
@@ -369,8 +399,8 @@ it('aborts on disconnect and drops a late response even after a new port is conn
 
 it.each(['closed', 'discarded', 'panic'])('cancels the work on a tab when it is %s', async reason => {
   const { chrome, tabs, tab, host, status } = await setup();
-  execute.mockImplementation((_action, _args, { trackTab, signal }) => {
-    trackTab?.(tab.id);
+  execute.mockImplementation((_action, _args, { onTab, signal }) => {
+    onTab?.(tab.id);
     return new Promise((_resolve, reject) => {
       signal?.addEventListener('abort', () => reject(new Error('CANCELLED')), { once: true });
     });
@@ -387,48 +417,53 @@ it.each(['closed', 'discarded', 'panic'])('cancels the work on a tab when it is 
   await status();
 });
 
-it('authorizes and lists only owned tabs, refusing document targets and foreign tabs', async () => {
-  const { chrome, host, status, tabs, tab } = await setup({ journal: {
-    agentSpaces: { groups: [7], tabs: [13, 14] },
+it('requires a live matching owner and accepts only current document targets', async () => {
+  const { chrome, host, status, tabs, tab, registerTab } = await setup({ journal: {
+    agentSpaces: { groups: [7], tabs: [13, 14, 16] },
   } });
   tabs.set(13, { ...tab, id: 13, groupId: 7 });
-  tabs.set(14, { ...tab, id: 14, groupId: -1 });
+  tabs.set(14, { ...tab, id: 14, groupId: 7 });
+  registerTab(16, 'other');
   tabs.set(15, { ...tab, id: 15, groupId: 7 });
   execute.mockResolvedValueOnce({});
-  host({ type: 'host:exec', action: 'tabs.list', requestId: 'list' });
+  host({ type: 'host:exec', ownerId: 'worker', action: 'tabs.list', requestId: 'list' });
   await status();
-  const { authorizeTab, filterAllowedTabs } = execute.mock.calls[0]![2];
-  await expect(authorizeTab!(13, 'write')).resolves.toBeUndefined();
+  const { auth, onlyMine } = execute.mock.calls[0]![2];
+  await expect(auth!(13, 'write')).rejects.toThrow('TAB_NOT_AUTHORIZED');
+  registerTab(13);
+  await expect(auth!(13, 'write')).resolves.toBeUndefined();
   // Starting to use the space restarts its idle clock, not only finishing.
   await vi.waitFor(() => expect(chrome.alarms.create).toHaveBeenCalledWith('browsen-space-idle:7', { delayInMinutes: 10 }));
-  await expect(authorizeTab!(13, 'read', { origin: 'https://example.test', frameId: 0, documentId: 'doc-1' })).rejects.toThrow('STALE_REF');
-  for (const id of [tab.id, 14, 15, 99]) await expect(authorizeTab!(id, 'read')).rejects.toThrow('TAB_NOT_AUTHORIZED');
-  await expect(filterAllowedTabs!([...tabs.values()] as chrome.tabs.Tab[])).resolves.toEqual([tabs.get(13)]);
+  const target = { origin: 'https://example.test', frameId: 0, documentId: 'doc-1', generation: 1 };
+  await expect(auth!(13, 'read', target)).resolves.toBeUndefined();
+  await expect(auth!(13, 'read', { ...target, documentId: 'old' })).rejects.toThrow('STALE_REF');
+  await expect(auth!(13, 'read', { ...target, generation: 0 })).rejects.toThrow('STALE_REF');
+  for (const id of [tab.id, 14, 15, 16, 99]) await expect(auth!(id, 'read')).rejects.toThrow('TAB_NOT_AUTHORIZED');
+  await expect(onlyMine!([...tabs.values()] as chrome.tabs.Tab[])).resolves.toEqual([tabs.get(13)]);
 });
 
 it('guards owned main-frame navigation, cancels in-flight actions, and recovers after an allowed commit', async () => {
-  const { chrome, host, status, tabs, tab, frame, messages } = await setup({
+  const { chrome, host, status, registerTab, tab, frame, messages } = await setup({
     journal: { agentSpaces: { groups: [7], tabs: [13] } },
   });
-  const owned = { ...tab, id: 13, groupId: 7 };
-  tabs.set(owned.id, owned);
+  const owned = registerTab(13);
   host({ type: 'host:site-policy', policy: { allow: ['example.test'], block: [] } });
   await status();
   let markStarted!: () => void;
   const started = new Promise<void>(resolve => { markStarted = resolve; });
   execute.mockImplementationOnce(async (_action, _args, ctx) => {
-    await ctx.authorizeTab!(owned.id, 'write');
+    await ctx.auth!(owned.id, 'write');
     return new Promise((_resolve, reject) => {
       ctx.signal!.addEventListener('abort', () => reject(new Error('CANCELLED')), { once: true });
       markStarted();
     });
   });
-  const action = { type: 'host:exec', action: 'tab.tree', args: { tabId: owned.id } };
+  const action = { type: 'host:exec', ownerId: 'worker', action: 'tab.tree', args: { tabId: owned.id } };
   host({ ...action, requestId: 'running' });
   await started;
   async function checkRead(requestId: string, error?: string) {
     execute.mockImplementationOnce(async (_action, _args, ctx) => {
-      await ctx.authorizeTab!(owned.id, 'read');
+      await ctx.auth!(owned.id, 'read');
       return {};
     });
     host({ ...action, requestId });
@@ -466,11 +501,11 @@ it('guards owned main-frame navigation, cancels in-flight actions, and recovers 
   expect(chrome.storage.session.data['blockedSite:13']).toBeUndefined();
 });
 
-it('creates a reconnect alarm, handles its wakeup, and clears it on connection', async () => {
+it('creates a reconnect alarm, handles its wakeup, and keeps it running while connected', async () => {
   const { chrome, port, status } = await setup();
   const second = nativePort();
   chrome.runtime.connectNative.mockReturnValueOnce(second);
-  chrome.alarms.clear.mockClear();
+  chrome.alarms.create.mockClear();
   port.onDisconnect.emit();
   expect(chrome.alarms.create).toHaveBeenCalledExactlyOnceWith('browsen-reconnect', { delayInMinutes: 0.5 });
   chrome.alarms.onAlarm.emit({ name: 'unrelated' });
@@ -479,7 +514,7 @@ it('creates a reconnect alarm, handles its wakeup, and clears it on connection',
   chrome.alarms.onAlarm.emit({ name: 'browsen-reconnect' });
   await status();
   expect(chrome.runtime.connectNative).toHaveBeenCalledTimes(2);
-  expect(chrome.alarms.clear).toHaveBeenCalledExactlyOnceWith('browsen-reconnect');
+  expect(chrome.alarms.create).toHaveBeenLastCalledWith('browsen-reconnect', { periodInMinutes: 0.5 });
   second.onMessage.emit(negotiated);
   await vi.advanceTimersByTimeAsync(250);
   expect(chrome.runtime.connectNative).toHaveBeenCalledTimes(2);
@@ -500,8 +535,8 @@ it.each(['removed', 'replaced'] as const)('forgets a %s tab in its space', async
 
 it('keeps running work when Chrome only freezes the background tab', async () => {
   const { chrome, host, status, tab } = await setup();
-  execute.mockImplementationOnce((_action, _args, { trackTab }) => {
-    trackTab?.(tab.id);
+  execute.mockImplementationOnce((_action, _args, { onTab }) => {
+    onTab?.(tab.id);
     return new Promise(() => {});
   });
   host({ type: 'host:exec', action: 'tab.tree', requestId: 'frozen' });
@@ -561,4 +596,45 @@ it('greets the daemon with the profile name and greets again when the user renam
   await popup({ type: 'browsen:profile', name: '' });
   expect(messages('extension:hello').at(-1)).not.toHaveProperty('profile');
   expect(chrome.storage.local.data).not.toHaveProperty('profileName');
+});
+
+it.each([['active', { active: true }], ['pending', { pendingUrl: 'https://other.test/x' }]])('refuses an owned tab that is %s', async (kind, patch) => {
+  const { host, status, registerTab, messages } = await setup({ journal: { agentSpaces: { groups: [7], tabs: [13] } } });
+  const owned = registerTab(13);
+  host({ type: 'host:site-policy', policy: { allow: [], block: ['other.test'] } });
+  await status();
+  Object.assign(owned, patch);
+  execute.mockImplementationOnce(async (_a, _b, ctx) => { await ctx.auth!(13, 'write'); return {}; });
+  host({ type: 'host:exec', ownerId: 'worker', action: 'tab.tree', args: { tabId: 13 }, requestId: 'r2' });
+  await vi.waitFor(() => expect(messages('extension:exec-result')).toContainEqual(expect.objectContaining({
+    requestId: 'r2', ok: false, error: kind === 'active' ? 'TAB_NOT_AUTHORIZED' : 'SITE_BLOCKED:https://other.test' })));
+});
+
+it('keeps denying after a worker restart when the saved policy is null', async () => {
+  const { host, status, registerTab, messages } = await setup({ journal: { agentSpaces: { groups: [7], tabs: [13] }, sitePolicy: null } });
+  registerTab(13);
+  await status();
+  execute.mockImplementationOnce(async (_a, _b, ctx) => { await ctx.auth!(13, 'read'); return {}; });
+  host({ type: 'host:exec', ownerId: 'worker', action: 'tab.tree', args: { tabId: 13 }, requestId: 'r2' });
+  await vi.waitFor(() => expect(messages('extension:exec-result')).toContainEqual(expect.objectContaining({
+    requestId: 'r2', ok: false, error: 'SITE_BLOCKED:https://example.test' })));
+});
+
+// Seen in Brave on 2026-12-23: after an update the popup stayed blank, with no share button, until the browser restarted.
+it('answers the popup and accepts later changes while an earlier job never ends', async () => {
+  const { chrome, popup, status } = await setup();
+  vi.useFakeTimers();
+  try {
+    chrome.storage.local.set = vi.fn(() => new Promise<never>(() => {}));
+    void popup({ type: 'browsen:profile', name: 'Trabajo' });
+    await vi.advanceTimersByTimeAsync(10);
+    const seen = vi.fn(), changed = vi.fn();
+    void status().then(seen);
+    void popup({ type: 'browsen:share-tab', tabId: 99, share: false }).then(changed);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect(changed).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(changed).toHaveBeenCalledTimes(1);
+  } finally { vi.useRealTimers(); }
 });

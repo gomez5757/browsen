@@ -2,13 +2,14 @@ import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from
 import { lstat, mkdir, open, readFile, rename, rm, unlink } from 'node:fs/promises';
 import { connect, createServer } from 'node:net';
 import type { Server, Socket } from 'node:net';
-import { uptime } from 'node:os';
-import { join } from 'node:path';
+import { homedir, uptime } from 'node:os';
+import { join, resolve } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
-import { BROWSER_TO_HOST_LIMIT, readFrames, writeFrame } from './native-stdio.js';
+import { BROWSER_TO_HOST_LIMIT, nativeTransport, readFrames, writeFrame } from './native-stdio.js';
+import { connectUnix, listenUnix, peerHelper, socketPath, verifyPeer } from './platform/unix.js';
 import { defaultRoot, runHelper, spawnHelper, windowsHelperPath } from './windows.js';
 
 const LOCAL = '127.0.0.1';
@@ -17,6 +18,7 @@ const LOCK_LIFETIME_MS = 24 * 60 * 60 * 1000;
 const token = z.string().regex(/^[0-9a-f]{64}$/);
 const namespaceSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/);
 const endpoint = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('unix'), path: z.string() }),
   z.strictObject({ kind: z.literal('pipe'), name: z.string().regex(/^browsen-[0-9a-f]{24}-[a-z0-9-]+$/) }),
   z.strictObject({ kind: z.literal('tcp'), port: z.int().min(1).max(65535) }),
 ]);
@@ -37,7 +39,7 @@ export interface TransportOptions {
   namespace?: string;
   helperPath?: string;
   /** Select the loopback fallback explicitly when named pipes are unavailable. */
-  transport?: 'pipe' | 'tcp';
+  transport?: 'pipe' | 'tcp' | 'unix';
   role?: Identity['role'];
   mode?: Identity['maxMode'];
   lockLifetimeMs?: number;
@@ -59,7 +61,8 @@ interface Connection {
 }
 
 async function settings(options: TransportOptions) {
-  const root = options.root ?? defaultRoot();
+  const root = process.platform === 'win32' ? options.root ?? defaultRoot()
+    : resolve(options.root ?? join(homedir(), '.browsen'));
   return {
     root,
     namespace: namespaceSchema.parse(options.namespace ?? (process.env.BROWSEN_BRIDGE_NAMESPACE || 'default')),
@@ -78,7 +81,7 @@ async function verifyProtected(path: string, helper: string, operation: 'create'
   if (operation === 'create') await mkdir(path, { mode: 0o700, recursive: true });
   const stat = await lstat(path);
   if ((operation === 'file' ? !stat.isFile() : !stat.isDirectory()) ||
-      stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0) {
+      stat.uid !== process.geteuid?.() || (stat.mode & 0o7777) !== (operation === 'file' ? 0o600 : 0o700)) {
     throw new Error('Unprotected bridge lock path');
   }
 }
@@ -180,15 +183,45 @@ async function writeProtected(path: string, contents: string | (() => string), c
 const keyFiles = ['bridge.interactive.key', 'bridge.extension.key', 'bridge.viewer.key'] as const;
 type Keys = Record<(typeof keyFiles)[number], string>;
 
-async function publishLock(config: Settings, lock: BridgeLock, keys: Keys, lifetime: number) {
+export function isEndpointAlive(target: BridgeLock['endpoint']): Promise<boolean> {
+  return new Promise(resolve => {
+    let settled = false;
+    const finish = (alive: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(alive);
+    };
+    const socket = target.kind === 'tcp'
+      ? connect({ host: LOCAL, port: target.port })
+      : connect(target.kind === 'pipe' ? `\\\\.\\pipe\\${target.name}` : target.path);
+    const timer = setTimeout(() => finish(true), 500).unref();
+    socket.once('connect', () => finish(true));
+    socket.once('error', (error: NodeJS.ErrnoException) => {
+      const dead = target.kind === 'pipe'
+        ? error.code === 'ENOENT'
+        : target.kind === 'unix'
+          ? error.code === 'ENOENT' || error.code === 'ECONNREFUSED'
+          : error.code === 'ECONNREFUSED';
+      finish(!dead);
+    });
+  });
+}
+
+async function publishLock(config: Settings, lock: BridgeLock, keys: Keys, lifetime: number, bindEndpoint: () => Promise<void>) {
   await withLockOperation(`${config.path}.op`, async () => {
-    if (await lstat(config.path).catch(missingFile)) {
-      const existing = await readLock(config);
-      if (existing.expiry > Date.now() && isPidAlive(existing.pid) && !await writtenBeforeBoot(config.path)) {
+    const previous = await lstat(config.path).catch(missingFile);
+    if (previous) {
+      // An empty or cut lock says nothing about its owner. Binding the endpoint below still fails while one is alive.
+      const existing = await readLock(config).catch(error => { if (error instanceof SyntaxError) return undefined; throw error; });
+      if (existing && existing.expiry > Date.now() && isPidAlive(existing.pid) &&
+          !await writtenBeforeBoot(config.path) && await isEndpointAlive(existing.endpoint)) {
         throw Object.assign(new Error('Bridge lock already exists'), { code: 'EEXIST' });
       }
-      await unlink(config.path);
     }
+    await bindEndpoint();
+    if (previous) await unlink(config.path);
     try {
       for (const name of keyFiles) await writeProtected(join(config.root, name), keys[name], config);
       await writeProtected(config.path, () => {
@@ -218,6 +251,7 @@ const proofSchema = z.strictObject({ kind: z.literal('proof'), challenge: token,
 const finishSchema = z.strictObject({ kind: z.literal('finish'), proof: token });
 
 function address(lock: BridgeLock) {
+  if (lock.endpoint.kind === 'unix') return { host: lock.endpoint.path, origin: 'unix://' + lock.endpoint.path };
   const host = lock.endpoint.kind === 'tcp' ? `${LOCAL}:${lock.endpoint.port}` : lock.endpoint.name;
   return { host, origin: lock.endpoint.kind === 'tcp' ? `http://${host}` : `pipe://${host}` };
 }
@@ -387,12 +421,15 @@ export async function startBridge(
   options: TransportOptions = {},
 ): Promise<{ lock: BridgeLock; close(): Promise<void> }> {
   const config = await settings(options);
-  const mode = options.transport ?? (process.platform === 'win32' ? 'pipe' : 'tcp');
+  const mode = options.transport ?? nativeTransport();
   const lifetime = options.lockLifetimeMs ?? LOCK_LIFETIME_MS;
   const renewInterval = options.renewIntervalMs ?? Math.floor(lifetime / 2);
   if (!Number.isSafeInteger(lifetime) || lifetime <= 0) throw new RangeError('Invalid bridge lock lifetime');
   if (mode === 'pipe' && process.platform !== 'win32') throw new Error('Named pipes require Windows');
+  if (mode === 'unix' && process.platform === 'win32') throw new Error('Unix sockets require POSIX');
+  const path = mode === 'unix' ? socketPath(config.root) : undefined;
   await verifyProtected(config.root, config.helper, 'create');
+  if (path && !config.helper) config.helper = await peerHelper(config.root);
   const sockets = new Set<Socket>();
   const secret = mode === 'pipe' ? randomBytes(32) : undefined;
   const keys = { 'bridge.interactive.key': randomToken(), 'bridge.extension.key': randomToken(), 'bridge.viewer.key': randomToken() };
@@ -405,7 +442,9 @@ export async function startBridge(
     socket.once('close', () => sockets.delete(socket));
     const connection = socketConnection(socket);
     void (async () => {
-      if (!lock || socket.remoteAddress !== LOCAL) throw new Error('Invalid bridge client');
+      if (!lock || closing) throw new Error('Invalid bridge client');
+      if (mode === 'unix') await verifyPeer(socket, config.helper);
+      else if (socket.remoteAddress !== LOCAL) throw new Error('Invalid bridge client');
       if (secret) await verifyProxy(socket, secret);
       await onPeer(await authenticate(connection, lock, { kind: 'server', keys, recentExpiries, publication }));
     })().catch(() => connection.close());
@@ -461,17 +500,23 @@ export async function startBridge(
     } finally { renewing = false; }
   }
   try {
-    const port = await listen(server);
-    let selected: BridgeLock['endpoint'] = { kind: 'tcp', port };
-    if (secret) {
+    let selected: BridgeLock['endpoint'];
+    let bindEndpoint = async () => {};
+    if (path) {
+      selected = { kind: 'unix', path };
+      bindEndpoint = () => listenUnix(server, path);
+    } else if (secret) {
+      const port = await listen(server);
       const name = await pipeName(config.helper, config.namespace);
-      child = await startPipeHelper(config.helper, name, port, secret);
       selected = { kind: 'pipe', name };
+      bindEndpoint = async () => { child = await startPipeHelper(config.helper, name, port, secret); };
+    } else {
+      selected = { kind: 'tcp', port: await listen(server) };
     }
     const current: BridgeLock = { pid: process.pid, instanceId: randomUUID(), nonce: randomToken(),
       expiry: Date.now() + lifetime, namespace: config.namespace, endpoint: selected };
     lock = current;
-    await publishLock(config, current, keys, lifetime);
+    await publishLock(config, current, keys, lifetime, bindEndpoint);
     published = true;
     child?.once('exit', () => { void close().catch(() => {}); });
     if (child && (child.exitCode !== null || child.signalCode !== null)) throw new Error('Windows named pipe stopped');
@@ -492,8 +537,9 @@ export async function connectBridge(options: TransportOptions = {}, signal?: Abo
   const name = keyFile(identity);
   const keyPath = name ? join(config.root, name) : undefined;
   const lock = await readLock(config, keyPath);
+  const required = options.transport ?? (process.platform === 'win32' ? undefined : 'unix');
   if (lock.namespace !== config.namespace || Date.now() >= lock.expiry ||
-      (options.transport && options.transport !== lock.endpoint.kind)) {
+      (required && required !== lock.endpoint.kind)) {
     throw new Error('Bridge lock identity mismatch or expired');
   }
   let key = lock.nonce;
@@ -503,6 +549,17 @@ export async function connectBridge(options: TransportOptions = {}, signal?: Abo
   }
   const auth = { kind: 'client', identity, key } as const;
   signal?.throwIfAborted();
+  if (lock.endpoint.kind === 'unix') {
+    if (process.platform === 'win32') throw new Error('Unix sockets require POSIX');
+    const socket = await connectUnix(config.root, lock.endpoint.path, signal);
+    try {
+      await verifyPeer(socket, config.helper || await peerHelper(config.root), lock.pid);
+      return await authenticate(socketConnection(socket), lock, auth, signal);
+    } catch (error) {
+      socket.destroy();
+      throw error;
+    }
+  }
   if (lock.endpoint.kind === 'tcp') {
     return authenticate(socketConnection(connect({ host: LOCAL, port: lock.endpoint.port })), lock, auth, signal);
   }
@@ -510,6 +567,8 @@ export async function connectBridge(options: TransportOptions = {}, signal?: Abo
     throw new Error('Unexpected Windows named pipe identity');
   }
   signal?.throwIfAborted();
+  // The helper waits three seconds for a pipe that is gone: a dead owner means it will not come back.
+  if (!isPidAlive(lock.pid)) throw new Error('Bridge process ended');
   const child = spawnHelper(config.helper, ['connect', lock.endpoint.name]);
   return authenticate({ input: child.stdout, output: child.stdin, close: () => {
     child.stdout.destroy();

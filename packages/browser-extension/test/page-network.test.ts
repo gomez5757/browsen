@@ -1,4 +1,8 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
+import { NetworkStore } from '../../relay-bridge/src/data/network-store.js';
 import type { TabSession } from '../src/mv3/cdp-session.js';
 import { MAX_CAPTURED, redactJson, shapeBody, startNetworkCapture, startRateLimitCapture } from '../src/mv3/page-network.js';
 
@@ -23,8 +27,8 @@ function setUp(bodies: Record<string, { body: string; base64Encoded?: boolean }>
     removeListener: (listener: Listener) => listeners.delete(listener),
   } } });
   const session: TabSession = {
-    tabId: root.tabId, root, children: new Map(), target: () => root, inflight: new Map(), networkTracked: false, loading: false,
-    check() {}, remaining: () => Infinity,
+    tabId: root.tabId, root, children: new Map(), target: () => root, reqs: new Map(), netOn: false, loading: false,
+    check() {}, left: () => Infinity,
   };
   const request = (id: string, url: string, type = 'Fetch', method = 'GET', source: TabSession['root'] = root) => {
     emit('Network.requestWillBeSent', { requestId: id, type, request: { url, method } }, source);
@@ -37,6 +41,69 @@ function setUp(bodies: Record<string, { body: string; base64Encoded?: boolean }>
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it('stores and exports redacted diagnostic rows emitted by the extension', async () => {
+  const { session, emit, sendCommand } = setUp();
+  const capture = await startNetworkCapture(session, { diagnostic: true });
+  const requestId = 'MARK-id';
+  const url = 'https://MARK.test/secret?token=MARK';
+  const request = { requestId, request: { url, method: 'GET' } };
+  emit('Network.requestWillBeSent', { ...request, timestamp: 100 });
+  emit('Network.requestWillBeSent', { ...request, timestamp: 100.03, redirectResponse: {
+    status: 301, protocol: 'h2', headers: { Cookie: 'MARK-cookie' }, timing: {
+      requestTime: 100.002, dnsStart: 0, dnsEnd: 2, connectStart: 2, connectEnd: 12, sslStart: 4, sslEnd: 10,
+      sendStart: 12, sendEnd: 13, receiveHeadersStart: 20, receiveHeadersEnd: 22,
+    },
+  } });
+  emit('Network.responseReceived', { requestId, response: {
+    status: 200, protocol: 'http/1.1', connectionReused: true, fromDiskCache: true,
+  } });
+  emit('Network.loadingFinished', { requestId, timestamp: 100.05 });
+  emit('Network.requestWillBeSent', {
+    requestId, request: { url, method: 'MARK-method' }, timestamp: 100.05,
+  }, { ...root, sessionId: 'MARK-frame' });
+  emit('Network.loadingFailed', { requestId, timestamp: 100.06, errorText: 'MARK-error' },
+    { ...root, sessionId: 'MARK-frame' });
+
+  const result = await capture.stop();
+  expect(result.log).toMatchObject([
+    { requestId: 0, targetSessionId: 0, hop: 0, url: '' },
+    { requestId: 0, targetSessionId: 0, hop: 1, url: '' },
+    { requestId: 2, targetSessionId: 1, hop: 0, url: '', status: null, protocol: null },
+  ]);
+  expect(sendCommand.mock.calls.map(([, method]) => method)).toEqual(['Network.enable']);
+  const dir = await mkdtemp(join(tmpdir(), 'browsen-diagnostic-'));
+  try {
+    const store = new NetworkStore({ harDir: dir, now: () => Date.UTC(2026, 11, 20) });
+    const added = store.add(result.log, url);
+    const { networkId } = added;
+    expect(added.calls).toEqual([
+      { id: 'r1', method: 'GET', url: '', status: 301 },
+      { id: 'r2', method: 'GET', url: '', status: 200 },
+      { id: 'r3', method: '', url: '' },
+    ]);
+    const waterfall = store.waterfall(networkId);
+    expect(waterfall.requests).toMatchObject([
+      { id: 'r1', url: '[REDACTED]', redirectHop: 0, protocol: 'h2', queueMs: 2, dnsMs: 2, connectMs: 10,
+        tlsMs: 6, sendMs: 1, ttfbMs: 7, downloadMs: 6, totalMs: 30, incomplete: false },
+      { id: 'r2', url: '[REDACTED]', redirectHop: 1, fromCache: true, connectionReused: true, totalMs: 20 },
+      { id: 'r3', url: '[REDACTED]', status: null, protocol: null, incomplete: true, downloadMs: null },
+    ]);
+    const har = await store.har(networkId);
+    expect(har).toMatchObject({ entries: 1, excluded: 2 });
+    expect(basename(har.file)).toBe('pagina-20261220-000000.har');
+    const json = await readFile(har.file, 'utf8');
+    expect(JSON.parse(json).log.entries).toMatchObject([{
+      request: { url: '[REDACTED]', headers: [], cookies: [], queryString: [] },
+      response: { status: 301, headers: [], cookies: [] },
+      time: 28, _elapsedMs: 30, _redirectHop: 0,
+      timings: { blocked: 2, dns: 2, connect: 10, ssl: 6, send: 1, wait: 7, receive: 6 },
+    }]);
+    expect(JSON.stringify([result, added, waterfall, json])).not.toContain('MARK');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 it('observes only same-origin numeric limits for batches without reading bodies or retaining headers', async () => {
@@ -190,6 +257,17 @@ it('bounds the number of simultaneous collect body reads', async () => {
   const reads = sendCommand.mock.calls.filter(([, method]) => method === 'Network.getResponseBody');
   await capture.stop();
   expect(reads.length).toBeLessThan(100);
+});
+
+it('tells a collection that a page of the list failed, even when the error page is plain text', async () => {
+  const { session, emit } = setUp({});
+  const stream = vi.fn();
+  const capture = await startNetworkCapture(session, { stream, allowUrl: () => true });
+  emit('Network.requestWillBeSent', { requestId: 'x', type: 'Fetch', request: { url: 'https://app.test/api', method: 'GET' } });
+  emit('Network.responseReceived', { requestId: 'x', response: { status: 500, mimeType: 'text/plain', headers: {} } });
+  emit('Network.loadingFinished', { requestId: 'x' });
+  await capture.stop();
+  expect(stream.mock.calls.map(([chunk]) => chunk.status)).toEqual([500]);
 });
 
 it('keeps every request of a full capture with response headers and bodies, but never cookies or request headers', async () => {

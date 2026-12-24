@@ -1,3 +1,4 @@
+import { isWeb } from './protocol.js';
 export const SECRET_KEYS = /token|secret|passw(?:or)?d|authorization|(?:j|asp)?session[_-]?id|phpsessid|(?:api|access|refresh|id|auth|private|client)[_-]?(?:key|token|secret|code)|pwd|contrase[ñn]a|credential|totp/;
 const SENSITIVE_PARAM = new RegExp('(?:^|[._-])(?:' + SECRET_KEYS.source
   + '|code|session|sid|auth|key|sig|signature|pass|jwt|bearer|ticket|otp|nonce|state|assertion|saml[._-]?response)(?=$|[._-])', 'i');
@@ -76,7 +77,7 @@ function redactNested(key: string, val: string, depth: number, red: string): str
   let d = val;
   for (let l = 0; l <= 2; l++) {
     const head = d.split('#', 1)[0]!, hash = d.slice(head.length), frag = redactFrag(hash), qi = head.indexOf('?'), q = head.slice(qi + 1);
-    const abs = /^https?:\/\//i.test(d) && redactAbs(d, depth, red);
+    const abs = isWeb(d) && redactAbs(d, depth, red);
     let safe: string;
     if (JWT.test(d)) safe = red;
     else if (abs) safe = abs;

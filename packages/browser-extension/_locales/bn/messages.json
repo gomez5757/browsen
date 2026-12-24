@@ -1,9 +1,9 @@
 {
   "permissionSite24h": {
-    "message": "এই সাইটে ২৪ ঘণ্টার জন্য অনুমতি দিন"
+    "message": "এই সাইটে ২৪ ঘণ্টার জন্য সবকিছুর অনুমতি দিন, পেমেন্টসহ"
   },
   "permissionSiteAlways": {
-    "message": "এই সাইটে সব সময় অনুমতি দিন"
+    "message": "এই সাইটে সব সময় সবকিছুর অনুমতি দিন, পেমেন্টসহ"
   },
   "permissionSites": {
     "message": "অনুমতিপ্রাপ্ত সাইট"
@@ -121,6 +121,15 @@
   "permissionAction_check": {
     "message": "চেকবক্স পরিবর্তন"
   },
+  "permissionAction_type": {
+    "message": "টাইপ"
+  },
+  "permissionAction_mouse": {
+    "message": "মাউস ব্যবহার"
+  },
+  "setShortcut": {
+    "message": "শর্টকাট ঠিক করুন"
+  },
   "permissionAction_press": {
     "message": "একটি কী প্রেস"
   },
@@ -129,6 +138,9 @@
   },
   "permissionAction_upload": {
     "message": "একটি ফাইল আপলোড"
+  },
+  "permissionAction_uploads": {
+    "message": "একাধিক ফাইল আপলোড"
   },
   "permissionAction_download": {
     "message": "ডাউনলোড"
@@ -194,7 +206,7 @@
     "message": "পরে"
   },
   "logUnavailable": {
-    "message": "লগ খোলা যায়নি।"
+    "message": "লগ খোলা যায়নি। Browsen মেনুতে সংযোগ দেখে রিফ্রেশ করুন।"
   },
   "languageTag": {
     "message": "bn"
@@ -202,14 +214,17 @@
   "cmdPanicStop": {
     "message": "এখনই থামান"
   },
+  "statusWaiting": {
+    "message": "এজেন্ট আপনার অপেক্ষায় আছে"
+  },
+  "statusOwn": {
+    "message": "এজেন্ট এই ট্যাব ব্যবহার করছে"
+  },
   "statusIdle": {
     "message": "এই ট্যাবে কোনো সেশন নেই"
   },
   "statusDisconnected": {
     "message": "Browsen-এর সংযোগ বিচ্ছিন্ন হয়েছে"
-  },
-  "shortcutUnassigned": {
-    "message": "কোনো শর্টকাট সেট করা নেই"
   },
   "statusUnavailable": {
     "message": "অবস্থা জানা যায়নি"
@@ -321,15 +336,158 @@
     "message": "সংরক্ষিত সেশন পুনরুদ্ধার করা"
   },
   "viewerAccessLabel": {
-    "message": "Live viewer"
+    "message": "লাইভ ভিউয়ার"
   },
   "viewerAccess_off": {
-    "message": "Off"
+    "message": "বন্ধ"
   },
   "viewerAccess_agent": {
-    "message": "Agent tabs only"
+    "message": "শুধু এজেন্টের ট্যাব"
   },
   "viewerAccess_all": {
-    "message": "All tabs"
+    "message": "সব ট্যাব"
+  },
+  "statusShared": {
+    "message": "এই ট্যাবটি এজেন্টের সঙ্গে শেয়ার করা আছে"
+  },
+  "statusActive": {
+    "message": "সংযুক্ত · পটভূমিতে কাজ করছে"
+  },
+  "shareTab": {
+    "message": "এজেন্টের সঙ্গে এই ট্যাব শেয়ার করুন"
+  },
+  "unshareTab": {
+    "message": "এই ট্যাব শেয়ার করা বন্ধ করুন"
+  },
+  "permissionNoAskWarning": {
+    "message": "সতর্কতা। এজেন্ট আপনাকে না জিজ্ঞেস করেই কাজ করতে পারে।"
+  },
+  "logFailed": {
+    "message": "সম্পন্ন হয়নি"
+  },
+  "logDenied": {
+    "message": "অনুমতি প্রত্যাখ্যাত"
+  },
+  "pairTitle": {
+    "message": "Pair this profile with Browsen"
+  },
+  "pairChallenge": {
+    "message": "Code from browsen setup"
+  },
+  "pairConfirm": {
+    "message": "Confirm and show local code"
+  },
+  "pairInvalid": {
+    "message": "That code is not valid. Copy the whole code shown in the terminal."
+  },
+  "updatePending": {
+    "message": "Browsen আপডেট হয়েছে। নতুন সংস্করণ ব্যবহার করতে এক্সটেনশন পৃষ্ঠায় এটি আবার লোড করুন।"
+  },
+  "logTimeout": {
+    "message": "সময় শেষ"
+  },
+  "logStopped": {
+    "message": "থামানো হয়েছে"
+  },
+  "logDialog": {
+    "message": "পৃষ্ঠায় একটি ডায়ালগ দেখাচ্ছিল"
+  },
+  "logNotFound": {
+    "message": "উপাদান পাওয়া যায়নি"
+  },
+  "logRange": {
+    "message": "শুধু শেষ ৯০ দিন রাখা হয়।"
+  },
+  "logMissed": {
+    "message": "করা হয়নি: নির্ধারিত সময়ে Browsen চালু ছিল না"
+  },
+  "logDisconnected": {
+    "message": "ব্রাউজার সংযুক্ত ছিল না"
+  },
+  "logTabCut": {
+    "message": "ব্রাউজার থেকে ট্যাবের নিয়ন্ত্রণ বন্ধ করা হয়েছে"
+  },
+  "logNotOwned": {
+    "message": "ট্যাবটি আর এজেন্টের ছিল না"
+  },
+  "permissionSiteUntil": {
+    "message": "$one$ পর্যন্ত",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "goToTab": {
+    "message": "ট্যাবে যান"
+  },
+  "permissionHelpRead": {
+    "message": "আপনি শেয়ার করা ট্যাব পড়ে। কিছু খোলে বা বদলায় না।"
+  },
+  "permissionHelpAll": {
+    "message": "পৃষ্ঠায় প্রতিটি পরিবর্তনের আগে জিজ্ঞাসা করে।"
+  },
+  "permissionHelpSites": {
+    "message": "অনুমতি দেওয়া সাইটে এটি শুধু স্থায়ীভাবে মুছে ফেলা ও অ্যাক্সেস বদলানোর আগে জিজ্ঞাসা করে।"
+  },
+  "permissionHelp": {
+    "message": "পাঠানো, পেমেন্ট, মুছে ফেলা বা প্রকাশের আগে জিজ্ঞাসা করে।"
+  },
+  "viewerHelp": {
+    "message": "অন্য অ্যাপ থেকে এজেন্টের ট্যাব দেখতে ও ব্যবহার করতে দেয়।"
+  },
+  "viewerHelpAll": {
+    "message": "অন্য অ্যাপ থেকে শুধু এজেন্টের নয়, আপনার সব ট্যাব দেখতে ও ব্যবহার করতে দেয়।"
+  },
+  "pairHelp": {
+    "message": "টার্মিনালে browsen setup যে কোড দেখায় তা পেস্ট করুন। এটি শুধু একবার করতে হয়।"
+  },
+  "disconnectedHelp": {
+    "message": "আপনার এজেন্ট অ্যাপ, যেমন Claude বা Codex, খুলুন এবং সেখান থেকে Browsen ব্যবহার করুন।"
+  },
+  "pairNext": {
+    "message": "টার্মিনালে ফিরে browsen setup কমান্ডটি আবার চালান এবং যোগ করুন: --resume --code"
+  },
+  "statusTaken": {
+    "message": "এজেন্ট এখন এই ট্যাবটি ব্যবহার করছে না। ফিরিয়ে দিতে এটি শেয়ার করুন।"
+  },
+  "logSearch": {
+    "message": "সাইট বা কাজ দিয়ে খুঁজুন"
+  },
+  "logOlder": {
+    "message": "আগেরগুলো দেখুন"
+  },
+  "logFilterAll": {
+    "message": "সব"
+  },
+  "logFilterDelicate": {
+    "message": "সংবেদনশীল"
+  },
+  "logFilterFailed": {
+    "message": "ব্যর্থ"
+  },
+  "logNoMatch": {
+    "message": "এই অনুসন্ধানে কিছু মেলেনি।"
+  },
+  "logByYou": {
+    "message": "আপনি অনুমতি দিয়েছেন"
+  },
+  "logBySite": {
+    "message": "সাইটের অনুমতিতে"
+  },
+  "logByLevel": {
+    "message": "আপনার স্তর অনুযায়ী না জিজ্ঞেস করে"
+  },
+  "logBySchedule": {
+    "message": "আপনার অনুমোদিত নির্ধারিত কাজ"
+  },
+  "moreSettings": {
+    "message": "আরও সেটিংস"
+  },
+  "copy": {
+    "message": "কপি করুন"
+  },
+  "copied": {
+    "message": "কপি হয়েছে।"
   }
 }

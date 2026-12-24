@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { copyFile, cp, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { copyFile, cp, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,7 +23,9 @@ const bundle = await rolldown({
     'log/log': './src/log/log.ts',
   },
   platform: 'browser',
-  treeshake: { moduleSideEffects: false },
+  treeshake: { moduleSideEffects: false, propertyReadSideEffects: false, unknownGlobalSideEffects: false },
+  // Repeating every constant where it is used costs half a kilobyte of the worker budget.
+  optimization: { inlineConst: false },
   tsconfig: resolve(root, 'tsconfig.build.json'),
 });
 try {
@@ -33,7 +36,6 @@ try {
   await rm(output, { recursive: true, force: true });
   await bundle.write({ dir: output, format: 'esm', comments: false, minify: { compress: true, mangle: { toplevel: true } } });
   await mkdir(resolve(output, 'popup'), { recursive: true });
-  await copyFile(resolve(root, 'manifest.chrome.json'), resolve(output, 'manifest.json'));
   await copyFile(resolve(root, 'src/mv3/handover-card.css'), resolve(output, 'mv3/handover-card.css'));
   await cp(resolve(root, '_locales'), resolve(output, '_locales'), { recursive: true });
   for (const asset of ['popup.html', 'popup.css']) {
@@ -57,5 +59,26 @@ try {
 // worker reads with chrome.runtime.getURL when a tool needs one (see src/mv3/page-scripts.ts).
 await mkdir(resolve(output, 'page'), { recursive: true });
 await writeFile(resolve(output, 'page/scripts.json'), JSON.stringify(await buildPageScripts(root)));
+// The functions that run through chrome.scripting, in every frame, as one file it can inject (see src/mv3/foreign-frames.ts).
+const frames = Object.entries(await buildPageScripts(root, './src/page/frames.ts')).map(([name, source]) => `${name}:${source}`);
+await writeFile(resolve(output, 'page/frames.js'), `globalThis.__browsenFrames={${frames.join(',')}};\n`);
 await writeFile(resolve(output, 'mv3/permissions-rules.json'), JSON.stringify(await buildPermissionRulesJson(root)));
+// Chrome keeps running the stored worker of a loaded folder, even after a restart, until both the version and the worker's
+// address change (tried in Chrome on 2026-12-23: either one alone is not enough). So both follow the content: a fourth
+// version number and a one-line loader. version_name shows the plain version.
+const hash = createHash('sha256');
+for (const file of (await readdir(output, { recursive: true, withFileTypes: true })).filter(entry => entry.isFile())
+  .map(entry => resolve(entry.parentPath, entry.name)).sort()) {
+  const data = await readFile(file);
+  hash.update(file.endsWith('.png') ? data : data.toString('utf8').replaceAll('\r\n', '\n'));
+}
+hash.update(await readFile(resolve(root, 'manifest.chrome.json')));
+const digest = hash.digest();
+const loader = `mv3/service-worker-${digest.toString('hex', 0, 4)}.js`;
+await writeFile(resolve(output, loader), "import './service-worker.js';\n");
+const { manifest_version, name, version, ...manifest } = JSON.parse(await readFile(resolve(root, 'manifest.chrome.json'), 'utf8'));
+await writeFile(resolve(output, 'manifest.json'), `${JSON.stringify({
+  manifest_version, name, version: `${version}.${digest.readUInt16BE() || 1}`, version_name: version, ...manifest,
+  background: { ...manifest.background, service_worker: loader },
+}, null, 2)}\n`);
 console.log(`Built ${output}`);

@@ -13,6 +13,7 @@ export interface TabAuthorizationTarget {
 }
 
 export interface LiveExecContext {
+  ownerId?: string;
   /** Tabs whose debugger attachment belongs to someone else, so it is reused and never detached. Tests only. */
   attachedTabs?: Set<number>;
   /** Aborted by the panic stop or when the daemon gives up on the request. */
@@ -20,14 +21,14 @@ export interface LiveExecContext {
   /** Epoch ms after which no new work may start: the daemon has already answered by then. */
   deadline?: number;
   /** Optional tab-access gate supplied by the service worker (owned agent tabs or active verified Grant). */
-  authorizeTab?: (tabId: number, access: 'read' | 'write', target?: TabAuthorizationTarget) => Promise<void>;
-  trackTab?: (tabId: number) => void;
+  auth?: (tabId: number, access: 'read' | 'write', target?: TabAuthorizationTarget) => Promise<void>;
+  onTab?: (tabId: number, on?: boolean) => void;
   sendPdf?: (step: number, pdf: PdfPayload) => boolean;
   sendCollect?: (chunk: CollectChunk) => boolean;
-  checkSite?: (url: string) => void;
-  guardNewTabs?: boolean;
+  okSite?: (url: string) => void;
+  noNew?: boolean;
   /** Optional filter for tabs.list / tab lookup supplied by the service worker. */
-  filterAllowedTabs?: (tabs: chrome.tabs.Tab[]) => Promise<chrome.tabs.Tab[]>;
+  onlyMine?: (tabs: chrome.tabs.Tab[]) => Promise<chrome.tabs.Tab[]>;
 }
 
 export interface FrameSession {
@@ -37,34 +38,38 @@ export interface FrameSession {
 }
 
 export interface TabSession {
+  ownerId?: string | undefined;
   tabId: number;
   root: Target;
   attachedExternally?: boolean;
   /** Out-of-process iframes (other sites), keyed by targetId. */
   children: Map<string, FrameSession>;
-  target(frameKey: string): Target;
+  target(fk: string): Target;
   /** Throws when the request was cancelled or its time is up. */
   check(): void;
   /** Milliseconds left before the deadline (Infinity without one). */
-  remaining(): number;
+  left(): number;
   signal?: AbortSignal;
   /** Network requests in flight with their start time (only counted after trackNetwork). */
-  inflight: Map<string, number>;
-  networkTracked: boolean;
+  reqs: Map<string, number>;
+  netOn: boolean;
   /** True while the main frame is loading a new document (only after trackLoading). */
   loading: boolean;
-  dialogPolicy?: { action: 'accept' | 'dismiss'; promptText?: string };
-  lastDialog?: { type: string; message: string; handled: 'accept' | 'dismiss' };
-  unexpectedDialog?: { type: string; message: string };
+  onDlg?: { action: 'accept' | 'dismiss'; promptText?: string; refuse?: (message: string) => boolean };
+  keepsDraft?: boolean;
+  dlg?: { type: string; message: string; handled: 'accept' | 'dismiss' };
+  /** Chrome is putting this tab in front only to ask whether to leave the page. */
+  leaving?: boolean;
+  popup?: { type: string; message: string; refused?: true; away?: true };
   /** Data of an HTML5 drag that Chrome handed over while drags are intercepted. */
   dragData?: unknown;
   /** Mouse buttons held by a do:"mouse" down step, released when the run ends. */
   heldButtons?: number;
-  onUnexpectedDialog?: () => void;
-  dialogsTracked?: boolean;
+  onPopup?: () => void;
+  dlgOn?: boolean;
   pageTracked?: boolean;
-  pendingDialog?: Promise<void>;
-  navSeq?: number;
+  pend?: Promise<void>;
+  navs?: number;
   lastLoaderId?: string;
 }
 
@@ -100,7 +105,7 @@ export const DOM_DESC = 'DOM.describeNode', DOM_BOX = 'DOM.getBoxModel', DOM_QUA
 export const PG_ADD_DOC = 'Page.addScriptToEvaluateOnNewDocument', PG_REM_DOC = 'Page.removeScriptToEvaluateOnNewDocument', PG_DLG = 'Page.handleJavaScriptDialog', PG_LIFE = 'Page.setWebLifecycleState', PG_NAV = 'Page.getNavigationHistory', PG_SHOT = 'Page.captureScreenshot';
 export const INP_MOUSE = 'Input.dispatchMouseEvent', INP_KEY = 'Input.dispatchKeyEvent', INP_TXT = 'Input.insertText';
 export const EM_SET_DEV = 'Emulation.setDeviceMetricsOverride', EM_CLR_DEV = 'Emulation.clearDeviceMetricsOverride';
-export const E_DEADLINE = 'RUN_DEADLINE', E_CANCEL = 'CANCELLED', E_ORIGIN = 'ORIGIN_CHANGED', E_HAND = 'HANDOVER_IN_PROGRESS', E_NOMATCH = 'FIND_NO_MATCH', E_DENIED = 'ACTION_NOT_ALLOWED';
+export const E_DEADLINE = 'RUN_DEADLINE', E_AUTH = 'TAB_NOT_AUTHORIZED', E_CHG = 'APPROVAL_TARGET_CHANGED', E_UNSUP = 'UNSUPPORTED_CAPABILITY', E_EVAL = 'EVALUATE_FAILED', E_CANCEL = 'CANCELLED', E_ORIGIN = 'ORIGIN_CHANGED', E_HAND = 'HANDOVER_IN_PROGRESS', E_NOMATCH = 'FIND_NO_MATCH', E_STALE = 'STALE_REF', E_NAV = 'NAVIGATION_FAILED', BLANK = 'about:blank', E_SITE = 'SITE_BLOCKED:', DONE = 'complete', E_CLOSED = 'TAB_CLOSED', E_FOCUS = 'FOCUS_CHANGED', E_DENIED = 'ACTION_NOT_ALLOWED';
 export const nop = (): undefined => undefined;
 export const quiet = <T>(p?: Promise<T>): Promise<T | undefined> => p ? p.catch(nop) : res(undefined);
 export const isStr = (v: unknown): v is string => typeof v === 'string';
@@ -108,6 +113,9 @@ export const nonEmpty = (v: unknown): v is string => isStr(v) && !!v;
 export const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
 export const isNum = (v: unknown): v is number => typeof v === 'number';
 export const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v);
+export const errMsg = (e: unknown) => e instanceof Error ? e.message : '';
+export const normSp = (s: string) => s.replace(/\s+/g, ' ').trim();
+export const fold = (s: string) => s.normalize('NFD').replace(/[\p{M}\p{Cf}]/gu, '').toLowerCase();
 export const errStr = (e: unknown) => e instanceof Error ? e.message : String(e);
 export const isErr = (e: unknown, msg: string) => e instanceof Error && e.message === msg;
 export const ch = () => globalThis.chrome;
@@ -174,16 +182,24 @@ export function send<T = unknown>(target: Target, method: string, params?: Recor
 }
 export const sendQ = (t: Target, m: string, p?: Record<string, unknown>) => quiet(send(t, m, p));
 export const sendNode = <T = unknown>(t: Target, m: string, backendNodeId: number, extra?: Record<string, unknown>) => send<T>(t, m, { backendNodeId, ...extra });
+export const unsupported = (e: unknown) => /-32601|wasn't found|method not found|unsupported|not supported/i.test(String(e));
 export const setFocus = (tabId: number, enabled: boolean) => sendQ({ tabId }, 'Emulation.setFocusEmulationEnabled', { enabled });
 export const layoutMetrics = <T = unknown>(t: Target) => send<T>(t, 'Page.getLayoutMetrics');
 
 type Frame = { id: string; url: string; parentId?: string; urlFragment?: string; securityOrigin?: string; loaderId?: string };
 export type FrameTree = { frame: Frame; childFrames?: FrameTree[] };
-type FrameTarget = { frame: Frame; target: Target; frameKey: string };
+type FrameTarget = { frame: Frame; target: Target; fk: string };
 type TargetTree = { t: FrameTree; g: Target; k: string };
 
+let siteBlocked: (url: string) => unknown = nop;
+export const gateFrames = (blocked: typeof siteBlocked) => { siteBlocked = blocked; };
+/** A site the user blocked stays out of reach inside another page too: its frames are neither read nor found. */
 export async function frameTree(target: Target): Promise<FrameTree> {
-  return (await send<{ frameTree: FrameTree }>(target, 'Page.getFrameTree')).frameTree;
+  const open = (t: FrameTree): FrameTree => ({ ...t, ...(t.childFrames && { childFrames: t.childFrames.filter(c => !siteBlocked(c.frame.url)).map(open) }) });
+  const { frameTree: tree } = await send<{ frameTree: FrameTree }>(target, 'Page.getFrameTree');
+  const blocked = siteBlocked(tree.frame.url);
+  if (blocked) fail(E_SITE + blocked);
+  return open(tree);
 }
 
 export async function isolatedWorld(target: Target, frameId: string, worldName = 'browsen-read'): Promise<number> {
@@ -196,7 +212,10 @@ export function pageFunction(fn: ((...args: never[]) => unknown) | string, ...he
 
 export async function dataEval<T>(target: Target, params: Record<string, unknown>): Promise<T> {
   const res = await send<RuntimeResult<T>>(target, RT_EVAL, { ...params, returnByValue: true });
-  if (res?.exceptionDetails) fail(res.exceptionDetails.text ?? 'EVALUATE_FAILED');
+  if (res?.exceptionDetails) {
+    const { exception, text } = res.exceptionDetails;
+    fail(`${exception?.description ?? exception?.value ?? text ?? E_EVAL}`.split('\n')[0]!.slice(0, 200));
+  }
   return res?.result?.value as T;
 }
 
@@ -208,7 +227,7 @@ export function clampNumber(value: number, lo: number, hi: number): number {
   return min(hi, max(lo, value));
 }
 
-type RuntimeResult<T> = { result?: { value?: T }; exceptionDetails?: { text?: string } };
+type RuntimeResult<T> = { result?: { value?: T }; exceptionDetails?: { text?: string; exception?: { description?: string; value?: string } } };
 type RuntimeArgument = { value: unknown } | { objectId: string };
 
 export function callPage<T>(
@@ -230,7 +249,8 @@ export async function domObject(target: Target, backendNodeId: number, execution
 export const releaseObject = (target: Target, objectId: string): Promise<void> => sendQ(target, 'Runtime.releaseObject', { objectId }).then(nop);
 export const releaseGroup = (target: Target, objectGroup: string) => sendQ(target, 'Runtime.releaseObjectGroup', { objectGroup });
 export async function bindWorld(root: Target, worldName: string, name: string, source: string, before?: () => Promise<unknown>): Promise<string> {
-  await send(root, 'Runtime.enable');
+  // Without the page domain, new documents never get the script.
+  await all([send(root, 'Runtime.enable'), send(root, PG_EN)]);
   await send(root, 'Runtime.addBinding', { name, executionContextName: worldName });
   await before?.();
   return (await send<{ identifier: string }>(root, PG_ADD_DOC, { source, worldName, runImmediately: true })).identifier;
@@ -240,10 +260,10 @@ export const unbindWorld = (root: Target, name: string, id?: string) =>
 
 export async function interruptible<T>(
   signal: AbortSignal | undefined, run: () => Promise<T>,
-  deadline?: Pick<TabSession, 'remaining'> & { stop(): void },
+  deadline?: Pick<TabSession, 'left'> & { stop(): void },
 ): Promise<T> {
   if (!signal && !deadline) return run();
-  return bounded(run(), { signal, deadline: deadline ? now() + deadline.remaining() : undefined, onStop: deadline?.stop }, !!deadline);
+  return bounded(run(), { signal, deadline: deadline ? now() + deadline.left() : undefined, onStop: deadline?.stop }, !!deadline);
 }
 
 export async function listTabFrames(
@@ -254,19 +274,19 @@ export async function listTabFrames(
   const tree = root ?? await (grouped ? quiet(frameTree(tab.root)) : frameTree(tab.root));
   const frames: FrameTarget[] = [], seen = st<string>(), targets = mp<string, TargetTree>(), byParent = mp<string, TargetTree[]>();
 
-  function visit(tree: FrameTree, target: Target, frameKey: string, snapshotRoot = false): void {
+  function visit(tree: FrameTree, target: Target, fk: string, snapshotRoot = false): void {
     if (frames.length >= limit) return;
     const remote = targets.get(tree.frame.id);
-    if (remote) ({ t: tree, g: target, k: frameKey } = remote);
+    if (remote) ({ t: tree, g: target, k: fk } = remote);
     const { frame, childFrames } = tree;
-    if (!snapshotRoot && frame.id !== frameKey && tab.children.has(frame.id) && (grouped || (root && !remote))) {
+    if (!snapshotRoot && frame.id !== fk && tab.children.has(frame.id) && (grouped || (root && !remote))) {
       if (snapshot) return;
     } else {
       if (seen.has(frame.id)) return;
       seen.add(frame.id);
-      frames.push({ frame, target, frameKey });
+      frames.push({ frame, target, fk });
     }
-    for (const child of childFrames ?? []) visit(child, target, frameKey);
+    for (const child of childFrames ?? []) visit(child, target, fk);
     for (const child of byParent.get(frame.id) ?? []) visit(child.t, child.g, child.k);
   }
 
@@ -411,21 +431,29 @@ function listen(): void {
     const session = sessionsByTab.get(tabId);
     if (session) {
       const key = `${source.sessionId ?? ''}:${p.requestId ?? ''}`;
-      if (method === NET_REQ && p.type !== 'WebSocket' && p.type !== 'EventSource') session.inflight.set(key, now());
-      else if (method === NET_FIN || method === NET_FAIL) session.inflight.delete(key);
+      if (method === NET_REQ && p.type !== 'WebSocket' && p.type !== 'EventSource') session.reqs.set(key, now());
+      else if (method === NET_FIN || method === NET_FAIL) session.reqs.delete(key);
       else if (method === 'Input.dragIntercepted') session.dragData = (params as { data?: unknown }).data;
-      else if (method === 'Page.javascriptDialogOpening' && session.dialogsTracked) {
+      else if (method === 'Page.javascriptDialogOpening' && session.dlgOn) {
         const target = source.sessionId ? { tabId, sessionId: source.sessionId } : session.root;
-        const policy = session.dialogPolicy, dialog = { type: String(p.type ?? 'alert'), message: String(p.message ?? '') };
+        const dialog = { type: String(p.type ?? 'alert'), message: String(p.message ?? '') }, unload = dialog.type === 'beforeunload';
+        // What the user typed in a tab they shared is not the agent's to drop, whatever the step that leaves.
+        const policy = unload && session.keepsDraft && session.onDlg?.action === 'accept' ? undefined : session.onDlg;
+        if (unload) session.leaving = true;
+        const refused = policy?.action === 'accept' && !!policy.refuse?.(dialog.message);
         const handling = sendQ(target, PG_DLG, {
-          accept: policy?.action === 'accept', ...(policy?.promptText !== undefined && { promptText: policy.promptText }),
-        }).then(nop);
-        const prev = session.pendingDialog;
+          accept: policy?.action === 'accept' && !refused, ...(policy?.promptText !== undefined && { promptText: policy.promptText }),
+        }).then(async () => {
+          if (!session.leaving) return;
+          await sleep(200);
+          session.leaving = false;
+        });
+        const prev = session.pend;
         const tracked = (prev ? all([prev, handling]).then(nop) : handling)
-          .finally(() => { if (session.pendingDialog === tracked) delete session.pendingDialog; });
-        session.pendingDialog = tracked;
-        if (policy) session.lastDialog = { ...dialog, handled: policy.action };
-        else { session.unexpectedDialog = dialog; session.onUnexpectedDialog?.(); }
+          .finally(() => { if (session.pend === tracked) delete session.pend; });
+        session.pend = tracked;
+        if (policy && !refused) session.dlg = { ...dialog, handled: policy.action };
+        else { session.popup = { ...dialog, ...(refused && { refused }) }; session.onPopup?.(); }
       } else if (!source.sessionId) {
         const mainFrame = mainFrames.get(tabId), frameId = p.frame?.id ?? p.frameId, pm = method.startsWith('Page.') ? method.slice(5) : '';
         if (mainFrame && (frameId === mainFrame || (pm === 'loadEventFired' && frameId === undefined))) {
@@ -434,7 +462,7 @@ function listen(): void {
           else if (started || isNav || pm === 'loadEventFired' || pm === 'navigatedWithinDocument') {
             if (started) session.loading = true;
             else if (!isNav || p.type === 'BackForwardCacheRestore') session.loading = false;
-            session.navSeq = (session.navSeq ?? 0) + 1;
+            session.navs = (session.navs ?? 0) + 1;
             const loaderId = p.frame?.loaderId ?? p.loaderId;
             if (loaderId) session.lastLoaderId = loaderId;
           }
@@ -447,24 +475,26 @@ function listen(): void {
       sessions.set(p.targetInfo.targetId, { sessionId: p.sessionId, targetId: p.targetInfo.targetId, url: p.targetInfo.url ?? '' });
       const target = { tabId, sessionId: p.sessionId };
       track(tabId, autoAttach(target));
-      if (session?.networkTracked) track(tabId, send(target, NET_EN));
-      if (session?.dialogsTracked) track(tabId, enablePage(session, target));
+      if (session?.netOn) track(tabId, send(target, NET_EN));
+      if (session?.dlgOn) track(tabId, enablePage(session, target));
     } else if (method === 'Target.detachedFromTarget' && p.sessionId) {
       for (const [k, v] of sessions) if (v.sessionId === p.sessionId) sessions.delete(k);
       const prefix = p.sessionId + ':';
-      for (const k of session?.inflight.keys() ?? []) if (k.startsWith(prefix)) session?.inflight.delete(k);
+      for (const k of session?.reqs.keys() ?? []) if (k.startsWith(prefix)) session?.reqs.delete(k);
     }
   });
-  cDbg().onDetach.addListener(({ tabId }) => {
-    if (tabId !== undefined) {
-      heldTabs.delete(tabId); childSessions.delete(tabId); tempAttached.delete(tabId); tempDetaching.delete(tabId);
-      clearLinger(tabId); glowForget(tabId);
-    }
+  cDbg().onDetach.addListener(({ tabId = -1 }) => {
+    heldTabs.delete(tabId); childSessions.delete(tabId); tempAttached.delete(tabId); tempDetaching.delete(tabId);
+    clearLinger(tabId); glowForget(tabId);
+    // Found by the tester on 2026-12-24: after Cancel in Chrome's debugging bar, a wait went on for its 30 seconds.
+    const open = sessionsByTab.get(tabId);
+    if (open) open.check = () => fail('not attached');
   });
 }
 
 const mainFrames = mp<number, string>(), REQUEST_TTL_MS = 10_000, MAX_TAB_REQUESTS = 128, tabRequests = mp<number, Map<string, number>>();
 let requestsWatched = false;
+export const tabSession = (id: number) => sessionsByTab.get(id);
 let ownedTabChecker: ((tabId: number) => boolean) | undefined;
 export function setOwnedTabChecker(checker: (tabId: number) => boolean): void { ownedTabChecker = checker; }
 
@@ -510,14 +540,14 @@ export function tabRequestStarts(tabId: number): Iterable<number> | undefined {
 const allTargets = (s: TabSession) => [s.root, ...[...openTab(s).values()].map(c => ({ tabId: s.tabId, sessionId: c.sessionId }))];
 
 export async function trackNetwork(session: TabSession): Promise<void> {
-  if (session.networkTracked) return;
-  session.networkTracked = true;
+  if (session.netOn) return;
+  session.netOn = true;
   await all(allTargets(session).map(t => sendQ(t, NET_EN)));
 }
 
 export async function trackDialogs(session: TabSession): Promise<void> {
-  if (session.dialogsTracked) return;
-  session.dialogsTracked = true;
+  if (session.dlgOn) return;
+  session.dlgOn = true;
   await all(allTargets(session).map(t => enablePage(session, t)));
 }
 
@@ -531,10 +561,10 @@ export async function trackLoading(session: TabSession): Promise<string> {
 }
 
 export async function settleDialog(session: TabSession): Promise<void> {
-  const pending = session.pendingDialog;
+  const pending = session.pend;
   if (!pending) return;
   await quiet(bounded(pending, { deadline: now() + 1000 }));
-  if (session.pendingDialog === pending) delete session.pendingDialog;
+  if (session.pend === pending) delete session.pend;
 }
 
 async function settleAttach(tabId: number, pending: Set<Promise<unknown>>): Promise<void> {
@@ -556,7 +586,7 @@ export async function withTabLock<T>(tabId: number, ctx: Pick<LiveExecContext, '
 }
 const lockTab = <T>(tabId: number, work: () => Promise<T>) => withTabLock(tabId, {}, work);
 
-const heldTabs = st<number>(), viewerHeld = st<number>(), handedOver = st<number>();
+const heldTabs = st<number>(), viewerHeld = st<number>(), handedOver = mp<number, number>();
 export const isHandedOver = (tabId: number): boolean => handedOver.has(tabId);
 export const isViewerHeld = (tabId: number): boolean => viewerHeld.has(tabId);
 export function clearViewerHold(tabId: number): void { viewerHeld.delete(tabId); }
@@ -588,15 +618,18 @@ export async function releaseViewer(tabId: number): Promise<void> {
   });
 }
 
-export function setHandedOver(tabId: number, active: boolean): void {
-  if (active) handedOver.add(tabId); else handedOver.delete(tabId);
+/** A handover (1) and the viewer's control (2) can overlap: the tab goes back to the agent when both have ended. */
+export function setHandedOver(tabId: number, active: boolean, by = 1): void {
+  const rest = (handedOver.get(tabId) ?? 0) & ~by | (active ? by : 0);
+  if (rest) handedOver.set(tabId, rest); else handedOver.delete(tabId);
 }
 
 export async function holdTab(tabId: number): Promise<boolean> {
   listen();
   return lockTab(tabId, async () => {
     if (heldTabs.has(tabId)) fail('TAB_HELD');
-    const owns = await attachOrReuse(tabId);
+    // The viewer may close first and leave this hold as the only one, which must then let the tab go.
+    const owns = viewerHeld.has(tabId) || await attachOrReuse(tabId);
     heldTabs.add(tabId);
     return owns;
   });
@@ -612,17 +645,17 @@ export async function withTabSession<T>(
   tabId: number, ctx: LiveExecContext, run: (session: TabSession) => Promise<T>,
   options: { focus?: boolean; access?: 'read' | 'write'; target?: TabAuthorizationTarget } = {},
 ): Promise<T> {
-  ctx.trackTab?.(tabId);
   if (options.access === 'write' && handedOver.has(tabId)) fail(E_HAND);
   let started = false;
   const soon = (ms: number) => ({ signal: ctx.signal, deadline: min(ctx.deadline ?? Infinity, now() + ms) });
   const once = () => withTabLock(tabId, ctx, async () => {
     const focus = options.focus !== false, root: Target = { tabId };
-    if (ctx.authorizeTab) {
+    if (ctx.auth) {
       const { access = 'read', target } = options;
-      await bounded(target ? ctx.authorizeTab(tabId, access, target) : ctx.authorizeTab(tabId, access), ctx);
+      await bounded(target ? ctx.auth(tabId, access, target) : ctx.auth(tabId, access), ctx);
       checkContext(ctx);
     }
+    ctx.onTab?.(tabId);
     listen();
     const alreadyAttached = ctx.attachedTabs?.has(tabId) || heldTabs.has(tabId) || viewerHeld.has(tabId);
     const setupCtx = soon(SESSION_SETUP_MS);
@@ -633,20 +666,24 @@ export async function withTabSession<T>(
     const children = mp<string, FrameSession>();
     childSessions.set(tabId, children);
     const session: TabSession = {
-      tabId, root, attachedExternally: alreadyAttached, children,
-      target(frameKey) {
-        if (!frameKey) return root;
-        const child = children.get(frameKey);
+      tabId, root, attachedExternally: alreadyAttached, children, ownerId: ctx.ownerId,
+      target(fk) {
+        if (!fk) return root;
+        const child = children.get(fk);
         return child ? { tabId, sessionId: child.sessionId } : fail('FRAME_GONE');
       },
       check: () => checkContext(ctx),
-      remaining: () => ctx.deadline === undefined ? Infinity : max(0, ctx.deadline - now()),
+      left: () => ctx.deadline === undefined ? Infinity : max(0, ctx.deadline - now()),
       ...(ctx.signal && { signal: ctx.signal }),
-      inflight: mp(), networkTracked: false, loading: false,
+      reqs: mp(), netOn: false, loading: false,
     };
     sessionsByTab.set(tabId, session);
+    let beat: ReturnType<typeof setInterval> | undefined;
     try {
-      const setup = [sendQ(root, PG_LIFE, { state: 'active' }), quiet(autoAttach(root))];
+      const wake = () => sendQ(root, PG_LIFE, { state: 'active' });
+      const setup = [wake(), quiet(autoAttach(root))];
+      // Found by the tester on 2026-12-24: Chrome froze the tab after two seconds, and a purchase reported as timed out ran later.
+      if (!focus) beat = setInterval(wake, 900);
       if (focus) setup.push(setFocus(tabId, true));
       await bounded(all(setup), setupCtx);
       const pending = pendingAttach.get(tabId);
@@ -656,6 +693,7 @@ export async function withTabSession<T>(
       if (options.access === 'write') glowStart(tabId);
       return await bounded(run(session), ctx);
     } finally {
+      clearInterval(beat);
       if (options.access === 'write') glowEnd(tabId);
       const cleanCtx = soon(1000);
       await quiet(bounded(settleDialog(session), cleanCtx));
@@ -666,8 +704,9 @@ export async function withTabSession<T>(
       const keep = alreadyAttached || viewerActive || (lingerMs > 0 && tempAttached.has(tabId) && !tempDetaching.has(tabId));
       if (keep) {
         const cleanup = [quiet(autoAttach(root, false))];
-        if (focus && !viewerActive) cleanup.push(setFocus(tabId, false));
-        if (session.networkTracked) cleanup.push(sendQ(root, 'Network.disable'));
+        // While the debugger lingers the page stays awake: Chrome freezes the tabs of a collapsed group two seconds after losing focus emulation.
+        if (focus && alreadyAttached && !viewerActive) cleanup.push(setFocus(tabId, false));
+        if (session.netOn) cleanup.push(sendQ(root, 'Network.disable'));
         if (session.pageTracked && !viewerActive) cleanup.push(sendQ(root, 'Page.disable'));
         await quiet(bounded(all(cleanup), cleanCtx));
         if (!viewerActive && !alreadyAttached) linger(tabId);
@@ -694,7 +733,7 @@ export async function withTabSession<T>(
 }
 
 export function debuggerLost(error: unknown): boolean {
-  return /different extension|Detached while handling|Debugger is not attached/.test(error instanceof Error ? error.message : '');
+  return /different extension|Detached while|not attached/.test(errMsg(error));
 }
 
 export async function foreignExtension(tabId: number): Promise<string | undefined> {
@@ -710,14 +749,7 @@ export async function foreignExtension(tabId: number): Promise<string | undefine
 }
 
 export async function evaluate(target: Target, expression: string, contextId?: number): Promise<unknown> {
-  const res = await send<{ result?: { value?: unknown }; exceptionDetails?: { text?: string; exception?: { description?: string } } }>(
-    target, RT_EVAL, { expression, returnByValue: true, awaitPromise: true, ...(contextId && { contextId }) },
-  );
-  if (res?.exceptionDetails) {
-    const { exception, text } = res.exceptionDetails;
-    fail((exception?.description ?? text ?? 'EVALUATE_FAILED').split('\n')[0]!.slice(0, 200));
-  }
-  return res?.result?.value;
+  return dataEval(target, { expression, awaitPromise: true, ...(contextId && { contextId }) });
 }
 
 /** Evaluates in an isolated world of the main frame: page scripts cannot see or tamper with it. */

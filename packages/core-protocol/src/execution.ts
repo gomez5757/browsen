@@ -1,11 +1,26 @@
 import { z } from 'zod';
-import { ActionSchema, DocumentTargetSchema, actionMatchesDocument } from './authority.js';
+import { ActionSchema, DocumentTargetSchema, ModeEpochSchema, actionMatchesDocument } from './authority.js';
 import type { ActionRequest } from './authority.js';
-import { IdSchema } from './common.js';
+import { IdSchema, TimestampSchema, ownObject } from './common.js';
 import { BrowsenErrorSchema } from './events.js';
 import type { SequencedEvent } from './events.js';
 import type { CapabilitySet } from './handshake.js';
 import { SnapshotNodeSchema } from './snapshot.js';
+
+export const ReceiptStateSchema = z.enum([
+  'prepared', 'approved', 'ready', 'dispatched', 'verified', 'effect_unknown', 'cancelled', 'failed',
+]);
+export type ReceiptState = z.infer<typeof ReceiptStateSchema>;
+export const ActionReceiptSchema = ownObject(z.strictObject({
+  sessionId: IdSchema, jobId: IdSchema, branchKey: IdSchema.optional(), actionId: IdSchema,
+  payloadHash: IdSchema, modeEpoch: ModeEpochSchema, state: ReceiptStateSchema,
+  verified: z.boolean(), reason: z.string().min(1).max(1024).optional(),
+  createdAt: TimestampSchema, updatedAt: TimestampSchema,
+}).refine(r => r.verified === (r.state === 'verified'), 'Inconsistent verification state')
+  .refine(r => Date.parse(r.updatedAt) >= Date.parse(r.createdAt), 'Receipt predates creation'));
+export type ActionReceipt = z.infer<typeof ActionReceiptSchema>;
+export const JobReceiptSchema = ActionReceiptSchema;
+export type JobReceipt = z.infer<typeof JobReceiptSchema>;
 
 export const CommandEnvelopeSchema = z.strictObject({
   requestId: IdSchema,

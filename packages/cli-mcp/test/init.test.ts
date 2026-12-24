@@ -181,3 +181,10 @@ it.each([
   expect(await readFile(file, 'utf8')).toBe(original);
   expect(await readdir(dir)).toEqual(['mcp.jsonc']);
 });
+
+// Found by the tester on 2026-12-23: the guide says to open a page next, and what init wrote could only read.
+it('writes the mode that can open pages when asked for it', async () => {
+  const { configuration } = await import('../src/init.js');
+  expect(configuration('cursor', true).entry).toMatchObject({ args: [expect.any(String), 'mcp', '--mode', 'interactive'] });
+  expect(configuration('cursor').entry).toMatchObject({ args: [expect.any(String), 'mcp'] });
+});

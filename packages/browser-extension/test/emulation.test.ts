@@ -8,8 +8,8 @@ function setUp() {
     method === 'Runtime.evaluate' ? { result: { value: [1280, 720] } } : {});
   vi.stubGlobal('chrome', { debugger: { sendCommand, onEvent: { addListener: vi.fn(), removeListener: vi.fn() } } });
   const session: TabSession = {
-    tabId: 3, root, children: new Map(), target: () => root, inflight: new Map(), networkTracked: false, loading: false,
-    check() {}, remaining: () => Infinity,
+    tabId: 3, root, children: new Map(), target: () => root, reqs: new Map(), netOn: false, loading: false,
+    check() {}, left: () => Infinity,
   };
   const methods = () => sendCommand.mock.calls.map(([, method, params]) => [method, params]);
   return { session, methods };

@@ -16,7 +16,7 @@ export async function showHandoverCard(
   tabId: number, text: CardText, onAction: (action: 'done' | 'cancel' | SiteChoice) => void,
   point?: { backendNodeId: number }, inRun = false,
 ): Promise<CardHandle> {
-  const [css, script, owns] = await all([loadCss(), pageScript(9), !inRun && holdTab(tabId)]);
+  const [css, script, owns] = await all([loadCss(), pageScript('cardScript'), !inRun && holdTab(tabId)]);
   const root = { tabId }, token = uuid().replace(/-/g, ''), binding = `__browsenHandover${token}`;
   const onEvent = (src: chrome.debugger.DebuggerSession, m: string, params?: object) => {
     if (src.tabId !== tabId || src.sessionId || m !== 'Runtime.bindingCalled') return;
@@ -30,7 +30,7 @@ export async function showHandoverCard(
   onDebugger(onEvent);
   let scriptId: string | undefined;
   try {
-    scriptId = await bindWorld(root, WORLD, binding, pageCall(script, 9, binding, token, text, css, 500) + ';', point ? async () => {
+    scriptId = await bindWorld(root, WORLD, binding, pageCall(script, binding, token, text, css, 500) + ';', point ? async () => {
       const oid = await quiet(domObject(root, point.backendNodeId));
       if (oid) await sendQ(root, RT_CALL, { objectId: oid, arguments: [{ value: MARK }, { value: token }], functionDeclaration: 'function(n,t){this.setAttribute(n,t)}' });
     } : undefined);

@@ -1,4 +1,4 @@
-import { all, assign, callPage, ch, debuggerLost, DOM_DESC, E_NOMATCH, errStr as errText, fail, frameTree as readFrameTree, fromEntries, getTab, isArr, isNum, isStr, isolatedWorld, jStr, max, min, mp, pageCall, pageFunction, quiet, releaseGroup, releaseObject, res, RT_EVAL, RT_PROPS, send, st, type FrameTree, type TabSession } from './cdp-session.js';
+import { BLANK, E_STALE, evaluate, fold, normSp, all, assign, callPage, ch, debuggerLost, DOM_DESC, E_NOMATCH, errStr as errText, fail, frameTree as readFrameTree, fromEntries, getTab, isArr, isNum, isStr, isolatedWorld, jStr, max, min, mp, pageCall, pageFunction, quiet, releaseGroup, releaseObject, res, RT_EVAL, RT_PROPS, send, sendQ, st, type FrameTree, type TabSession } from './cdp-session.js';
 import { pageScript } from './page-scripts.js';
 import { INVISIBLE_TEXT, isSecretName, isSensitiveValue, mayBeSensitive, REDACTED, redactSensitiveText } from './redact-sensitive.js';
 import { redactUrl } from './urls.js';
@@ -8,12 +8,12 @@ interface AXNode {
   nodeId: string; parentId?: string; ignored?: boolean; role?: AXValue; name?: AXValue; value?: AXValue;
   properties?: { name: string; value?: AXValue }[]; childIds?: string[]; backendDOMNodeId?: number;
 }
-export interface ElementRef { frameKey: string; frameId?: string; loaderId?: string | undefined; backendNodeId: number }
+export interface ElementRef { fk: string; frameId?: string; loaderId?: string | undefined; backendNodeId: number }
 export interface FrameStat { url: string; nodes: number; lines: number; error?: string }
-export interface FindQuery { role?: string; name: string; exact?: boolean; nth?: number; within?: { link: string }; unique?: (find: FindQuery) => void }
+export interface FindQuery { role?: string; name: string; exact?: boolean; nth?: number; within?: { link: string }; field?: boolean; unique?: (find: FindQuery) => void }
 export interface PageTree {
   url: string; title: string; frames: number; text: string; truncated: boolean; frameStats?: FrameStat[]; hint?: string;
-  hasLargeCanvas?: boolean; diff?: boolean; unchanged?: boolean; unchangedLines?: number; savedChars?: number;
+  __whole?: string; hasLargeCanvas?: boolean; diff?: boolean; unchanged?: boolean; unchangedLines?: number; savedChars?: number;
 }
 export interface TreeOptions { maxChars?: number; debug?: boolean; diff?: boolean; interactiveOnly?: boolean; filter?: string; scope?: string }
 
@@ -35,22 +35,24 @@ const AX_NOISE = new RegExp(`^ | $| {2}|[^\\S ]|${INVISIBLE_TEXT.source}`);
 const AX_SPACING = /^ | $|  /;
 const QUOTE_ESCAPE_RE = /["\\\x00-\x1f\ud800-\udfff]/;
 const CONTROL_IDENTITY_RE = new RegExp(`^(\\[e\\d+\\] [a-z][a-z-]*(?: "(?:\\\\.|[^"\\\\])*")?)(?=$| = | (?:${AX_STATES.join('|')})\\b)`);
-const MAX_REFS = 5000, COUNTER_KEY = 'browsenRefCounters', Q_AX = 'Accessibility.queryAXTree', FR_HDR = '--- frame ';
+const MAX_REFS = 5000, COUNTER_KEY = 'browsenRefCounters', AX = 'Accessibility.', Q_AX = AX + 'queryAXTree', FR_HDR = '--- frame ';
 const ST = 'StaticText', TB = 'textbox', CB = 'combobox';
 
 interface RefCounter { next: number; navigation: number }
 interface TabRefs { n: number; r: number; v: number; m: Map<string, ElementRef>; k: Map<string, string> }
 type TreeBaseline = [tabId: number, url: string, lines: string[], diffable: boolean];
-interface FrameAX { id: string; url: string; k: string; loaderId?: string | undefined; n: AXNode[]; e?: string; s?: boolean }
-interface TreeCache { u?: string; s: TabSession['navSeq']; f: Promise<FrameTree>; c: Map<string, FrameTree>; a: Map<string, AXNode[]> }
-interface Budget { c: number; f: boolean; n: number }
+const observations = new WeakMap<ElementRef, string>();
+const epoch = (s: TabSession, k: string) => `${s.navs ?? 0}:${(k ? s.children.get(k) : s.root)?.sessionId ?? ''}:${refsFor(s.tabId).v}`;
+const signature = (v: string, n: AXNode, line = describe(n, roleOf(n))) => v + '\0' + line + '\0' + n.name?.value;
+interface FrameAX { id: string; url: string; k: string; loaderId?: string | undefined; n: AXNode[]; e?: string; s?: boolean; b?: boolean }
+interface TreeCache { u?: string; s: TabSession['navs']; f: Promise<FrameTree>; c: Map<string, FrameTree>; a: Map<string, AXNode[]> }
+interface Budget { c: number; f: boolean; n: number; w: string }
 type StackItem = string | AXNode | [AXNode];
 
 const tabRefs = mp<number, TabRefs>(), baselines = mp<string, TreeBaseline>(), treeCache = new WeakMap<TabSession, TreeCache>();
 let listening = false, counterQueue: Promise<unknown> = res();
 
 const store = () => { const s = ch()?.storage?.session; return s && typeof s.get === 'function' && typeof s.set === 'function' ? s : undefined; };
-const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const nodeKey = (fk: string, id: number, lid?: string) => `${fk}:${lid ?? ''}:${id}`;
 const frameUrl = (f: FrameTree['frame']) => f.url + (f.urlFragment ?? '');
 
@@ -73,7 +75,7 @@ function refsFor(tabId: number): TabRefs {
   if (!listening) {
     listening = true;
     chrome.tabs.onRemoved.addListener(removed => { tabRefs.delete(removed); forgetBaselines(removed); });
-    chrome.webNavigation?.onCommitted?.addListener(({ tabId: tid, frameId }) => {
+    const navigate = ({ tabId: tid, frameId }: { tabId: number; frameId: number }) => {
       if (frameId !== 0) return;
       forgetBaselines(tid);
       const r = tabRefs.get(tid);
@@ -84,7 +86,9 @@ function refsFor(tabId: number): TabRefs {
         if (r) r.v = max(r.v, c.navigation);
         return true;
       }));
-    });
+    };
+    chrome.webNavigation?.onHistoryStateUpdated?.addListener(navigate);
+    chrome.webNavigation?.onCommitted?.addListener(navigate);
   }
   let r = tabRefs.get(tabId);
   if (!r) tabRefs.set(tabId, r = { n: 1, r: 0, v: 0, m: mp(), k: mp() });
@@ -110,14 +114,17 @@ async function reserveRefs(tabId: number): Promise<TabRefs> {
 const registerRef = (r: TabRefs, el: ElementRef, key: string, ref: string) => (r.n++, r.m.set(ref, el), r.k.set(key, ref), ref);
 
 function refFor(r: TabRefs, el: ElementRef): string {
-  const key = nodeKey(el.frameKey, el.backendNodeId, el.loaderId), ex = r.k.get(key);
+  const key = nodeKey(el.fk, el.backendNodeId, el.loaderId), ex = r.k.get(key);
   if (ex) return ex;
   if (r.m.size >= MAX_REFS) fail('REF_LIMIT');
   return registerRef(r, el, key, `e${r.n}`);
 }
 
 export function stale(): never { fail('REF_STALE'); }
-export const lookupRef = (tabId: number, ref: string): ElementRef => tabRefs.get(tabId)?.m.get(ref) ?? fail('REF_UNKNOWN');
+export function lookupRef(tabId: number, ref: string, scoped = false): ElementRef {
+  const r = tabRefs.get(tabId);
+  return r?.m.get(ref) ?? fail(scoped && r?.v && +ref.slice(1) < r.n ? E_STALE : 'REF_UNKNOWN');
+}
 export const listTabRefs = (tabId: number): ({ ref: string } & ElementRef)[] =>
   [...(tabRefs.get(tabId)?.m.entries() ?? [])].map(([ref, el]) => ({ ref, ...el }));
 
@@ -140,14 +147,14 @@ function roleOf(node: AXNode): string {
   for (const { name, value } of props) {
     if (name === 'editable') ed ??= Boolean(value?.value);
     if (name === 'focusable') foc ??= value?.value === true;
-    if (ed === false || foc === false) break;
     if (ed && foc) return TB;
   }
   return role;
 }
 
 function quote(v: string, max = 120): string {
-  const s = v.length > max ? `${v.slice(0, max)}...` : v;
+  // The prices of a card that is one long link come last, the old one maybe before the current one.
+  const s = v.length > max ? `${v.slice(0, max)}...${[...new Set(v.slice(max, 500).match(/ [\d.,]+ ?€/g))].join('')}` : v;
   return QUOTE_ESCAPE_RE.test(s) ? jStr(s) : '"' + s + '"';
 }
 
@@ -178,20 +185,31 @@ function describe(node: AXNode, role: string): string {
   return line;
 }
 
+const SECRET_COL = /^(?:contrase[ñn]as?|passwords?|passwd|pin|cv[vc]2?|clave de acceso)$/i, USER_COL = /^(?:usuari[oa]|user|login|e-?mail|correo)/i;
 const quotePageLine = (clean: string) => /^\s*(?:\[|---|#|"|\()/.test(clean) ? jStr(clean) : clean;
 export const pageLine = (v: string) => quotePageLine(v.replace(INVISIBLE_TEXT, ''));
 
-function renderFrame(refs: TabRefs, { id: frameId, k: frameKey, loaderId, n: nodes }: FrameAX, out: string[], seen: Set<number>, budget: Budget, wantTitle: boolean, only: boolean, filter: string, scope: ElementRef | undefined): string {
+function renderFrame(version: string, refs: TabRefs, { id: frameId, k: fk, loaderId, n: nodes }: FrameAX, out: string[], seen: Set<number>, budget: Budget, wantTitle: boolean, only: boolean, filter: string, scope: ElementRef | undefined): string {
   const compact = !filter && !scope, byId = obj<AXNode>(), roots: AXNode[] = [];
   let scopeRoot: AXNode | undefined;
+  const linked = nodes.some(n => n.childIds?.length);
   for (const node of nodes) {
-    byId[node.nodeId] = node;
+    if (linked) byId[node.nodeId] = node;
     if (!node.parentId) roots.push(node);
     if (scope && node.backendDOMNodeId === scope.backendNodeId && (!scopeRoot || scopeRoot.ignored)) scopeRoot = node;
   }
+  // Chrome gives 1234.56 as 1234.56005859375, which then looks like a phone. The text inside the field is exact.
+  for (const { value, childIds } of nodes) {
+    const v = value?.value;
+    if (!isNum(v) || !(v % 1)) continue;
+    let c = byId[childIds?.[0] ?? ''];
+    while (c && c.role?.value !== 'StaticText') c = byId[c.childIds?.[0] ?? ''];
+    value!.value = c?.name?.value ?? +v.toPrecision(7);
+  }
   // Only AX trees without parent IDs need a reverse index to distinguish roots.
-  const childSet = roots.length === nodes.length && !nodes.some(n => n.parentId !== undefined)
-    ? st(nodes.flatMap(n => n.childIds ?? [])) : undefined;
+  const childSet = st<string>();
+  if (linked && roots.length === nodes.length && !nodes.some(n => n.parentId !== undefined))
+    for (const n of nodes) if (n.childIds) for (const id of n.childIds) childSet.add(id);
   const formMemo = obj<boolean>(), linkMemo = obj<boolean>(), sigMemo = obj<string>();
   const isSep = (n: AXNode) => !n.ignored && roleOf(n) === ST && SEP_STATIC_RE.test(text(n.name));
   const hasFormInput = (nid: string, act = st<string>()): boolean => {
@@ -296,7 +314,34 @@ function renderFrame(refs: TabRefs, { id: frameId, k: frameKey, loaderId, n: nod
     }
     return outItems ?? items;
   };
-  const renderTextRow = (rowNode: AXNode): boolean => {
+  // A password column is hidden here because a filter, a change or a row with buttons shows the cell without its header.
+  const secret = st<AXNode>(), columns = obj<number[]>();
+  // In the order of the page: Chrome lists the rows of the body before those of the head.
+  for (const root of roots) if (!childSet.has(root.nodeId)) walkSub(root, node => {
+    if (node.ignored || roleOf(node) !== 'row') return false;
+    let table = byId[node.parentId!];
+    while (table && !((R[roleOf(table)] ?? 0) & 32)) table = byId[table.parentId!];
+    const id = table?.nodeId ?? '', own: number[] = [], under: AXNode[] = [];
+    let col = 0, header = false, user = false;
+    walkSub(node, cell => {
+      const role = roleOf(cell);
+      if (cell.ignored || !((R[role] ?? 0) & 64)) return false;
+      const texts: AXNode[] = [];
+      walkSub(cell, t => roleOf(t) === ST && !!texts.push(t));
+      const label = texts.map(t => text(t.name)).join(' ').trim();
+      user ||= USER_COL.test(label);
+      // "Clave" is a password only beside a user.
+      if (SECRET_COL.test(label) || (user && /^claves?$/i.test(label))) own.push(col);
+      else if (columns[id]?.includes(col)) under.push(...texts);
+      header ||= role === 'columnheader';
+      col++;
+      return true;
+    });
+    if (own.length || header) columns[id] = own; else for (const t of under) secret.add(t);
+    return false;
+  });
+  const say = (n: AXNode) => secret.has(n) ? REDACTED : text(n.name, true);
+  const renderTextRow = (rowNode: AXNode, head = ''): boolean => {
     const cells: string[] = [], rowSeen: number[] = [], vis = st([rowNode.nodeId]);
     const walk = (cur: AXNode, d: number, parts?: string[]): boolean => {
       if (d > 6 || vis.size > 100) return false;
@@ -315,7 +360,7 @@ function renderFrame(refs: TabRefs, { id: frameId, k: frameKey, loaderId, n: nod
             if (ct) cells.push(ct);
             continue;
           }
-          if (f & 512) { const t = text(c.name, true); if (t) (parts ?? cells).push(t); continue; }
+          if (f & 512) { const t = say(c); if (t) (parts ?? cells).push(t); continue; }
           if (f & 1024) continue;
         }
         if (!walk(c, d + 1, parts)) return false;
@@ -324,7 +369,7 @@ function renderFrame(refs: TabRefs, { id: frameId, k: frameKey, loaderId, n: nod
     };
     if (!walk(rowNode, 0)) return false;
     for (const id of rowSeen) seen.add(id);
-    if (cells.length) push(quotePageLine(cells.join(' | ').slice(0, 300)));
+    if (cells.length) push(head + quotePageLine(cells.join(' | ').slice(0, 300)));
     return true;
   };
 
@@ -332,13 +377,16 @@ function renderFrame(refs: TabRefs, { id: frameId, k: frameKey, loaderId, n: nod
   const stack: StackItem[] = [];
   for (let i = roots.length - 1; i >= 0; i--) {
     const node = roots[i]!;
-    if (childSet?.has(node.nodeId)) continue;
+    if (childSet.has(node.nodeId)) continue;
     if (!scope) stack.push(node);
     if (wantTitle && node.role?.value === 'RootWebArea') title = text(node.name, true) || title;
   }
   if (scope) { if (!scopeRoot) stale(); stack.push(scopeRoot); }
   const push = (line: string) => {
-    if (filter && !normalizeName(line).includes(filter)) return false;
+    if (filter) {
+      if ((budget.w += line + '\n').length > 2e6) budget.f = true;
+      if (!normalizeName(line).includes(filter)) return false;
+    }
     budget.c -= line.length + 1;
     if (budget.c < 0) { budget.f = true; return false; }
     out.push(line);
@@ -350,7 +398,7 @@ function renderFrame(refs: TabRefs, { id: frameId, k: frameKey, loaderId, n: nod
       stack.push(mute && !isStr(it) && !isArr(it) ? [it] : it);
     }
   };
-  const keyPrefix = `${frameKey}:${loaderId ?? ''}:`;
+  const keyPrefix = `${fk}:${loaderId ?? ''}:`;
   while (stack.length && !budget.f) {
     const item = stack.pop()!;
     if (isStr(item)) { push(item); continue; }
@@ -359,16 +407,26 @@ function renderFrame(refs: TabRefs, { id: frameId, k: frameKey, loaderId, n: nod
     if (!node.ignored) {
       if (nodeId !== undefined) { if (seen.has(nodeId)) continue; seen.add(nodeId); }
       const role = roleOf(node), f = R[role] ?? 0;
-      if ((f & 1) && nodeId !== undefined) {
+      // A row that takes the focus opens something, as in a mailbox.
+      const row = role === 'row' && !quiet, open = row && node.properties?.some(p => p.name === 'focusable' && p.value?.value === true);
+      if (((f & 1) || open) && nodeId !== undefined) {
         const key = keyPrefix + nodeId, ex = refs.k.get(key);
         if (!ex && refs.m.size >= MAX_REFS) { budget.f = true; break; }
-        const ref = ex ?? `e${refs.n}`;
-        if (push(`[${ref}] ${describe(node, role)}`)) {
-          if (!ex) registerRef(refs, { frameKey, frameId, loaderId, backendNodeId: nodeId }, key, ref);
+        const ref = ex ?? `e${refs.n}`, had = out.length;
+        const line = describe(node, role), plain = open && renderTextRow(node, `[${ref}] row `);
+        if (plain ? out.length > had : push(`[${ref}] ${line}`)) {
+          if (!ex) registerRef(refs, { fk, frameId, loaderId, backendNodeId: nodeId }, key, ref);
+          observations.set(refs.m.get(ref)!, signature(version, node, line));
           budget.n++;
         }
-        if (budget.f || role === CB || NATIVE_PICKER.test(String(node.role?.value))) continue;
-        mute = true;
+        if (plain) continue;
+        if (role === CB && !budget.f) {
+          const names: string[] = [];
+          walkSub(node, c => { if (roleOf(c) === 'option') names.push(quote(text(c.name, true), 40)); return false; });
+          if (names[0]) push(`  options: ${names.slice(0, 20).join(', ')}${names[20] ? ` (+${names.length - 20})` : ''}`);
+        }
+        if (budget.f || role === CB || NATIVE_PICKER.test(node.role?.value as string)) continue;
+        mute = !open;
       } else if (f & 2048) {
         const name = text(node.name, true);
         const lvl = Number(node.properties?.find(p => p.name === 'level')?.value?.value) || 2;
@@ -376,7 +434,7 @@ function renderFrame(refs: TabRefs, { id: frameId, k: frameKey, loaderId, n: nod
         mute = true;
       } else if (f & 4096) mute = true;
       else if (f & 768) {
-        const name = quiet || only ? '' : text(node.name, true);
+        const name = quiet || only ? '' : say(node);
         if (f & 512) {
           if (name) push(quotePageLine(name.length > 300 ? `${name.slice(0, 300)}… (+${name.length - 300} chars: browsen_read)` : name));
           continue;
@@ -385,7 +443,7 @@ function renderFrame(refs: TabRefs, { id: frameId, k: frameKey, loaderId, n: nod
       } else if (compact && (f & 48)) {
         const items = collapseContainer(node, role, !!(f & 32));
         if (items) { pushItems(items); continue; }
-      } else if (!only && !quiet && role === 'row' && renderTextRow(node)) continue;
+      } else if (!only && row && renderTextRow(node)) continue;
     }
     const cids = node.childIds;
     if (budget.f || !cids) continue;
@@ -405,6 +463,7 @@ function flatten(tree: FrameTree, list: FrameTree['frame'][] = []): FrameTree['f
   return list;
 }
 
+export const hasTree = (session: TabSession) => treeCache.has(session);
 export const invalidateTreeCache = (session: TabSession) => { treeCache.delete(session); };
 
 export function frameAt(tree: FrameTree, id?: string): FrameTree['frame'] | undefined {
@@ -416,16 +475,16 @@ export const readFrameOrigin = async (target: TabSession['root'], frameId?: stri
 
 async function loadCache(session: TabSession): Promise<TreeCache> {
   let cached = treeCache.get(session);
-  while (cached && cached.s === session.navSeq) {
+  while (cached && cached.s === session.navs) {
     if (cached.u === undefined) return cached;
     const tab = await getTab(session.tabId), cur = treeCache.get(session);
     if (cur === cached) {
-      if (cached.s === session.navSeq && (tab?.url === undefined || tab.url === cached.u)) return cached;
+      if (cached.s === session.navs && (tab?.url === undefined || tab.url === cached.u)) return cached;
       break;
     }
     cached = cur;
   }
-  const fresh: TreeCache = { s: session.navSeq, f: readFrameTree(session.root), c: mp(), a: mp() };
+  const fresh: TreeCache = { s: session.navs, f: readFrameTree(session.root), c: mp(), a: mp() };
   treeCache.set(session, fresh);
   try { fresh.u = frameUrl((await fresh.f).frame); return fresh; } catch (e) {
     if (treeCache.get(session) === fresh) invalidateTreeCache(session);
@@ -433,12 +492,31 @@ async function loadCache(session: TabSession): Promise<TreeCache> {
   }
 }
 
-async function readAX(target: TabSession['root'], k: string, frame: FrameTree['frame'], cache?: TreeCache, within?: FindQuery['within']): Promise<FrameAX> {
+// Found by the tester on 2026-12-24: Chrome hands over a table of 5,000 rows in ten seconds and one gigabyte, and 20,000 rows killed it.
+// The tree shows the first rows and the count, so only the first children of each node are opened.
+async function sampledAX(target: TabSession['root'], frameId: string): Promise<AXNode[]> {
+  await send(target, AX + 'enable');
+  try {
+    let level = [(await send<{ node: AXNode }>(target, AX + 'getRootAXNode', { frameId })).node];
+    const nodes = [...level];
+    while (level.length && nodes.length < 3e4) {
+      const kids = await all(level.map(n => send<{ nodes: AXNode[] }>(target, AX + 'getChildAXNodes', { id: n.nodeId, frameId })));
+      level = kids.flatMap(k => {
+        for (const n of k.nodes) nodes.push(n);
+        return k.nodes.slice(0, 40).filter(n => n.childIds?.[0] && roleOf(n) !== ST);
+      }).slice(0, 400);
+    }
+    return nodes;
+  } finally { await sendQ(target, AX + 'disable'); }
+}
+
+const E_LARGE = 'PAGE_TOO_LARGE';
+async function readAX(target: TabSession['root'], k: string, frame: FrameTree['frame'], cache?: TreeCache, within?: FindQuery['within'] & { role?: string }, sample?: boolean): Promise<FrameAX> {
   const key = `${target.sessionId ?? ''}:${frame.id}`;
   try {
     if (within) {
       const { result } = await send<{ result?: { objectId?: string } }>(target, RT_EVAL, {
-        expression: pageCall(await pageScript(23), 23, within.link), contextId: await isolatedWorld(target, frame.id),
+        expression: pageCall(await pageScript(23), 23, within.link, within.role), contextId: await isolatedWorld(target, frame.id),
       });
       const oid = result?.objectId;
       if (!oid) return { ...frame, k, n: [] };
@@ -449,7 +527,10 @@ async function readAX(target: TabSession['root'], k: string, frame: FrameTree['f
     }
     let nodes = cache?.a.get(key);
     if (!nodes) {
-      ({ nodes } = await send<{ nodes: AXNode[] }>(target, 'Accessibility.getFullAXTree', { frameId: frame.id }));
+      const size = k || frame.parentId ? 0 : await quiet(evaluate(target, "document.getElementsByTagName('*').length")) as number;
+      if (sample && size > 1e4) return { ...frame, k, n: await sampledAX(target, frame.id), b: true };
+      if (size > 8e4) fail(E_LARGE);
+      ({ nodes } = await send<{ nodes: AXNode[] }>(target, AX + 'getFullAXTree', { frameId: frame.id }));
       cache?.a.set(key, nodes);
     }
     return { ...frame, k, n: nodes };
@@ -458,7 +539,7 @@ async function readAX(target: TabSession['root'], k: string, frame: FrameTree['f
 
 const FRAME_ROLE = /^(?:iframe(?:presentational)?|RootWebArea)$/i;
 const NOISE_FRAME = /^https?:\/\/(?:googleads\.g\.doubleclick\.net\/pagead\/ads(?:[?#]|$)|tpc\.googlesyndication\.com\/safeframe\/|www\.googletagmanager\.com\/ns\.html(?:[?#]|$)|connect\.facebook\.net\/[^/?#]+\/sdk\.html(?:[?#]|$))/i;
-const backgroundFrame = (url: string) => url === 'about:blank' || NOISE_FRAME.test(url);
+const backgroundFrame = (url: string) => url === BLANK || NOISE_FRAME.test(url);
 
 function noFrameOwners({ n, e }: FrameAX): boolean {
   const root = n.find(v => !v.ignored && !v.parentId && v.role?.value === 'RootWebArea' && v.childIds);
@@ -468,7 +549,7 @@ function noFrameOwners({ n, e }: FrameAX): boolean {
     const v = stack.pop()!;
     if (seen.has(v.nodeId)) continue;
     seen.add(v.nodeId);
-    if ((v !== root && FRAME_ROLE.test(String(v.role?.value))) || (v.parentId && !ids.has(v.parentId))) return false;
+    if ((v !== root && FRAME_ROLE.test(v.role?.value as string)) || (v.parentId && !ids.has(v.parentId))) return false;
     for (const id of v.childIds ?? []) {
       const child = ids.get(id);
       if (!child) return false;
@@ -478,10 +559,10 @@ function noFrameOwners({ n, e }: FrameAX): boolean {
   return seen.size === n.length;
 }
 
-async function visitFrames(session: TabSession, visit: (frame: FrameAX, mainId: string) => boolean | void, debug = false, useCache = false, within?: FindQuery['within'], trimNoise = false) {
+async function visitFrames(session: TabSession, visit: (frame: FrameAX, mainId: string) => boolean | void, debug = false, useCache = false, within?: FindQuery['within'], trimNoise = 0) {
   const { root, children } = session, cache = useCache ? await loadCache(session) : undefined;
   const tree = await (cache?.f ?? readFrameTree(root)), main = tree.frame, url = frameUrl(main);
-  const ax = await readAX(root, '', main, cache, within), stop = visit(ax, main.id) === true;
+  const ax = await readAX(root, '', main, cache, within, trimNoise > 1), stop = visit(ax, main.id) === true;
   if (!tree.childFrames?.length && !children.size) return { url, frames: 1 };
   const roots = flatten(tree), targets = [...children.values()], ids = st(roots.map(f => f.id));
   for (const c of targets) ids.add(c.targetId);
@@ -520,19 +601,8 @@ async function visitFrames(session: TabSession, visit: (frame: FrameAX, mainId: 
   return { url, frames: ids.size };
 }
 
-const LATIN1_FOLD = Array.from({ length: 256 }, (_, i) => fold(String.fromCharCode(i)));
-
 export function normalizeName(name: string): string {
-  const len = name.length;
-  if (!len) return '';
-  let out = '', space = false;
-  for (let i = 0; i < len; i++) {
-    const c = name.charCodeAt(i);
-    if (c > 255) return fold(name.replace(/\s+/g, ' ').trim());
-    if (c === 32 || c === 160 || (c >= 9 && c <= 13)) { if (out.length) space = true; }
-    else { if (space) { out += ' '; space = false; } out += LATIN1_FOLD[c]!; }
-  }
-  return out;
+  return /^[\x21-\x7e]+(?: [\x21-\x7e]+)*$/.test(name) ? name.toLowerCase() : fold(normSp(name));
 }
 
 export async function popupOptions(target: TabSession['root'], objectId: string) {
@@ -547,43 +617,72 @@ export async function popupOptions(target: TabSession['root'], objectId: string)
 
 export async function findElement(session: TabSession, query: FindQuery, useCache = false): Promise<string> {
   const refs = await reserveRefs(session.tabId), nav = refs.v, wanted = normalizeName(query.name), nth = query.nth ?? 0;
-  const tiers: ElementRef[][] = [[], []], seen = st<string>(), loose: ElementRef[] = [];
+  const matches = mp<ElementRef, AXNode>();
+  const tiers: ElementRef[][] = [[], [], []], seen = st<string>(), loose: ElementRef[] = [];
   let locator: FindQuery | undefined;
-  await visitFrames(session, ({ id: frameId, k: frameKey, loaderId, n: nodes, s: scoped }) => {
+  let unread = '';
+  const look = ({ id: frameId, k: fk, loaderId, n: nodes, s: scoped, e }: FrameAX, mainId?: string): boolean | void => {
+    if (e && frameId === mainId) unread = e;
     let byId: Record<string, AXNode> | undefined;
+    const add = (n: AXNode, tier: ElementRef[]) => {
+      const el = { fk, frameId, loaderId, backendNodeId: n.backendDOMNodeId! };
+      matches.set(el, n);
+      tier.push(el);
+    };
     for (const node of nodes) {
       const nodeId = node.backendDOMNodeId;
       if (node.ignored || nodeId === undefined) continue;
       const role = roleOf(node), f = R[role] ?? 0;
-      const bare = !!(f & 512) && !query.role && !query.unique && !loose[nth];
+      const inRow = query.role === 'row', bare = !!(f & 512) && (!query.role || inRow) && !query.unique && !loose[nth];
       if (!bare && (query.role !== undefined ? role !== query.role : !!(f & 128))) continue;
       if (wanted && node.name?.value === undefined) continue;
-      const rawName = text(node.name, true), name = normalizeName(rawName);
+      const rawName = wanted || query.exact || query.unique ? text(node.name, true) : '', name = normalizeName(rawName);
       if (!(query.exact ? name === wanted : name.includes(wanted))) continue;
       if (bare) {
         if (!byId) { byId = obj<AXNode>(); for (const n of nodes) byId[n.nodeId] = n; }
-        const bid = node.parentId ? byId[node.parentId]?.backendDOMNodeId : undefined;
-        if (bid !== undefined) loose.push({ frameKey, frameId, loaderId, backendNodeId: bid });
+        let parent = byId[node.parentId!];
+        while (inRow && parent && roleOf(parent) !== 'row') parent = byId[parent.parentId!];
+        if (parent?.backendDOMNodeId !== undefined) add(parent, loose);
         continue;
       }
-      const key = nodeKey(frameKey, nodeId);
+      const key = nodeKey(fk, nodeId);
       if (seen.has(key)) continue;
       seen.add(key);
       if (query.unique) {
         if (seen.size > 1) return true;
         locator = { role, name: rawName, exact: true, ...(query.within && { within: query.within }) };
       }
-      tiers[query.role !== undefined || (f & 1) ? 0 : 1]!.push({ frameKey, frameId, loaderId, backendNodeId: nodeId });
-      if (!query.unique && tiers[0]!.length > nth) return true;
+      // The control with exactly this name wins over an earlier one that only contains it, unless nth counts them.
+      // A value goes into a field: a button with the same words comes last.
+      add(node, tiers[query.role === undefined && !(f & (query.field && query.nth === undefined ? 2 : 1)) ? 2 : query.nth === undefined && name === wanted ? 0 : 1]!);
+      if (!query.unique && (tiers[0]![0] || (query.nth !== undefined && tiers[1]!.length > nth))) return true;
     }
     if (scoped) return true;
-  }, false, useCache, query.within);
+  };
+  // Reading a page of thousands of rows takes seconds. Chrome finds an exact name by itself much sooner.
+  let near = 0;
+  if (wanted && !nth && !query.within && !query.unique && !treeCache.get(session)?.a.size) {
+    const { root } = session, found = query.nth === undefined && await quiet(send<{ root: { nodeId: number } }>(root, 'DOM.getDocument', { depth: 0 }).then(d =>
+      send<{ nodes: AXNode[] }>(root, Q_AX, { nodeId: d.root.nodeId, accessibleName: query.name, role: query.role })));
+    const { frame } = await readFrameTree(root);
+    if (found && found.nodes?.length) look({ ...frame, k: '', n: found.nodes });
+    // Part of a name: on a page of thousands of elements the page itself points at the first control that has it.
+    if (!tiers[0]![0] && !query.exact) {
+      near = matches.size;
+      look(await readAX(root, '', frame, undefined, { link: wanted, role: query.role ?? '' }));
+      near = matches.size - near;
+    }
+  }
+  if (!tiers[0]![0] && !near) await visitFrames(session, look, false, useCache, query.within);
   if (query.unique && seen.size > 1) fail('FIND_AMBIGUOUS');
-  const match = (tiers[0]!.length ? tiers[0]! : tiers[1]!.length ? tiers[1]! : loose)[nth];
-  if (!match) fail(E_NOMATCH);
+  const match = (tiers.find(t => t[0]) ?? loose)[nth];
+  // A page too large to read is not a page without the element.
+  if (!match) fail(unread === E_LARGE ? unread : E_NOMATCH, unread ? { unread } : undefined);
   if (refs.v !== nav || tabRefs.get(session.tabId) !== refs) stale();
   if (locator) query.unique?.(locator);
-  return refFor(refs, match);
+  const ref = refFor(refs, match), node = matches.get(match);
+  observations.set(refs.m.get(ref)!, signature(epoch(session, match.fk), node!));
+  return ref;
 }
 
 function indexLines(lines: string[]) {
@@ -643,20 +742,7 @@ function diffLines(before: string[], after: string[]): [string[], number] {
   return [lines, unchanged];
 }
 
-export function hasLargeCanvas(): boolean {
-  const vw = innerWidth || document.documentElement.clientWidth || 1;
-  const vh = innerHeight || document.documentElement.clientHeight || 1;
-  for (const canvas of document.querySelectorAll('canvas')) {
-    const { width, height } = canvas.getBoundingClientRect();
-    if (width >= 200 && height >= 150 && (width * height) / (vw * vh) >= 0.35) return true;
-  }
-  return false;
-}
-export const LARGE_CANVAS_EXPRESSION = `(${hasLargeCanvas.toString()})()`;
-const EMPTY_TREE = 'No text or controls in the accessibility tree';
-const FRAME_ERR = 'Some frames could not be read; see frameStats.';
-
-async function hiddenFiles(target: TabSession['root'], refs: TabRefs, { id, k: frameKey, loaderId }: FrameAX, limit: number): Promise<string[]> {
+async function hiddenFiles(target: TabSession['root'], refs: TabRefs, { id, k: fk, loaderId }: FrameAX, limit: number): Promise<string[]> {
   const objectGroup = 'browsen-files-' + id;
   let found: string | undefined;
   try {
@@ -671,7 +757,7 @@ async function hiddenFiles(target: TabSession['root'], refs: TabRefs, { id, k: f
     return await all(items.filter(({ name, value }) => /^\d+$/.test(name) && value?.objectId).map(async ({ name, value }) => {
       const { node } = await send<{ node: { backendNodeId: number } }>(target, DOM_DESC, { objectId: value!.objectId });
       const label = text({ value: names?.value?.[+name] }, true);
-      return `[${refFor(refs, { frameKey, frameId: id, loaderId, backendNodeId: node.backendNodeId })}] file input (hidden)${label ? ' ' + quote(label) : ''}`;
+      return `[${refFor(refs, { fk, frameId: id, loaderId, backendNodeId: node.backendNodeId })}] file input (hidden)${label ? ' ' + quote(label) : ''}`;
     }));
   } catch (e) { if (debuggerLost(e)) throw e; return []; }
   finally { if (found) await releaseGroup(target, objectGroup); }
@@ -680,56 +766,68 @@ async function hiddenFiles(target: TabSession['root'], refs: TabRefs, { id, k: f
 const probe = (target: TabSession['root'], expression: string) =>
   send<{ result?: AXValue }>(target, RT_EVAL, { expression, returnByValue: true }).catch((e: unknown) => { if (debuggerLost(e)) throw e; });
 
+export async function scopedAX(session: TabSession, scope: ElementRef) {
+  const { fk: k, frameId, backendNodeId } = scope;
+  let target: TabSession['root'], ft: FrameTree;
+  try { target = k ? session.target(k) : session.root; ft = await readFrameTree(target); } catch { stale(); }
+  const fr = frameAt(ft, frameId);
+  if (!fr || scope.loaderId !== fr.loaderId) stale();
+  const ax = await readAX(target, k, fr);
+  const matches = ax.n.filter(n => !n.ignored && n.backendDOMNodeId === backendNodeId);
+  const old = observations.get(scope);
+  if (!ax.n.length) ax.e ? fail(ax.e) : stale();
+  if (matches.length !== 1 || (old && old !== signature(epoch(session, k), matches[0]!))) fail(E_STALE);
+  return { ax, target, main: k ? '' : ft.frame.id };
+}
+
 export async function readPageTree(
-  session: TabSession, maxCharsOrOptions: number | TreeOptions = 15_000, debugArg = false, diffArg = false,
+  session: TabSession, given?: TreeOptions,
 ): Promise<PageTree> {
-  const opts: TreeOptions = typeof maxCharsOrOptions === 'object' && maxCharsOrOptions !== null
-    ? maxCharsOrOptions : { maxChars: maxCharsOrOptions, debug: debugArg, diff: diffArg };
-  const maxChars = opts.maxChars ?? 15_000, debug = opts.debug === true, diff = opts.diff === true;
+  const opts = given ?? {}, { maxChars = 15_000, debug = false, diff = false } = opts;
   const { tabId } = session, rawFilter = opts.filter?.trim() ?? '', filter = normalizeName(rawFilter), only = opts.interactiveOnly === true;
-  const scope = opts.scope === undefined ? undefined : lookupRef(tabId, opts.scope);
+  const scope = opts.scope === undefined ? undefined : lookupRef(tabId, opts.scope, true);
   const key = jStr([tabId, maxChars, debug, only, rawFilter, opts.scope]);
   const refs = await reserveRefs(tabId), nav = refs.v;
-  const current = () => tabRefs.get(tabId) === refs && refs.v === nav;
-  const out: string[] = [], seen = mp<string, Set<number>>(), stats: FrameStat[] = [], budget: Budget = { c: maxChars, f: false, n: 0 };
-  let title = '';
+  const seq = session.navs, current = () => tabRefs.get(tabId) === refs && refs.v === nav && session.navs === seq;
+  let documentKey = '';
+  const out: string[] = [], seen = mp<string, Set<number>>(), stats: FrameStat[] = [], budget: Budget = { c: maxChars, f: false, n: 0, w: '' };
+  let title = '', big = false;
   const ends: [FrameAX, number, string | undefined][] = [];
   const visit = (frame: FrameAX, mainId: string): boolean => {
     if (!current()) stale();
+    big ||= !!frame.b;
     const { id, url, k: fk, n: nodes, e: error } = frame, isMain = id === mainId, before = out.length, safeUrl = redactUrl(url);
+    const version = epoch(session, fk);
+    documentKey += jStr([version, id, frame.loaderId]);
     if (!isMain) out.push(FR_HDR + safeUrl);
     if (!budget.f && (nodes.length || scope)) {
       let s = seen.get(fk);
       if (!s) seen.set(fk, s = st());
-      const wantTitle = isMain || !!scope, ft = renderFrame(refs, frame, out, s, budget, wantTitle, only, filter, scope);
+      const wantTitle = isMain || !!scope, ft = renderFrame(version, refs, frame, out, s, budget, wantTitle, only, filter, scope);
       if (wantTitle) title = ft;
     }
     const lines = out.length - before - Number(!isMain);
     if (!isMain && !lines) out.pop();
     ends.push([frame, out.length, isMain || lines ? undefined : FR_HDR + safeUrl]);
-    stats.push({ url: safeUrl, nodes: nodes.length, lines, ...(error !== undefined && { error }) });
+    stats.push({ url: !lines && (safeUrl.length > 200 || /^(data:|about:blank)/.test(url)) ? '' : safeUrl, nodes: nodes.length, lines, ...(error !== undefined && { error }) });
     return budget.f;
   };
   let url: string, frames: number;
   if (scope) {
-    let target: TabSession['root'], ft: FrameTree;
-    try { target = scope.frameKey ? session.target(scope.frameKey) : session.root; ft = await readFrameTree(target); } catch { stale(); }
-    const fr = frameAt(ft, scope.frameId);
-    if (!fr || (scope.loaderId && fr.loaderId && scope.loaderId !== fr.loaderId)) stale();
-    const ax = await readAX(target, scope.frameKey, fr);
-    visit(ax, scope.frameKey ? '' : ft.frame.id);
+    const { ax, main } = await scopedAX(session, scope);
+    visit(ax, main);
     url = ax.url; frames = 1;
-  } else ({ url, frames } = await visitFrames(session, visit, debug, false, undefined, true));
+  } else ({ url, frames } = await visitFrames(session, visit, debug, false, undefined, filter || debug ? 1 : 2));
 
   const [fallback, canvas] = scope ? [] : await all([
     title ? undefined : probe(session.root, 'document.title'),
-    budget.n >= 5 ? undefined : probe(session.root, LARGE_CANVAS_EXPRESSION),
+    budget.n >= 5 ? undefined : probe(session.root, pageCall(await pageScript('hasLargeCanvas'))),
   ]);
-  if (!scope && !budget.f && typeof maxCharsOrOptions === 'object') {
+  if (given && !scope && !budget.f) {
     const found = await all(ends.slice(0, 10).map(async ([f]) => {
       if (f.e !== undefined) return [];
       const ls = await hiddenFiles(f.k ? session.target(f.k) : session.root, refs, f, filter ? 50 : 11);
-      return filter ? ls.filter(l => normalizeName(l).includes(filter)) : ls.length > 10 ? [...ls.slice(0, 10), '... more hidden file inputs: use filter with their label'] : ls;
+      return filter ? ls.filter(l => normalizeName(l).includes(filter)) : ls.length > 10 ? [...ls.slice(0, 10), '... more hidden file inputs: filter by label'] : ls;
     }));
     for (let i = found.length; i--;) {
       const [, at, hdr] = ends[i]!;
@@ -740,26 +838,24 @@ export async function readPageTree(
   if (isStr(fallback?.result?.value)) title = text(fallback.result, true);
   let textOut = out.join('\n');
   const truncated = budget.f, hasLargeCanvas = canvas?.result?.value === true, frameError = stats.some(s => s.error !== undefined);
-  if (truncated && !filter) textOut += '\n... (truncated: raise maxChars or use read on a ref)';
+  if (truncated && !filter) textOut += '\n... (truncated)';
   const tree: PageTree = { url: redactUrl(url), title, frames, text: textOut, truncated };
   if (debug || !textOut || (hasLargeCanvas && frameError)) tree.frameStats = stats;
-  if (hasLargeCanvas) {
-    tree.hasLargeCanvas = true;
-    const msg = 'Large <canvas>: content not in tree. Use browsen_screenshot with maskSensitive:false, then act with at{x,y}.';
-    const detail = frameError ? FRAME_ERR : !textOut ? EMPTY_TREE + '.' : '';
-    tree.hint = detail ? `${detail} ${msg}` : msg;
-  } else if (!textOut) {
-    tree.hint = frameError ? FRAME_ERR : filter ? 'No tree lines match the filter.'
-      : `${EMPTY_TREE}: page may be loading, canvas-based or hidden from AT. Retry after wait, or use read/extract_table.`;
-  }
+  if (hasLargeCanvas) tree.hasLargeCanvas = true;
+  // The daemon turns these words into sentences: the service worker has no room for them.
+  const hint = [big && 'BIG', frameError ? (hasLargeCanvas || !textOut) && 'FRAMES' : !textOut && (filter ? 'NOMATCH' : 'EMPTY'), hasLargeCanvas && 'CANVAS'].filter(Boolean).join(' ');
+  if (hint) tree.hint = hint;
+  // Lines on their own lose the label beside them: the daemon finds what to hide in the whole text.
+  if (filter) tree.__whole = budget.w;
   if (diff) tree.diff = false;
   if (current()) {
-    const diffable = !truncated && !frameError, prev = baselines.get(key);
-    baselines.delete(key); baselines.set(key, [tabId, tree.url, out, diffable]);
+    const diffable = !truncated && !frameError && !big, prev = baselines.get(key);
+    baselines.delete(key); baselines.set(key, [tabId, documentKey + tree.url, diffable ? out : [], diffable]);
     if (baselines.size > 32) baselines.delete(baselines.keys().next().value!);
-    if (diff && diffable && prev?.[1] === tree.url && prev[3]) {
+    if (diff && diffable && prev?.[1] === documentKey + tree.url && prev[3]) {
       const [lines, unchangedLines] = diffLines(prev[2], out), unchanged = !lines.length;
       tree.text = unchanged ? '(no changes since last read)' : lines.join('\n');
+      if (!unchanged) tree.__whole = [...prev[2], ...out].join('\n');
       assign(tree, { diff: true, unchanged, unchangedLines, savedChars: max(0, textOut.length - tree.text.length) });
     }
   }

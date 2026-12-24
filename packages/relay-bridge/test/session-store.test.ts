@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
@@ -33,6 +33,22 @@ it('saves, lists and loads sessions across store instances, and deletes by id', 
   expect(await second.delete(saved.id)).toBe(false);
   await expect(first.load(saved.id)).rejects.toThrow('SESSION_NOT_FOUND');
   await expect(first.load('../unrelated')).rejects.toThrow('SESSION_NOT_FOUND');
+});
+
+it('works around a damaged file and lets it be deleted', async () => {
+  const sessions = store();
+  const [bad, good] = [await sessions.save(origin, fixture), await sessions.save(origin, fixture)];
+  await writeFile(join(dir, `${bad.id}.session`), '{"origin":"https://sh');
+  expect(await sessions.list()).toEqual([good]);
+  await sessions.save(origin, fixture);
+  await expect(sessions.load(bad.id)).rejects.toThrow('SESSION_INVALID_FILE');
+  expect(await sessions.delete(bad.id)).toBe(true);
+  // Cut short at the end, or with a header that is no session.
+  const file = join(dir, `${good.id}.session`);
+  await writeFile(file, (await readFile(file)).subarray(0, -5));
+  await expect(sessions.load(good.id)).rejects.toThrow('SESSION_INVALID_FILE');
+  await writeFile(file, 'null\n');
+  expect(await sessions.list()).toHaveLength(1);
 });
 
 it('expires at seven days and removes expired files when listing', async () => {

@@ -131,3 +131,28 @@ export function auditAccessibility(limit: number) {
   for (const m of dups) for (const n of m.slice(1)) rep('duplicate-id-aria', 3, n);
   return { scanned: nodes.length, truncated, rules: [...rules.values()] };
 }
+
+/** What a trace says about the page: time by kind of work, without counting nested tasks twice, and its longest tasks. */
+export function summarizeTrace(_op: number, events: { s: number; e: number; c: number; t: boolean; u?: string }[], truncated: boolean) {
+  const categories = ['other', 'scripting', 'rendering', 'painting'] as const;
+  const bounds = events.flatMap(({ s, e, c }) => [[s, c, 1] as const, [e, c, -1] as const]).sort((a, b) => a[0] - b[0]);
+  const categoryMs = { scripting: 0, rendering: 0, painting: 0, other: 0 }, active = [0, 0, 0, 0];
+  let prev = bounds[0]?.[0] ?? 0;
+  for (const [time, c, d] of bounds) {
+    let i = 3;
+    while (i >= 0 && !active[i]) i--;
+    if (i >= 0) categoryMs[categories[i]!] += (time - prev) / 1000;
+    active[c] = active[c]! + d;
+    prev = time;
+  }
+  const scripts = events.filter(e => e.u).sort((a, b) => a.s - b.s), tasks: typeof events = [];
+  for (const t of events.filter(e => e.t).sort((a, b) => a.s - b.s || b.e - a.e)) {
+    const outer = tasks.at(-1);
+    if (!outer || t.s >= outer.e) tasks.push(t);
+  }
+  const longTasks = tasks.filter(t => t.e - t.s > 50_000).sort((a, b) => (b.e - b.s) - (a.e - a.s)).slice(0, 10).map(t => {
+    const scriptUrl = t.u ?? scripts.find(e => e.s >= t.s && e.e <= t.e)?.u;
+    return { durationMs: (t.e - t.s) / 1000, ...(scriptUrl && { scriptUrl }) };
+  });
+  return { categoryMs, longTasks, truncated };
+}

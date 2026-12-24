@@ -12,7 +12,7 @@ export const parameterValueSchemas = {
   boolean: z.boolean(),
 };
 
-const parameterName = z.string().regex(/^[a-zA-Z_][a-zA-Z_0-9]*$/);
+const parameterName = z.string().regex(/^[\p{L}_][\p{L}\d_]*$/u);
 const parameterType = z.enum(['text', 'date', 'integer', 'boolean']);
 const parametersSchema = z.record(parameterName, parameterType);
 type Parameters = z.infer<typeof parametersSchema>;
@@ -24,7 +24,7 @@ const contentSchema = z.strictObject({ recipe: RecipeSchema, parameters: paramet
     for (const step of recipe.steps) {
       if (step.action.kind !== 'fill') continue;
       const template = step.action.text;
-      const remainder = template.replace(/\{\{([a-zA-Z_][a-zA-Z_0-9]*)\}\}/g, (_match, name: string) => {
+      const remainder = template.replace(/\{\{([\p{L}_][\p{L}\d_]*)\}\}/gu, (_match, name: string) => {
         used.add(name);
         return '';
       });
@@ -64,6 +64,8 @@ const stepSchema = z.discriminatedUnion('do', [
     .refine(step => step.secret === (step.checked === undefined)),
   z.strictObject({ do: z.literal('press'), find: findSchema, key: z.literal('Enter') }),
   z.strictObject({ do: z.literal('goto'), url: z.string().max(4096) }),
+  z.strictObject({ do: z.literal('wait'), load: z.literal(true).optional(), idle: z.literal(true).optional() }),
+  z.strictObject({ do: z.literal('back') }),
 ]);
 export const liveRecordingSchema = z.strictObject({
   recipeId: z.string().optional(), description: z.string().max(300).optional(), url: z.string().max(4096),
@@ -84,6 +86,7 @@ function liveDraft(id: string, { url, description, steps, labels }: LiveRecordin
   };
   let destination = url;
   const actions = steps.filter(step => {
+    if (step.do === 'wait' || step.do === 'back') destination = '';
     if (step.do !== 'goto') return true;
     if (step.url === destination) return false;
     destination = step.url;
@@ -95,6 +98,7 @@ function liveDraft(id: string, { url, description, steps, labels }: LiveRecordin
     if (step.do === 'check') {
       return { do: step.do, find: step.find, checked: step.secret ? parameter(step.find.name, true) : step.checked };
     }
+    if (step.do === 'wait' && step.idle) return { do: 'wait', idle: true, timeoutMs: 3000 };
     return step;
   });
   const [before, after] = labels ?? [];

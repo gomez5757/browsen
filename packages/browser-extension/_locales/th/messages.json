@@ -1,9 +1,9 @@
 {
   "permissionSite24h": {
-    "message": "อนุญาตบนเว็บไซต์นี้เป็นเวลา 24 ชั่วโมง"
+    "message": "อนุญาตทุกอย่างบนเว็บไซต์นี้เป็นเวลา 24 ชั่วโมง รวมถึงการชำระเงิน"
   },
   "permissionSiteAlways": {
-    "message": "อนุญาตบนเว็บไซต์นี้เสมอ"
+    "message": "อนุญาตทุกอย่างบนเว็บไซต์นี้เสมอ รวมถึงการชำระเงิน"
   },
   "permissionSites": {
     "message": "เว็บไซต์ที่ได้รับอนุญาต"
@@ -121,6 +121,15 @@
   "permissionAction_check": {
     "message": "เปลี่ยนช่องทำเครื่องหมาย"
   },
+  "permissionAction_type": {
+    "message": "พิมพ์"
+  },
+  "permissionAction_mouse": {
+    "message": "ใช้เมาส์"
+  },
+  "setShortcut": {
+    "message": "ตั้งปุ่มลัด"
+  },
   "permissionAction_press": {
     "message": "กดปุ่มบนคีย์บอร์ด"
   },
@@ -129,6 +138,9 @@
   },
   "permissionAction_upload": {
     "message": "อัปโหลดไฟล์"
+  },
+  "permissionAction_uploads": {
+    "message": "อัปโหลดหลายไฟล์"
   },
   "permissionAction_download": {
     "message": "ดาวน์โหลด"
@@ -194,7 +206,7 @@
     "message": "หลังทำ"
   },
   "logUnavailable": {
-    "message": "เปิดบันทึกไม่ได้"
+    "message": "เปิดบันทึกไม่ได้ ตรวจสอบการเชื่อมต่อในเมนู Browsen แล้วรีเฟรช"
   },
   "languageTag": {
     "message": "th"
@@ -202,14 +214,17 @@
   "cmdPanicStop": {
     "message": "หยุดทันที"
   },
+  "statusWaiting": {
+    "message": "เอเจนต์กำลังรอคำตอบจากคุณ"
+  },
+  "statusOwn": {
+    "message": "เอเจนต์กำลังใช้แท็บนี้"
+  },
   "statusIdle": {
     "message": "ไม่มีเซสชันในแท็บนี้"
   },
   "statusDisconnected": {
     "message": "Browsen ขาดการเชื่อมต่อ"
-  },
-  "shortcutUnassigned": {
-    "message": "ไม่ได้ตั้งแป้นพิมพ์ลัด"
   },
   "statusUnavailable": {
     "message": "ตรวจสอบสถานะไม่ได้"
@@ -321,15 +336,158 @@
     "message": "กู้คืนเซสชันที่บันทึกไว้"
   },
   "viewerAccessLabel": {
-    "message": "Live viewer"
+    "message": "มุมมองสด"
   },
   "viewerAccess_off": {
-    "message": "Off"
+    "message": "ปิด"
   },
   "viewerAccess_agent": {
-    "message": "Agent tabs only"
+    "message": "เฉพาะแท็บของเอเจนต์"
   },
   "viewerAccess_all": {
-    "message": "All tabs"
+    "message": "ทุกแท็บ"
+  },
+  "statusShared": {
+    "message": "แท็บนี้แชร์กับเอเจนต์อยู่"
+  },
+  "statusActive": {
+    "message": "เชื่อมต่อแล้ว · กำลังทำงานเบื้องหลัง"
+  },
+  "shareTab": {
+    "message": "แชร์แท็บนี้กับเอเจนต์"
+  },
+  "unshareTab": {
+    "message": "หยุดแชร์แท็บนี้"
+  },
+  "permissionNoAskWarning": {
+    "message": "คำเตือน เอเจนต์ดำเนินการได้โดยไม่ถามคุณ"
+  },
+  "logFailed": {
+    "message": "ไม่เสร็จสมบูรณ์"
+  },
+  "logDenied": {
+    "message": "ไม่ได้รับอนุญาต"
+  },
+  "pairTitle": {
+    "message": "Pair this profile with Browsen"
+  },
+  "pairChallenge": {
+    "message": "Code from browsen setup"
+  },
+  "pairConfirm": {
+    "message": "Confirm and show local code"
+  },
+  "pairInvalid": {
+    "message": "That code is not valid. Copy the whole code shown in the terminal."
+  },
+  "updatePending": {
+    "message": "Browsen ได้รับการอัปเดตแล้ว โหลดใหม่ในหน้าส่วนขยายเพื่อใช้เวอร์ชันใหม่"
+  },
+  "logTimeout": {
+    "message": "หมดเวลา"
+  },
+  "logStopped": {
+    "message": "หยุดแล้ว"
+  },
+  "logDialog": {
+    "message": "หน้าเว็บแสดงกล่องโต้ตอบ"
+  },
+  "logNotFound": {
+    "message": "ไม่พบองค์ประกอบ"
+  },
+  "logRange": {
+    "message": "เก็บไว้เฉพาะ 90 วันล่าสุด"
+  },
+  "logMissed": {
+    "message": "ไม่ได้ทำ: Browsen ไม่ได้ทำงานตามเวลาที่กำหนด"
+  },
+  "logDisconnected": {
+    "message": "เบราว์เซอร์ไม่ได้เชื่อมต่อ"
+  },
+  "logTabCut": {
+    "message": "การควบคุมแท็บถูกหยุดจากเบราว์เซอร์"
+  },
+  "logNotOwned": {
+    "message": "แท็บนี้ไม่ได้เป็นของเอเจนต์แล้ว"
+  },
+  "permissionSiteUntil": {
+    "message": "ถึง $one$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "goToTab": {
+    "message": "ไปที่แท็บ"
+  },
+  "permissionHelpRead": {
+    "message": "อ่านแท็บที่คุณแชร์ ไม่เปิดหรือเปลี่ยนแปลงอะไร"
+  },
+  "permissionHelpAll": {
+    "message": "ถามก่อนการเปลี่ยนแปลงทุกครั้งบนหน้าเว็บ"
+  },
+  "permissionHelpSites": {
+    "message": "ในเว็บไซต์ที่อนุญาต จะถามเฉพาะก่อนลบถาวรหรือเปลี่ยนสิทธิ์การเข้าถึง"
+  },
+  "permissionHelp": {
+    "message": "ถามก่อนส่ง ชำระเงิน ลบ หรือเผยแพร่"
+  },
+  "viewerHelp": {
+    "message": "ให้คุณดูและใช้แท็บของเอเจนต์จากแอปอื่น"
+  },
+  "viewerHelpAll": {
+    "message": "ให้คุณดูและใช้แท็บทั้งหมดของคุณจากแอปอื่น ไม่ใช่เฉพาะแท็บของเอเจนต์"
+  },
+  "pairHelp": {
+    "message": "วางรหัสที่ browsen setup แสดงในเทอร์มินัล ทำเพียงครั้งเดียว"
+  },
+  "disconnectedHelp": {
+    "message": "เปิดแอปเอเจนต์ของคุณ เช่น Claude หรือ Codex แล้วใช้ Browsen จากที่นั่น"
+  },
+  "pairNext": {
+    "message": "กลับไปที่เทอร์มินัลแล้วรันคำสั่ง browsen setup อีกครั้ง โดยเพิ่ม: --resume --code"
+  },
+  "statusTaken": {
+    "message": "เอเจนต์ไม่ใช้แท็บนี้แล้ว แชร์แท็บเพื่อคืนให้เอเจนต์"
+  },
+  "logSearch": {
+    "message": "ค้นหาตามเว็บหรือการกระทำ"
+  },
+  "logOlder": {
+    "message": "ดูรายการก่อนหน้า"
+  },
+  "logFilterAll": {
+    "message": "ทั้งหมด"
+  },
+  "logFilterDelicate": {
+    "message": "ละเอียดอ่อน"
+  },
+  "logFilterFailed": {
+    "message": "ล้มเหลว"
+  },
+  "logNoMatch": {
+    "message": "ไม่พบรายการที่ตรงกัน"
+  },
+  "logByYou": {
+    "message": "คุณอนุญาต"
+  },
+  "logBySite": {
+    "message": "ตามสิทธิ์ของเว็บไซต์"
+  },
+  "logByLevel": {
+    "message": "ไม่ถาม ตามระดับของคุณ"
+  },
+  "logBySchedule": {
+    "message": "งานตามกำหนดที่คุณอนุมัติ"
+  },
+  "moreSettings": {
+    "message": "การตั้งค่าเพิ่มเติม"
+  },
+  "copy": {
+    "message": "คัดลอก"
+  },
+  "copied": {
+    "message": "คัดลอกแล้ว"
   }
 }

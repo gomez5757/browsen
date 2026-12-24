@@ -1,9 +1,9 @@
 {
   "permissionSite24h": {
-    "message": "Permitir neste site por 24 horas"
+    "message": "Permitir tudo neste site por 24 horas, inclusive pagamentos"
   },
   "permissionSiteAlways": {
-    "message": "Permitir sempre neste site"
+    "message": "Permitir sempre tudo neste site, inclusive pagamentos"
   },
   "permissionSites": {
     "message": "Sites com permissão"
@@ -121,6 +121,15 @@
   "permissionAction_check": {
     "message": "alterar uma caixa de seleção"
   },
+  "permissionAction_type": {
+    "message": "digitar"
+  },
+  "permissionAction_mouse": {
+    "message": "usar o mouse"
+  },
+  "setShortcut": {
+    "message": "Definir um atalho"
+  },
   "permissionAction_press": {
     "message": "pressionar uma tecla"
   },
@@ -129,6 +138,9 @@
   },
   "permissionAction_upload": {
     "message": "enviar um arquivo"
+  },
+  "permissionAction_uploads": {
+    "message": "enviar vários arquivos"
   },
   "permissionAction_download": {
     "message": "baixar"
@@ -194,7 +206,7 @@
     "message": "Depois"
   },
   "logUnavailable": {
-    "message": "Não foi possível abrir o registro."
+    "message": "Não foi possível abrir o registro. Verifique no menu do Browsen se está conectado e atualize."
   },
   "languageTag": {
     "message": "pt-BR"
@@ -202,14 +214,17 @@
   "cmdPanicStop": {
     "message": "Parar agora"
   },
+  "statusWaiting": {
+    "message": "O agente espera sua resposta"
+  },
+  "statusOwn": {
+    "message": "O agente está usando esta aba"
+  },
   "statusIdle": {
     "message": "Nenhuma sessão nesta aba"
   },
   "statusDisconnected": {
     "message": "O Browsen está desconectado"
-  },
-  "shortcutUnassigned": {
-    "message": "Nenhum atalho definido"
   },
   "statusUnavailable": {
     "message": "Não foi possível consultar o status"
@@ -321,15 +336,158 @@
     "message": "restaurar uma sessão salva"
   },
   "viewerAccessLabel": {
-    "message": "Live viewer"
+    "message": "Visualização ao vivo"
   },
   "viewerAccess_off": {
-    "message": "Off"
+    "message": "Desativada"
   },
   "viewerAccess_agent": {
-    "message": "Agent tabs only"
+    "message": "Somente abas do agente"
   },
   "viewerAccess_all": {
-    "message": "All tabs"
+    "message": "Todas as abas"
+  },
+  "statusShared": {
+    "message": "Esta aba está compartilhada com o agente"
+  },
+  "statusActive": {
+    "message": "Conectado · trabalhando em segundo plano"
+  },
+  "shareTab": {
+    "message": "Compartilhar esta aba com o agente"
+  },
+  "unshareTab": {
+    "message": "Parar de compartilhar esta aba"
+  },
+  "permissionNoAskWarning": {
+    "message": "Atenção. O agente pode agir sem perguntar a você."
+  },
+  "logFailed": {
+    "message": "Não concluído"
+  },
+  "logDenied": {
+    "message": "Permissão negada"
+  },
+  "pairTitle": {
+    "message": "Pair this profile with Browsen"
+  },
+  "pairChallenge": {
+    "message": "Code from browsen setup"
+  },
+  "pairConfirm": {
+    "message": "Confirm and show local code"
+  },
+  "pairInvalid": {
+    "message": "That code is not valid. Copy the whole code shown in the terminal."
+  },
+  "updatePending": {
+    "message": "O Browsen foi atualizado. Recarregue-o na página de extensões para usar a nova versão."
+  },
+  "logTimeout": {
+    "message": "Tempo esgotado"
+  },
+  "logStopped": {
+    "message": "Parado"
+  },
+  "logDialog": {
+    "message": "A página mostrava um aviso"
+  },
+  "logNotFound": {
+    "message": "Elemento não encontrado"
+  },
+  "logRange": {
+    "message": "Somente os últimos 90 dias são guardados."
+  },
+  "logMissed": {
+    "message": "Não foi feito: o Browsen não estava em execução no horário"
+  },
+  "logDisconnected": {
+    "message": "Navegador não conectado"
+  },
+  "logTabCut": {
+    "message": "O controle da guia foi interrompido pelo navegador"
+  },
+  "logNotOwned": {
+    "message": "A aba já não era do agente"
+  },
+  "permissionSiteUntil": {
+    "message": "até $one$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "goToTab": {
+    "message": "Ir para a aba"
+  },
+  "permissionHelpRead": {
+    "message": "Lê as abas que você compartilha. Não abre nem altera nada."
+  },
+  "permissionHelpAll": {
+    "message": "Pergunta antes de cada alteração em uma página."
+  },
+  "permissionHelpSites": {
+    "message": "Nos sites com permissão, só pergunta antes de excluir para sempre ou mudar acessos."
+  },
+  "permissionHelp": {
+    "message": "Pergunta antes de enviar, pagar, excluir ou publicar."
+  },
+  "viewerHelp": {
+    "message": "Permite ver e usar as abas do agente em outro aplicativo."
+  },
+  "viewerHelpAll": {
+    "message": "Permite ver e usar todas as suas abas em outro aplicativo, não só as do agente."
+  },
+  "pairHelp": {
+    "message": "Cole o código mostrado por browsen setup no terminal. Só é preciso uma vez."
+  },
+  "disconnectedHelp": {
+    "message": "Abra seu aplicativo de agentes, como Claude ou Codex, e use o Browsen por ele."
+  },
+  "pairNext": {
+    "message": "Volte ao terminal e repita o comando browsen setup, adicionando: --resume --code"
+  },
+  "statusTaken": {
+    "message": "O agente não usa mais esta aba. Compartilhe-a para devolvê-la."
+  },
+  "logSearch": {
+    "message": "Buscar por site ou pelo que fez"
+  },
+  "logOlder": {
+    "message": "Ver anteriores"
+  },
+  "logFilterAll": {
+    "message": "Tudo"
+  },
+  "logFilterDelicate": {
+    "message": "Delicado"
+  },
+  "logFilterFailed": {
+    "message": "Com falhas"
+  },
+  "logNoMatch": {
+    "message": "Nada corresponde a esta busca."
+  },
+  "logByYou": {
+    "message": "Você permitiu"
+  },
+  "logBySite": {
+    "message": "Pela permissão do site"
+  },
+  "logByLevel": {
+    "message": "Sem perguntar, pelo seu nível"
+  },
+  "logBySchedule": {
+    "message": "Tarefa agendada que você aprovou"
+  },
+  "moreSettings": {
+    "message": "Mais ajustes"
+  },
+  "copy": {
+    "message": "Copiar"
+  },
+  "copied": {
+    "message": "Copiado."
   }
 }

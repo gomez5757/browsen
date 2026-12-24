@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { CallExtension } from '../agent-tools.js';
-import type { TableStore } from '../data/table-store.js';
+import { parseNumber, type TableStore } from '../data/table-store.js';
 import { isSensitive, scrubCollectionText } from '../data/scrub.js';
 import { asRecord } from './playback.js';
 import { inlineRecipe, recipeOrigin, type Recipe, type RecipeStore } from './store.js';
@@ -39,16 +39,19 @@ export function recipeBatchFailure(error: unknown) {
   if (extra) return { ok: false, error: 'PLAN_EXTRA_ARGS', next: `With planId pass only wait and browser. Put ${extra.replaceAll(',', ', ')} in the dryRun call and run it again.` };
   const errorCode = /^[A-Z][A-Z_0-9]*(?::https?:\/\/[^\s]+)?$/.test(code) ? code
     : code.startsWith('RECIPE_PARAM_MISSING:') ? 'RECIPE_PARAM_MISSING' : 'RECIPE_INVALID';
-  const next = {
+  const reason = /^RECIPE_INVALID: (.{1,300})/.exec(code)?.[1];
+  const next = reason ? `The recipe is not valid. ${reason}. Every find needs role and name, and a {{parameter}} takes only letters, digits and _ and no spaces.` : {
     DRY_RUN_REQUIRED: 'Call browsen_recipe_run with recipe or recipeId, from and dryRun: true.',
     PLAN_UNKNOWN: 'Run dryRun again to obtain a new planId.',
     RECIPE_ORIGIN_MISMATCH: 'Use a recipe on the exact origin of the collection.',
     ITEM_VALUE_UNSAFE: 'Use URL parameters that match [A-Za-z0-9_.~-]{1,128}. A single dot or two dots are invalid.',
     RECIPE_JOB_LIMIT: 'Wait for one of the three active batch jobs to finish or stop.',
+    RECIPE_ITEMS_NEED_RECIPE_ID: 'items replay a saved recipe: pass recipeId, or keep the inline recipe and take the rows of a collection with from.',
     ACTION_NOT_ALLOWED: 'Use dryRun without probe, or have the user change the browser permission level.',
     COLLECT_UNKNOWN: 'Run browsen_collect and use its collection ID.',
     PLAN_TOO_LARGE: 'Select at most 5,000 collection rows.',
     PLAN_EMPTY: 'Check the collection and select at least one row.',
+    NUMBER_AMBIGUOUS: 'A number such as 12.345 can mean thousands or decimals. Declare that recipe parameter as text to write it exactly as collected, or leave those rows out.',
     ITEM_NOT_FOUND: 'Check the requested _row values with browsen_query.',
     RECIPE_PARAM_MISSING: 'Provide each recipe parameter in values or select rows with the corresponding fields.',
   }[errorCode] ?? 'Check the recipe, collection, browser and permission level.';
@@ -57,6 +60,7 @@ export function recipeBatchFailure(error: unknown) {
 
 type Plan = Awaited<ReturnType<typeof buildPlan>>;
 async function buildPlan(input: unknown, recipes: RecipeStore, tables: TableStore) {
+  if (asRecord(input).recipe !== undefined && asRecord(input).items !== undefined) throw new Error('RECIPE_ITEMS_NEED_RECIPE_ID');
   const parsed = planRequest.safeParse(input);
   if (!parsed.success) throw new Error('RECIPE_INVALID');
   const args = parsed.data;
@@ -65,12 +69,13 @@ async function buildPlan(input: unknown, recipes: RecipeStore, tables: TableStor
   const recipe = args.recipeId ? await recipes.load(args.recipeId) : inlineRecipe(args.recipe, `inline-${id}`);
   const origin = recipeOrigin(recipe);
   const from = args.from;
+  const skipped = { unparsed: 0 };
   let selected: ReturnType<TableStore['selectCollection']> = [];
   if (from) {
     if (!tables.hasCollection(from.snapshotId)) throw new Error('COLLECT_UNKNOWN');
     if (tables.collectionOrigin(from.snapshotId) !== origin) throw new Error('RECIPE_ORIGIN_MISMATCH');
     if (from.rows?.some(row => !tables.collectionRow(from.snapshotId, row))) throw new Error('ITEM_NOT_FOUND');
-    selected = tables.selectCollection(from.snapshotId, { ...from.where, ...(from.rows && { rows: from.rows }) });
+    selected = tables.selectCollection(from.snapshotId, { ...from.where, ...(from.rows && { rows: from.rows }) }, skipped);
     if (selected.length > 5000) throw new Error('PLAN_TOO_LARGE');
     if (!selected.length) throw new Error('PLAN_EMPTY');
   }
@@ -82,7 +87,10 @@ async function buildPlan(input: unknown, recipes: RecipeStore, tables: TableStor
       if (isSensitive(name)) continue;
       const value = name === 'key' ? raw.key : name === '_row' ? row
         : Object.hasOwn(raw.values, name) ? raw.values[name] : undefined;
-      if (value !== null && value !== undefined) values[name] = param.type === 'number' ? Number(value) : String(value);
+      // "12.345" is twelve thousand on a Spanish page and twelve in an API: never guess what gets written.
+      if (param.type === 'number' && typeof value === 'string' && /^\D*[1-9]\d{0,2}[.,]\d{3}\D*$/.test(value)) throw new Error('NUMBER_AMBIGUOUS');
+      const parsed = param.type === 'number' && typeof value === 'string' ? parseNumber(value) : value;
+      if (parsed !== null && parsed !== undefined) values[name] = param.type === 'number' ? Number(parsed) : String(parsed);
     }
     return values;
   }) : [args.values ?? {}];
@@ -91,9 +99,10 @@ async function buildPlan(input: unknown, recipes: RecipeStore, tables: TableStor
     const name = asRecord(step.find).name;
     return typeof name === 'string' ? `${step.do} ${scrubCollectionText(name).slice(0, 60)}` : step.do;
   })];
-  const columns = ['_row', 'date', 'text'].filter(field => field === '_row' || selected.some(row => Object.hasOwn(row, field)));
+  // The field the rows were chosen by is what tells whether the choice is right.
+  const columns = [...new Set(['_row', 'date', 'text', ...(from?.where ? [from.where.field] : [])])].filter(field => field === '_row' || selected.some(row => Object.hasOwn(row, field)));
   return {
-    args, recipe, planId, origin, rows, items, steps,
+    args, recipe, planId, origin, rows, items, steps, unparsed: skipped.unparsed,
     sample: { columns, rows: selected.slice(0, 5).map(row => columns.map(field => row[field] ?? null)) },
     paceMs: args.paceMs ?? (from ? 1500 : 0), expiresAt: Date.now() + lifetimeMs,
   };

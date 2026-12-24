@@ -1,8 +1,9 @@
+import { isWeb } from './protocol.js';
 import type { ActionKind } from '@browsen/core-protocol';
 import type { SiteChoice } from './handover-card.js';
 import { captureTabScreenshot } from './page-screenshot.js';
 import { handover } from './user-io.js';
-import { ch, E_CANCEL, E_DENIED, entries, fail, isInt, isNum, isStr, min, mp, nonEmpty, now, parseUrl, quiet, res, st, storageCache, urlOrigin, uuid, type TabSession } from './cdp-session.js';
+import { jStr, E_CHG, ch, E_CANCEL, E_DENIED, entries, fail, frameTree, isInt, isNum, isStr, min, mp, nonEmpty, now, parseUrl, quiet, res, st, storageCache, urlOrigin, uuid, type TabSession } from './cdp-session.js';
 import { normalizeName } from './page-tree.js';
 import { ensurePermissionRules, getPermissionRules } from './permission-rules.js';
 import { redactSensitiveText } from './redact-sensitive.js';
@@ -18,13 +19,18 @@ const levelStore = storageCache<Level>('local', permissionKey, raw => isLevel(ra
 export const readLevel = (): Promise<Level> => levelStore.read();
 
 let updates: Promise<unknown> = res();
+let transition: ((level: Level) => Promise<void>) | undefined;
+export function onModeChange(fn: typeof transition) { transition = fn; }
 export function updatePermission(level: unknown, fromPopup: boolean): Promise<Level> {
   if (!isLevel(level)) fail('INVALID_PERMISSION_LEVEL');
   const res = updates.then(async () => {
-    if (!fromPopup && levels.indexOf(level) < levels.indexOf(await readLevel())) fail('PERMISSION_LOWERING_REQUIRES_POPUP');
-    await local().set({ [permissionKey]: level });
+    const previous = await readLevel();
+    if (level === previous) return level;
+    if (!fromPopup && levels.indexOf(level) < levels.indexOf(previous)) fail('PERMISSION_LOWERING_REQUIRES_POPUP');
+    clearBatchApprovals();
+    if (transition) await transition(level);
+    else await local().set({ [permissionKey]: level });
     levelStore.set(local(), level);
-    if (level === READ_ONLY) clearBatchApprovals();
     return level;
   });
   updates = quiet(res);
@@ -32,10 +38,9 @@ export function updatePermission(level: unknown, fromPopup: boolean): Promise<Le
 }
 
 export function requireWrite(level: Level): void {
-  if (level === READ_ONLY) fail(E_DENIED, { hint: 'Change permissions in the popup.' });
+  if (level === READ_ONLY) fail(E_DENIED);
 }
 
-const COOKIES = /\bcookies?\b/;
 const delicateCache = new WeakMap<object, Map<string, boolean>>();
 const classifyCache = new WeakMap<object, Map<string, ForcedAction | undefined>>();
 
@@ -55,7 +60,7 @@ export function isDelicate(role = '', name = '', submits = false): boolean {
   const rules = getPermissionRules();
   return memoRule(delicateCache, rules, name, () => {
     const t = normalizeName(name);
-    return rules.delicate.test(t) && !COOKIES.test(t);
+    return rules.delicate.test(t);
   });
 }
 
@@ -80,7 +85,7 @@ export function classifyAction(url: string, role = '', name = ''): ForcedAction 
 }
 
 const validGrant = (exp: unknown): exp is number | null => exp === null || (isNum(exp) && exp > now());
-const siteHost = (url: string) => /^https?:\/\//i.test(url) ? parseUrl(url)?.host ?? '' : '';
+const siteHost = (url: string) => isWeb(url) ? parseUrl(url)?.host ?? '' : '';
 
 export async function listSitePermissions(): Promise<{ host: string; expiresAt: number | null }[]> {
   return entries(await local().get(null))
@@ -104,7 +109,7 @@ export function approvalSource(level: Level, url: string, delicate: boolean, sch
   return level === ASK_ALL || (delicate && level === ASK_SENS) ? 'user' : 'level';
 }
 
-const tr = (key: string, values?: string[]) => chrome.i18n?.getMessage?.(PK + key, values);
+const tr = (key: string, values?: string[]) => chrome.i18n.getMessage(PK + key, values);
 
 export async function askApproval(args: {
   message: string; timeoutMs: number; signal?: AbortSignal | undefined; tabId?: number; point?: { backendNodeId: number }; siteOptions?: boolean;
@@ -118,23 +123,30 @@ export async function askApproval(args: {
 export async function approveAction(
   level: Level, action: string, { url, delicate, label, point, force, kind }: {
     url: string; delicate?: boolean; label?: string | undefined; point?: { backendNodeId: number } | undefined; force?: boolean; kind?: ForcedAction | undefined;
-  }, tab?: TabSession, scheduled: boolean | 'batch' = false,
+  }, tab?: TabSession, scheduled: boolean | 'batch' = false, validate?: () => Promise<void>,
 ): Promise<ApprovedBy> {
   requireWrite(level);
-  const host = siteHost(url), key = sitePrefix + host, siteOk = !!host && !scheduled && !force && !kind;
+  const host = siteHost(url), key = sitePrefix + host, siteOk = action !== 'webmcp' && !!host && !scheduled && !force && !kind;
   const saved = siteOk && level !== NO_ASK ? (await ch()?.storage?.local.get(key))?.[key] : undefined;
   const by = approvalSource(level, url, !!delicate, scheduled, force || !!kind, validGrant(saved) ? saved : undefined);
   if (by === 'site') { requireWrite(await readLevel()); tab?.check(); }
   if (by === 'user') {
-    const verb = tr('Action_' + (kind ?? action)) || (kind
-      ? { oauth: 'autorizar el acceso de una aplicación', sensitive_change: 'cambiar permisos o accesos', permanent_delete: 'borrar para siempre' }[kind]
-      : 'interactuar');
-    const quoted = label ? ` «${label.slice(0, 60)}»` : '';
-    const message = tr('Request', [verb, quoted, host]) || `El agente quiere ${verb}${quoted} en ${host}.`;
-    const choice = await askApproval({ message, timeoutMs: (tab?.remaining() ?? 100_000) - 200, siteOptions: siteOk,
+    const verb = tr('Action_' + (kind ?? action)), short = label && label.length > 60 && action !== 'uploads' ? label.slice(0, 59) + '…' : label;
+    const quoted = short ? kind ? ` («${short}»)` : ` «${short}»` : '';
+    const message = tr('Request', [verb, quoted, host]);
+    const nav = tab?.navs;
+    const documentKey = async () => {
+      if (!tab) return;
+      const { id, loaderId, url, securityOrigin } = (await frameTree(tab.root)).frame;
+      return jStr([id, loaderId, url, securityOrigin]);
+    };
+    const before = await documentKey();
+    const choice = await askApproval({ message, timeoutMs: (tab?.left() ?? 100_000) - 200, siteOptions: siteOk,
       signal: tab?.signal, ...(tab && { tabId: tab.tabId }), ...(point && { point }) });
     tab?.check();
     requireWrite(await readLevel());
+    await validate?.();
+    if (before !== await documentKey() || nav !== tab?.navs) fail(E_CHG);
     if (choice && siteOk) await local().set({ [key]: choice === 'site24h' ? now() + DAY : null });
     else if (action === 'goto' && !kind) approvedHosts.add(host);
   }
@@ -142,18 +154,21 @@ export async function approveAction(
 }
 
 const approvedHosts = st<string>();
-export const carriesData = (url: URL) => url.search.length > 1 || url.hash.length > 1 || url.pathname.split('/').some(p => p.length >= 32);
+export const carriesData = (url: URL) => url.search.length > 1 || url.hash.length > 1 || url.pathname.split('/').some(p => p.length >= 32)
+  || url.hostname.length >= 64 || url.hostname.split('.').some(p => p.length >= 32);
 
 export async function approveNavigation(level: Level, url: string, fromUrl: string | undefined, tab?: TabSession, scheduled: boolean | 'batch' = false) {
   await ensurePermissionRules();
-  const target = new URL(url), from = fromUrl ? parseUrl(fromUrl)?.host ?? '' : '';
-  const delicate = target.host !== from && !approvedHosts.has(target.host) && carriesData(target);
+  const target = new URL(url), from = fromUrl ? parseUrl(fromUrl)?.host ?? '' : '', label = target.pathname + target.search + target.hash;
+  // A request without a page of its own (fetch) comes from its own address: what that address does is all there is to ask about.
+  const delicate = fromUrl === url ? getPermissionRules().actionUrl.test(label.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase())
+    : target.host !== from && !approvedHosts.has(target.host) && carriesData(target);
   const kind = classifyAction(url);
-  return approveAction(level, 'goto', { url, delicate, label: `${target.pathname}${target.search}${target.hash}`.replace(/^\/$/, ''), kind, force: !!kind }, tab, scheduled);
+  return approveAction(level, 'goto', { url, delicate, label: label.replace(/^\/$/, ''), kind, force: !!kind }, tab, scheduled);
 }
 
 export const scheduleApprovalMessage = (recipeId: string, summary = ''): string =>
-  `${tr('Schedule', [recipeId]) || '¿Permitir la ejecución programada?'}${summary ? ` · ${summary.slice(0, 200)}` : ''}`;
+  `${tr('Schedule', [recipeId])}${summary ? ` · ${summary.slice(0, 200)}` : ''}`;
 
 type BatchGrant = { o: string; p: string; r?: number; e: number };
 const batchGrants = mp<string, BatchGrant>();
@@ -177,7 +192,7 @@ export function batchApproval(level: Level, url: string, daemon: Record<string, 
 
 export async function approveBatch(args: Record<string, unknown>, context: { deadline?: number; signal?: AbortSignal }): Promise<{ token?: string }> {
   const { origin, planId, row, summary } = args, bad = (): never => fail('INVALID_BATCH');
-  if (!isStr(origin) || !/^https?:\/\//i.test(origin) || urlOrigin(origin) !== origin ||
+  if (!isStr(origin) || !isWeb(origin) || urlOrigin(origin) !== origin ||
       !nonEmpty(planId) || planId.length > 200 || !nonEmpty(summary) || summary.length > 4000 ||
       (row !== undefined && (!isInt(row) || row < 1))) return bad();
   const level = await readLevel();
@@ -189,7 +204,7 @@ export async function approveBatch(args: Record<string, unknown>, context: { dea
     else if (matchGrant(g, level, origin, planId, row)) return { token };
   }
   const epoch = batchEpoch, host = new URL(origin).host, label = `${level === ASK_ALL ? `#${row} · ` : ''}${redactSensitiveText(summary)}`;
-  await askApproval({ message: tr('Batch', [host, label]) || `¿Permitir este lote en ${host}? ${label}`,
+  await askApproval({ message: tr('Batch', [host, label]),
     timeoutMs: (context.deadline ?? Infinity) - now() - 200, signal: context.signal });
   const cur = await readLevel();
   requireWrite(cur);

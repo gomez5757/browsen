@@ -1,18 +1,11 @@
-import type { CardText } from '../mv3/handover-card.js';
 import type { Snapshot, TabAction } from '../mv3/live-exec.js';
 import type { FetchResult, FrameTable, TableScan } from '../mv3/page-data.js';
 import type { Candidate } from '../mv3/page-fields.js';
 import type { Article, Content, Link } from '../mv3/page-read.js';
 import type { DecoratedPage, Decorations } from '../mv3/page-screenshot.js';
-import type { WebmcpCallResult, WebmcpListResult } from './webmcp.js';
 
 type SecretFn = (v: string) => boolean;
 type JsonRecord = Record<string, unknown>;
-type Annotations = Partial<Record<'readOnlyHint' | 'consequentialHint' | 'untrustedContentHint' | 'debugging', boolean>>;
-type McpTool = { name: string; title?: string; description?: string; inputSchema?: unknown; annotations?: Annotations; source?: Window };
-type ModelContext = { getTools(): Promise<McpTool[]>; executeTool(tool: McpTool, input: object, options: { signal: AbortSignal }): Promise<unknown> };
-type LegacyContext = { listTools(): McpTool[]; executeTool(name: string, input: string): Promise<unknown> };
-type CallGuard = { url: string; timeOrigin: number; readOnly: boolean; consequential: boolean; title: string };
 
 export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
   const G = globalThis as unknown as Record<string, unknown>, D = G.document as Document, L = G.location as Location, DE = D?.documentElement;
@@ -63,10 +56,10 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
   switch (op) {
     case 0: return vp();
     case 1: {
-      const [isSecret, priv, { attribute: mark, mask, refs, closedCount = 0, maxWidth }, ...nodes] = a as [SecretFn, SecretFn, Decorations, ...Node[]];
+      const [isSecret, known, { attribute: mark, mask, refs, closedCount = 0, maxWidth }, ...nodes] = a as [SecretFn, SecretFn, Decorations, ...Node[]];
       const undo: (() => void)[] = [], frames: [HTMLIFrameElement, Document, string | undefined][] = [], win = G as unknown as EventTarget;
       let count = 0;
-      const markEl = (e: Element) => { const p = gr(e, mark); undo.push(() => p === null ? ra(e, mark) : sa(e, mark, p)); sa(e, mark, ''); };
+      const markEl = (e: Element, how = '') => { const p = gr(e, mark); undo.push(() => p === null ? ra(e, mark) : sa(e, mark, p)); sa(e, mark, how); };
       const restore = () => {
         cT(tm); removeEventListener('pagehide', restore); delete G[mark];
         for (let i = undo.length; i--;) undo[i]!();
@@ -75,6 +68,42 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
       const tm = sT(restore, 60_000);
       G[mark] = restore; on(win, 'pagehide', restore, { once: true });
       const pw = 'input[type="password" i]', failM = (): never => { throw new Error('SCREENSHOT_MASK_FAILED'); }, TP = 'transition-property', OP = 'opacity';
+      // Phone numbers, and a password, PIN or card code that stands beside its label.
+      const phone = /(?<![\w.,-])(?:(?:\+|00)\d{1,3}[ .-]?\d(?:[ .-]?\d){7,11}|[6-9]\d\d([ .-]?)\d{3}\1\d{3}|[6-9]\d\d([ .-]?)\d\d\2\d\d\2\d\d)(?![\w,]|\.\d|\/20\d\d)/;
+      const labelRe = /^(?:(?:tu|mi|nueva|your|new) )?(?:contrase[ñn]a(?: temporal)?|clave(?: de acceso(?: online)?| de firma| de un solo uso| permanente| secreta| personal| (?:del? )?wi-?fi)?|contrase[ñn]a (?:del? )?wi-?fi|n[uú]mero secreto|passcode|kennwort|passwort|password|passwd|pass|credentials?|credencial(?:es)?|pin(?: (?:del? |de la |de tu )?tarjeta)?|cvv2?|cvc2?|c[oó]digo (?:de seguridad|(?:de )?verificaci[oó]n|sms)|(?:security|verification) code|(?:aws_)?secret_access_key|secreto aws|pasaporte|passport|n(?:af|u?ss)|(?:n[ºo°]|n[uú]mero)\.? (?:de )?(?:afiliaci[oó]n )?(?:(?:a|de) la )?seguridad social)\s*:?$/i;
+      // Cells read together, "F-11", "2026-11-12" and "143,00", would add up to a card number. So would "2023 2024 2025 2026".
+      const priv = (t: string, v = t.replace(/\d{4}-\d\d-\d\d|\d\d-\d\d-\d{4}|(?<![\d-] ?)(?:(?:19|20)\d\d[ -]){2,}(?:19|20)\d\d(?![ -]?\d)/g, ' ')) => known(v) || phone.test(v.replace(/\p{Zs}/gu, ' ')) || /\b(?:cvv2?|cvc2?|pin)(?: (?:del?|de la|de tu) \p{L}+)?(?: es| is)?[\s:]{1,3}\d{3,8}\b/iu.test(v)
+        // Landline and Spanish account number. Written in one go, only its check digits tell it from a parcel number.
+        || /(?<![\w.,/-])(?:[89]\d|\([89]\d\))([ .-])\d{3}\1\d\d\1\d\d(?![\w,])|(?<!\d)\d{4}([ -])\d{4}\2\d\d\2\d{10}(?!\d)/.test(v) || (v.match(/(?<!\d)\d{20}(?!\d)/g) ?? []).some(n => {
+          const digit = (s: string) => { const r = 11 - [...s].reduce((t, c, i) => t + +c * [1, 2, 4, 8, 5, 10, 9, 7, 3, 6][i]!, 0) % 11; return r > 9 ? 11 - r : r; };
+          return n.slice(8, 10) === `${digit('00' + sl(n, 8))}${digit(n.slice(10))}`; })
+        // A password, code or key told in a sentence, as the daemon hides it in text.
+        || /(?<![\p{L}\d]|palabras? )(?:contrase[ñn]a|clave|password|pass)(?: (?:temporal|provisional|inicial|nueva|actual|personal|secreta|de acceso))?(?: (?:del?|de la|para(?: el| la)?|for|of)(?: [\p{L}-]+){1,2}?)?(?: es| is)?\s*[:=→]?\s+(?=[^\s]*\d)(?=[^\s]*[^\d\s])[^\s]{6,}/iu.test(v)
+        || /(?<![\p{L}\d])(?:contrase[ñn]a|password)(?: (?:del?|de la|para(?: el| la)?|for|of)(?: [\p{L}-]+){1,2}?)?(?: es| is)[\s:]+(?!(?:obligatori|necesari|requerid|(?:in)?correct|(?:in)?v[aá]lid|(?:in)?segur|d[eé]bil|fuerte|robusta|distint|diferent|demasiado|personal|privad|confidencial|secret|caducad|temporal|opcional|cifrad|protegid|required|wrong|expired|secure|strong|missing|optional|hidden|visible|encrypted|protected|different)\p{L}*)\S{6,}\s*$/iu.test(v)
+        || /(?<![\p{L}\d]|palabras? )(?:pin(?: [\p{L}-]+){1,4}\s*[:=→]\s*\d{4,8}(?!\d)|(?:contrase[ñn]a(?: [\p{L}-]+){0,3}|clave (?:permanente|online|digital|din[aá]mica|de un solo uso|de acceso(?: [\p{L}-]+){1,2})|n[uú]mero secreto|passcode|kennwort|passwort|credentials?|credencial(?:es)?|(?:secret|access) code)\s*(?:[:=→]|[–-] )\s*(?:\d{4,12}(?![\d.,/-]*\d)|(?=\S*\d)(?=\S*\p{L})\S{6,}))/iu.test(v)
+        // An environment variable, a passport, an access key made of digits.
+        || /\buser_?pass\s*[:=]\s*\S{6,}|\bclave (?:del? )?wi-?fi\s*[:=]\s*\S{6,}/i.test(v)
+        || /(?<![a-z\d])[a-z\d]+(?:_[a-z\d]+)*_(?:password|passwd|pwd|secret|key|token)["']?\s*[:=]\s*["']?\S{6,}/i.test(v)
+        || /(?:pasaporte|passport)[^\n\d]{0,20}?(?:\b[A-Z]{2,3}\d{6,7}|(?:no|n[uú]mero|number|n[ºo°])\.?:? ?\d{8,9})\b|clave (?:de (?:acceso|firma)|personal|secreta)\W{1,3}\d{4,}/i.test(v)
+        || /(?<![\d.,/]|\d-|[\p{L}\d]{2}-)\d{4,8} (?:es|is) (?:tu|su|el|your|the)(?: \p{L}+){0,2} (?:c[oó]digo|code)|(?<!\p{L})(?:usa|use|introduce|escribe|teclea|enter)(?: el c[oó]digo| (?:the )?code)? \d{4,8} (?:para|to) (?:iniciar|verificar|entrar|acceder|confirmar|sign|log|verify|confirm)/iu.test(v)
+        || /(?:c[oó]digo|code|otp|pin)(?: (?:de (?:verificaci[oó]n|seguridad|acceso|confirmaci[oó]n)|sms))?(?: es| is)?[\s:]{1,3}\d{3}[ -]?\d{3}(?!\d)|c[oó]digo sms(?: es)?[\s:]{1,3}\d{4,8}(?!\d)/i.test(v)
+        || /-----BEGIN [A-Z ]*PRIVATE KEY|secret_access_key[\s:="]+[\w/+]{20}|(?:recovery|backup) (?:codes?|key)\W|c[oó]digos? de (?:recuperaci[oó]n|respaldo)\W+[\w-]*\d|(?:frase semilla|(?:seed|recovery) phrase|frase de recuperaci[oó]n|mnemonic)\W+(?:[a-z]+\s+){11}/i.test(v)
+        || /\/(?:reset|verify|invite|magic|token)\/[\w-]{16,}/i.test(v)
+        || /(?<!\p{L})(?:secreto|secret key|clave secreta|(?:clave|clave de) api)["*]{0,2}\s*[:=]\s*(?=\S*\d)[\w/+=.-]{12,}/iu.test(v)
+        // Social security number.
+        || /(?<![\w/])\d{2}[/ -]\d{7,8}[/ -]\d{2}(?![\w/])|(?:seguridad social|\bn(?:af|u?ss))\D{1,12}\d{12}(?!\d)/i.test(v)
+        // An AWS secret key with no name beside it.
+        || /(?<![\w/+=])(?=[a-z\d/+]*[A-Z])(?=[A-Z\d/+]*[a-z])(?=[A-Za-z/+]*\d)[A-Za-z\d/+]{40}(?![\w/+=])/.test(v);
+      const labelled = (e: Element) => {
+        // A label is never the value of the label before it.
+        if (ma(e, 'th,dt,label')) return false;
+        const p = e.previousElementSibling, row = e.parentElement as HTMLTableRowElement | null, head = tn(e) === 'TD' ? (e.closest('table') as HTMLTableElement).rows?.[0] : null;
+        if (head && head !== row && row?.cells.length === head.cells.length) {
+          const name = tr(tc(head.cells[(e as HTMLTableCellElement).cellIndex]!));
+          if (/^claves?$/i.test(name) ? [...head.cells].some(c => /^(?:usuari[oa]s?|user(?:name)?|login|e-?mail|correo.*|cuenta|account)$/i.test(tr(tc(c)))) : head.cells.length > 1 && /^contrase[ñn]as$|^passwords$/i.test(name) || labelRe.test(name) && !/^claves?(?! .*wi-?fi)/i.test(name)) return !!tr(tc(e));
+        }
+        // A label with its own field inside says nothing about what comes next.
+        return !!p && !qs(p, 'input,select,textarea') && !!tr(tc(e)) && tc(p).length < 60 && labelRe.test(tr(tc(p))); };
       const sens = (v: string) => isSecret(v) || priv(v), named = (e: Element) => secFld(e, sens, FLD), gpv = (s: CSSStyleDeclaration, p: string) => s.getPropertyValue(p);
       const hide = (e: Element, prop: string, val: string) => {
         const s = (e as HTMLElement).style, had = ha(e, ST);
@@ -85,11 +114,90 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
         }
         if (gpv(CS(e), prop) !== val && gcr(e).length) failM();
       };
+      const blanks: DOMRect[] = [], spot0 = (e: Element) => { const r = rc(e), c = CS(e); if (od(e) === D && r.width > 20 && r.height > 12 && c.visibility === VI && +c.opacity > 0) blanks.push(r); };
+      const MAIL = /[\p{L}\p{N}\p{M}.!#$%'*+^_`{|}~-]{1,64}@(?:[\p{L}\p{N}-]+\.)+[\p{L}\p{N}-]+/gu;
       const visit = (root: Document | ShadowRoot) => {
-        const d = od(root) ?? root as Document, masked: Element[] = [];
+        const d = od(root) ?? root as Document, masked: Element[] = [], view = d.defaultView as unknown as { CSS?: { highlights?: Map<string, unknown> }; Highlight?: new () => Set<Range> & { priority: number }; getSelection?(): Selection | null } | null;
+        // What the page has selected is painted over any other colour, so there the selection itself goes grey.
+        const picked = view?.getSelection?.()?.isCollapsed === false;
+        const PICK = 'data-browsen-picked';
         let sheet: HTMLStyleElement | undefined;
+        const style = () => {
+          if (sheet) return;
+          const s = sheet = mk(ST, '', `[${mark}]:not([${mark}=box]){${imp(`${TP}:${NO};${OP}:0;visibility:${HI}`)}}*::highlight(${mark}){color:transparent;-webkit-text-fill-color:transparent;background-color:#9aa0a6;text-shadow:none;text-decoration:none}${picked ? `[${PICK}]:not(#_):not(#_)::selection{${imp('color:transparent;-webkit-text-fill-color:transparent;background-color:#9aa0a6;text-shadow:none')}}` : ''}`, d) as HTMLStyleElement;
+          undo.push(() => s.remove());
+          ('documentElement' in root ? root.head ?? root.documentElement : root).append(s);
+        };
+        // Only the private part of a sentence is covered, even told in several pieces, one element for each: the words around it, the row and its buttons stay.
+        const START = /\b[A-Z]{2}\d\d(?: ?\d{4})* +\|/, known2 = (t: string) => priv(t) || START.test(t);
+        const words = (e: Element, deep: boolean): [Text | null, string][] => [...e.childNodes].flatMap((n): [Text | null, string][] => nt(n) === 3 ? [[n as Text, n.nodeValue ?? '']]
+          : !isE(n) || ma(n as Element, 'script,style,title,option,select') ? []
+          // What a child holds whole is covered in its turn.
+          : !deep ? [[null, ' ']] : priv(tc(n)) || labelled(n as Element) ? [[null, ' | ']] : words(n as Element, deep));
+        const cover = (e: Element, deep = false): boolean => {
+          const all = view?.CSS?.highlights, spots: [Text, number, number][] = [];
+          // Drawn text takes its colour from "fill", which a highlight does not change.
+          if (!all || !view?.Highlight || (e as SVGElement).ownerSVGElement || ma(e, 'script,style,title,option,select')) return false;
+          const parts = words(e, deep);
+          let text = parts.map(part => part[1]).join('');
+          const spot = (from: number, to: number) => {
+            let at = 0;
+            for (const [n, t] of parts) {
+              const start = Math.max(from - at, 0), end = Math.min(to - at, t.length);
+              if (n && start < end && t.slice(start, end).trim()) spots.push([n, start, end]);
+              at += t.length;
+            }
+            text = sl(text, from) + ' '.repeat(to - from) + text.slice(to);
+          };
+          if (labelled(e)) spot(0, text.length);
+          while (known2(text)) {
+            const list = [...text.matchAll(/\S+/g)], begin = (i: number) => list[i]!.index, end = (i: number) => begin(i) + list[i]![0].length;
+            let first = 0, last = list.length - 1;
+            // The shortest stretch of words that still gives it away.
+            for (let lo = 0, hi = last; lo < hi;) { const mid = (lo + hi + 1) >> 1; if (known2(text.slice(begin(mid)))) first = lo = mid; else hi = mid - 1; }
+            for (let lo = first, hi = last; lo < hi;) { const mid = (lo + hi) >> 1; if (known2(text.slice(begin(first), end(mid)))) last = hi = mid; else lo = mid + 1; }
+            // The other groups of the same number.
+            const group = /^(?:[+(]{0,2}[A-Z]{0,2}\d[\d.\/()-]*[A-Z]?|[A-Z])[,.;)]?$/, told = first < last && /^\p{L}{3}/u.test(list[first]![0]);
+            while (first && group.test(list[first - 1]![0])) first--;
+            while (last < list.length - 1 && group.test(list[last + 1]![0])) last++;
+            let from = begin(first), to = end(last);
+            // A secret known by its label goes on until the sentence ends, and a private key or a list of codes until everything does.
+            if (told) {
+              to = /PRIVATE KEY-|recuperaci|respaldo|recovery|backup|semilla|seed|mnemonic/i.test(text.slice(from, to)) ? text.length : Math.max(to, to + text.slice(to).search(/[·|\n]|$/));
+              // Its label stays when it says nothing by itself.
+              const label = /^[^:\d]{2,40}:\s+(?=\S)/.exec(text.slice(from, to))?.[0].length ?? 0;
+              text = sl(text, from) + ' '.repeat(label) + text.slice(from + label);
+              from += label;
+            }
+            spot(from, to);
+          }
+          style();
+          let set = all.get(mark) as InstanceType<NonNullable<typeof view.Highlight>> | undefined;
+          if (!set) { set = new view.Highlight(); set.priority = 2 ** 31 - 1; all.set(mark, set); undo.push(() => { all.delete(mark); }); }
+          for (const h of new Set(spots.map(s => s[0].parentElement ?? e))) {
+            const c = CS(h);
+            if (gpv(c, '-webkit-background-clip') === 'text') return false;
+            if (picked && !ha(h, PICK)) { sa(h, PICK, ''); undo.push(() => ra(h, PICK)); }
+            if ([`::highlight(${mark})`, ...(picked ? ['::selection'] : [])].some(p => !/^(?:transparent|rgba\(0, 0, 0, 0\))$/.test(d.defaultView!.getComputedStyle(h, p).color))) return false;
+            if (c.textShadow !== NO) hide(h, 'text-shadow', NO);
+          }
+          for (const [n, from, to] of spots) { const r = d.createRange(); r.setStart(n, from); r.setEnd(n, to); set.add(r); }
+          count += spots.length;
+          return true;
+        };
+        // A private key told in several lines, each in its own element: from its first line to its last.
+        const BEG = /-BEGIN [A-Z ]*PRIVATE KEY-/, END = /-END [A-Z ]*PRIVATE KEY-/, pem = (n: Node) => { const t = tc(n), at = t.search(BEG); return at >= 0 && END.test(t.slice(at)); };
+        for (const e of qa(root, '*')) {
+          if (!e.childElementCount || ma(e, 'script,style') || !pem(e)) continue;
+          const kids = [...e.childNodes];
+          if (kids.some(pem)) continue;
+          const part = kids.slice(kids.findIndex(n => BEG.test(tc(n))), kids.reduce((last, n, i) => END.test(tc(n)) ? i : last, 0) + 1);
+          style();
+          for (const n of part.some(n => !isE(n) && tr(tc(n))) ? [e] : part) if (isE(n)) { markEl(n as Element); masked.push(n as Element); }
+        }
         for (const e of qa(root, '*')) {
           if (sr(e)) visit(sr(e)!);
+          if (masked.includes(e)) continue;
           let mf = false;
           if (ic(e) && ma(e, 'iframe,frame')) {
             let ch: Document | null = null;
@@ -100,16 +208,32 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
           const inp = ma(e, 'input,textarea'), ed = ma(e, '[contenteditable=""],[contenteditable="true" i],[contenteditable="plaintext-only" i]');
           const img = ma(e, 'img,svg') && spl('alt,aria-label,title,src').some(n => sens(ga(e, n)));
           const cc = ma(e, 'canvas') && posR(rc(e)) ? CS(e) : 0, cv = !!cc && cc.visibility === VI && +cc.opacity > 0;
-          if (!mf && !img && !cv && !ma(e, pw) && !((inp || ed) && named(e))) {
+          const beside = !inp && !ed && labelled(e);
+          // A field or a picture under the label is hidden with everything around it.
+          if (beside && !qs(e, 'input,select,textarea,img,svg,canvas,video,iframe') && cover(e, true)) continue;
+          if (!mf && !img && !cv && !ma(e, pw) && !((inp || ed) && named(e)) && !beside && !(inp && labelled(e))) {
             const v = inp ? (e as HTMLInputElement).value
-              : ed || (!e.childElementCount && !ma(e, 'script,style,title')) || ma(e, 'td,th,[role="cell"],[role="gridcell"]') ? tc(e) : '';
-            if (!v || !priv(v)) continue;
+              : ma(e, 'script,style,title') ? '' : tn(e) === SE ? tc((e as HTMLSelectElement).selectedOptions[0])
+              : ed || !e.childElementCount || ma(e, 'td,th,[role="cell"],[role="gridcell"]') ? tc(e)
+              // Its own words, next to a button, an icon or a label.
+              : [...e.childNodes].map(n => nt(n) === 3 ? n.nodeValue : ' ').join(' ');
+            // Or a number told in pieces, one element for each group. The closest element that holds them all is enough.
+            const pieces = () => {
+              // A paragraph with words of its own may be long; a mere container of other blocks may not.
+              const own = !!v?.trim(), t = e.childElementCount && (own || e.childElementCount < 25) && !ma(e, 'script,style,title') ? tc(e) : '';
+              if (!t || t.length > (own ? 2000 : 200) || !priv(t)) return false;
+              return known2(words(e, true).map(part => part[1]).join(''));
+            };
+            // Words the styles add.
+            const added = () => ['::before', '::after', '::marker'].some(p => { const content = d.defaultView?.getComputedStyle(e, p).content ?? ''; return content.length > 9 && priv(content.slice(1, -1)); });
+            const own = !!v && priv(v), deep = pieces(), more = added();
+            if (!own && !deep && !more) continue;
+            if (!inp && !ed && !more && (!own || cover(e, ma(e, 'td,th,[role="cell"],[role="gridcell"]'))) && (!deep || cover(e, true))) continue;
           }
-          if (!sheet) {
-            const s = sheet = mk(ST, '', `[${mark}]{${imp(`${TP}:${NO};${OP}:0;visibility:${HI}`)}}`, d) as HTMLStyleElement;
-            undo.push(() => s.remove());
-            ('documentElement' in root ? root.head ?? root.documentElement : root).append(s);
-          }
+          // A field stays in place as a grey box, so the form is still understood.
+          if (inp) { markEl(e, 'box'); hide(e, 'background-image', NO); hide(e, 'background-color', 'rgb(154, 160, 166)'); hide(e, 'filter', 'contrast(0)'); count++; continue; }
+          style();
+          if (ma(e, 'iframe,frame')) spot0(e);
           markEl(e); masked.push(e);
         }
         for (const e of masked) { const c = CS(e), ct = isCt(c), p = ct ? 'visibility' : OP, v = ct ? HI : '0'; if (gpv(c, p) !== v) hide(e, p, v); }
@@ -117,9 +241,11 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
       };
       const okAnn = (e: Element): boolean => {
         if (!ic(e) || od(e) !== D) return false;
-        for (let n: Element | null = e; n; n = par(n)) if (n.getAttributeNames().some(x => x.startsWith('data-browsen-mask-')) || (n === e && named(n)) || ma(n, pw)) return false;
+        // A field covered with a grey box still says which one it is. Its number tells nothing about its value.
+        const box = ma(e, 'input,textarea');
+        for (let n: Element | null = box ? par(e) : e; n; n = par(n)) if (n.getAttributeNames().some(x => x.startsWith('data-browsen-mask-')) || (n === e && named(n)) || ma(n, pw)) return false;
         const { value } = e as HTMLInputElement;
-        return !sens(tc(e)) && !(isS(value) && priv(value)) && !priv(ga(e, 'href')) && !/hidden|collapse/.test(CS(e).visibility);
+        return (box || !priv(tc(e)) && !(isS(value) && priv(value)) && !priv(ga(e, 'href'))) && !/hidden|collapse/.test(CS(e).visibility);
       };
       const v = vp();
       try {
@@ -127,21 +253,56 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
         for (const nd of nodes.splice(refs.length, closedCount)) {
           if (!isE(nd) || !ic(nd)) failM();
           const e = nd as Element, ct = isCt(CS(e));
-          hide(e, ct ? 'display' : OP, ct ? NO : '0'); markEl(e); count++;
+          spot0(e); hide(e, ct ? 'display' : OP, ct ? NO : '0'); markEl(e); count++;
         }
         let annotatedCount = 0;
+        const abs = imp(ALL + 'absolute;' + PN);
+        // Without a trace, a payment frame left out of the picture looks like an empty page.
+        if (blanks.length) {
+          const cv = cssEl(DV, abs + imp(`left:0;top:0;width:0;height:0;${ZI}`));
+          sa(cv, AH, TR);
+          const bg = sh(cv);
+          undo.push(() => cv.remove()); DE.append(cv);
+          const o = rc(cv);
+          for (const r of blanks) bg.append(cssEl('span', abs + imp(`left:${r.left - o.left}px;top:${r.top - o.top}px;width:${r.width}px;height:${r.height}px;box-sizing:border-box;padding:4px;overflow:hidden;color:#202124;background:#9aa0a6;font:12px/1.2 sans-serif`), 'Hidden by Browsen (maskSensitive)'));
+        }
         if (nodes.length) {
-          const abs = imp(ALL + 'absolute;' + PN), ov = cssEl(DV, abs + imp(`left:0;top:0;width:0;height:0;${ZI}`));
+          const ov = cssEl(DV, abs + imp(`left:0;top:0;width:0;height:0;${ZI}`));
           sa(ov, AH, TR);
           const bg = sh(ov);
           undo.push(() => ov.remove()); DE.append(ov);
           const o = rc(ov), px = maxWidth && v.vw > maxWidth ? min(22, max(11, rnd(11 * v.vw / maxWidth))) : 11;
+          // The words next to a control are as useful as the control. A line of text is taller than its letters.
+          const words = (e: Element) => {
+            const out: DOMRect[] = [], from: Node[] = [...(e as HTMLInputElement).labels ?? []];
+            // A heading above names the section, not the field.
+            for (const n of new Set([e.previousSibling, e.previousElementSibling, e.nextSibling, e.nextElementSibling])) if (n && !/^(?:H\d|S(?:TYLE|CRIPT))$/.test(n.nodeName)) from.push(n);
+            for (const f of from) {
+              const list = (n: Node): Node[] => nt(n) === 3 ? [n] : [...n.childNodes ?? []].flatMap(list);
+              for (const t of list(f).slice(0, 9)) if (t.nodeValue?.trim() && pe(t) !== e) { const g = D.createRange(); g.selectNodeContents(t); out.push(...[...g.getClientRects()].filter(posR).map(r => ({ left: r.left, right: r.right, top: r.top + r.height / 5, bottom: r.bottom - r.height / 5 }) as DOMRect)); }
+            }
+            return out;
+          };
+          // The label goes beside the control, never over its words or over another control, unless there is no room.
+          const taken = nodes.filter(isE).map(n => rc(n as Element)).filter(posR).concat(nodes.filter(isE).flatMap(n => words(n as Element)));
+          const spot = (r: DOMRect, chars: number, size: number): [number, number, number] => {
+            const wide = chars * size * 0.62 + 6, high = rnd(size * 1.3) + 2, mid = r.top + (r.height - high) / 2;
+            // How much it would cover. With no free place, a smaller label, and then the one that hides the least.
+            const over = ([x, y]: [number, number]) => x >= 0 && y >= 0 && x + wide <= max(v.vw, r.right)
+              ? taken.reduce((sum, t) => sum + max(0, min(x + wide, t.right) - max(x, t.left)) * max(0, min(y + high, t.bottom) - max(y, t.top)), 0) : 1 / 0;
+            const [to, hidden] = ([[r.left, r.top - high], [r.left - wide - 1, mid], [r.right + 1, mid], [r.left, r.bottom], [r.right - wide, r.top - high], [r.right - wide, r.bottom], [r.left, r.top]] as [number, number][])
+              .map((at): [[number, number], number] => [at, over(at)]).reduce((best, next) => next[1] < best[1] ? next : best, [[r.left, r.top], 1 / 0]);
+            if (hidden > 0 && size === px && px > 13) return spot(r, chars, rnd(px * .72));
+            taken.push({ left: to[0], top: to[1], right: to[0] + wide, bottom: to[1] + high } as DOMRect);
+            return [...to, size];
+          };
           for (let i = 0; i < nodes.length; i++) {
             const nd = nodes[i]!, ref = refs[i];
             if (!ref || !/^e\d+$/.test(ref) || !isE(nd) || !okAnn(nd as Element)) continue;
             const r = rc(nd as Element);
             if (posR(r)) {
-              bg.append(cssEl('span', abs + imp(`padding:1px 3px;border-radius:3px;color:#fff;background:#143d9c;font:bold ${px}px/1.3 monospace;white-space:nowrap;left:${r.left - o.left}px;top:${r.top - o.top}px`), ref));
+              const [x, y, size] = spot(r, ref.length, px);
+              bg.append(cssEl('span', abs + imp(`padding:1px 3px;border-radius:3px;color:#fff;background:#143d9c;font:bold ${size}px/1.3 monospace;white-space:nowrap;left:${x - o.left}px;top:${y - o.top}px`), ref));
               annotatedCount++;
             }
           }
@@ -264,16 +425,20 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
     case 4: {
       const [isSecret, scoped, limit, whole = false] = a as [SecretFn, boolean, number, boolean?], selfNode = this as Node | undefined;
       if (scoped && (!selfNode || od(selfNode) !== D || !ic(selfNode))) return null;
-      const maxC = min(limit * 4, 200_000);
-      let rem = 25_000;
+      const maxC = whole ? limit : min(limit * 4, 200_000);
+      let rem = whole ? 300_000 : 25_000;
       const unm = (t: string) => t.replace(/(?<=[\p{L}\p{M}\p{N}_])\0+(?=[\p{L}\p{M}\p{N}_])/gu, ' ').replace(/\0/g, '');
       const flat = (p: string[], s?: number) => cl(unm(p.slice(s).join('')));
+      const CELL = 'td,th,[role="cell"],[role="gridcell"],[role="columnheader"],[role="rowheader"]';
       const skip = SKIP + ',iframe,frame', chrome = 'nav,footer,aside,[role="navigation"],[role="contentinfo"],[role="complementary"]';
       const cookie = /\b(?:onetrust|cookiebot|(?:cookies?(?: consent)?|consent)[ _-]*(?:banner|notice|popup|dialog|overlay|bar|settings|prompt|modal)|(?:cookie|privacy)[ _-]*consent)\b/i;
       const zeroA = /^(?:rgba\(.*,\s*0(?:\.0+)?\s*\)|[^()]+\(.*\/\s*0(?:\.0+)?%?\s*\))$/, BAD_VIS: [boolean, boolean] = [true, false];
+      const twin = (e: Element) => tc(e).length < 40 ? [e.previousElementSibling, e.nextElementSibling].find(x => x && ma(x, '[aria-hidden="true" i]') && /\d/.test(tc(x))) : undefined;
       const vis = (e: Element): [boolean, boolean] => {
         if (ma(e, '[hidden],[aria-hidden="true" i]')) return BAD_VIS;
         const s = CS(e);
+        // A price written twice, drawn for the eye and hidden for the screen reader, is read from the second.
+        if (twin(e) && s.display !== NO && s.visibility === VI) return [false, true];
         if (hid(s) || s.clipPath === 'inset(100%)') return BAD_VIS;
         if (s.overflow === HI) { const r = rc(e); if (r.width <= 1 && r.height <= 1) return BAD_VIS; }
         return [false, s.fontSize !== '0px' && s.color !== 'transparent' && !zeroA.test(s.color)];
@@ -305,12 +470,14 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
             if (vt || (tag === TA && ((e as HTMLTextAreaElement).readOnly || ag(e, 'readonly') === TR))) out.push('\0', take(ctrl(e as HTMLInputElement), tag === TA), '\0');
             return;
           }
+          if (tag === SE) { if (vt) out.push('\0', take([...(e as HTMLSelectElement).selectedOptions].map(o => o.label).join(', ')), '\0'); return; }
           if (tag === 'BR') { out.push(inl ? ' ' : '\n'); return; }
-          if (tag === 'TR' && !inl) {
+          // Rows and cells may be only roles, on plain blocks.
+          if (!inl && (tag === 'TR' || (ma(e, '[role="row"]') && e.children[0] && [...e.children].every(c => ma(c, CELL))))) {
             const vs: string[] = [];
             for (const c of e.children) {
               if (!can()) break;
-              if (!ma(c, 'td,th') || vis(c)[0]) { rem--; continue; }
+              if (!ma(c, CELL) || vis(c)[0]) { rem--; continue; }
               const ps: string[] = []; walk(c, ps, d + 1, true, vt); vs.push(flat(ps));
             }
             if (vs.some(Boolean)) out.push('\n', vs.join(' | '), '\n');
@@ -330,15 +497,20 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
             if (href && !seen.has(href)) { seen.add(href); links.push({ href, text: flat(out, stI) || (vt ? cl(sl(aL(e), maxC)) : '') }); }
             out.push('\0');
           }
+          // A crossed-out price is the old one.
+          if (/line-through/.test(CS(e).textDecorationLine + (twin(e) ? CS(twin(e)!).textDecorationLine : '')) && flat(out, stI)) { out.splice(stI, 0, '~~'); out.push('~~'); }
           if (!inl && (hd || li) && flat(out, stI)) out.splice(stI, 0, hd ? `${'#'.repeat(+hd[1]!)} ` : '- ');
           if (blk) out.push(sep);
         };
         const out: string[] = [];
         if (can()) walk(root, out, 0, false, isE(root) ? vis(root as Element)[1] : pe(root) ? vis(pe(root)!)[1] : true);
-        return { text: tr(unm(out.join('')).split('\n').map(cl).join('\n')).replace(/\n{3,}/g, '\n\n'), links, truncated: cut };
+        // Icon fonts draw their pictures with private characters, which say nothing as text.
+        return { text: tr(unm(out.join('')).replace(/[\ue000-\uf8ff]/g, '').split('\n').map(cl).join('\n')).replace(/\n{3,}/g, '\n\n'), links, truncated: cut };
       };
       const wrap = (c: Content): Article => ({ url: L.href, title: D.title, ...c });
       if (scoped) return wrap(collect(selfNode!));
+      // A frame that is not drawn has no size.
+      if (window.top !== window && (!innerWidth || !innerHeight || window.frameElement?.checkVisibility({ visibilityProperty: true }) === false)) return wrap({ text: '', links: [] });
       if (!whole) for (const e of qa(D, 'main,article,[role="main"]')) {
         if (rem <= 0) break;
         const c = collect(e);
@@ -353,13 +525,13 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
       if (!rep || G[clKey]) return;
       const ac = AC(), { signal } = ac, emit = (s: object) => rep(J(s));
       const host = mk('browsen-rec'), stop = mk(BU, '', 'Detener');
-      sh(host).append(mk(ST, '', `:host{${ALL}fixed;top:16px;right:16px;${ZI};color-scheme:light dark;background:Canvas;color:CanvasText;padding:8px;font:14px system-ui;border-radius:10px;box-shadow:0 6px 24px #0004}button{margin-left:8px;border:0;border-radius:6px;background:#1a5fd0;color:#fff}`), 'Grabando', stop);
+      sh(host).append(mk(ST, '', `:host{${ALL}fixed;top:16px;right:16px;${ZI};color-scheme:light dark;background:Canvas;color:CanvasText;padding:8px;font:14px system-ui;border-radius:10px;box-shadow:0 6px 24px #0004}button{margin-left:8px;border:0;border-radius:6px;background:#1a5fd0;color:#fff}`), 'Grabando: haz la tarea y pulsa Detener', stop);
       const close = () => { ac.abort(); host.remove(); delete G[clKey]; };
       G[clKey] = close;
-      on(stop, 'click', e => { if (e.isTrusted) { e.stopPropagation(); rep('stop'); close(); } }, { signal });
+      on(stop, 'click', e => { if (e.isTrusted) { e.stopPropagation(); rep('stop'); close(); const said = mk('browsen-rec'); sh(said).append(mk(ST, '', `:host{${ALL}fixed;top:16px;right:16px;${ZI};color-scheme:light dark;background:Canvas;color:CanvasText;padding:10px 14px;font:14px system-ui;border-radius:10px;box-shadow:0 6px 24px #0004}`), 'Grabado. Vuelve a tu agente para guardar la tarea.'); BD().append(said); sT(() => said.remove(), 6000); } }, { signal });
       onR(() => BD().append(host), { signal });
-      const pend = new WeakMap<Element, boolean>();
-      let subKey = false;
+      const pend = new WeakMap<Element, boolean>(), first = new WeakMap<Element, { role: string; name: string }>();
+      let subKey = false, line = false;
       const txtFld = (e: HTMLElement) => ice(e) || tn(e) === TA
         || (tn(e) === IN && !BTN_T.test((e as HTMLInputElement).type) && !CHK_T.test((e as HTMLInputElement).type) && !HF.test((e as HTMLInputElement).type));
       const roleFor = (tag: string, tp: string, exp: string, ed: boolean, lst: boolean) =>
@@ -384,12 +556,25 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
         find, secret: (tn(e) === IN && (e as HTMLInputElement).type === PW) ||
           [find.name, e.id, ga(e, 'name'), ga(e, 'autocomplete'), ga(e, 'placeholder')].some(v => v && secretName(v)),
       });
+      // Only to know whether the last heading repeats it: it is never kept.
+      const typed = (e: HTMLElement) => tn(e) === SE ? [tc((e as HTMLSelectElement).selectedOptions[0]), (e as HTMLSelectElement).value] : (e as HTMLInputElement).value ?? tc(e);
       const cap = (e: Event) => {
         if (!e.isTrusted || e.target === host) return;
         const el = e.composedPath().find(n => isH(n) && ma(n, 'button,a[href],input,textarea,select,[role],[contenteditable]'));
         if (!isH(el)) return;
         const { type } = e, ed = txtFld(el), inp = tn(el) === IN;
-        if (type === 'input') { if (ed) pend.set(el, true); return; }
+        // At every key, since a page may move or change its address while the user types. The worker keeps one step per field.
+        if (type === 'input') {
+          line ||= /^insert(?:Line|Par)/.test((e as InputEvent).inputType);
+          let find = ed && ident(el);
+          // A label that counts the letters changes at every key: the field keeps the name it had.
+          const was = first.get(el), bare = (n: string) => n.replace(/\d+/g, '');
+          if (find && was && bare(was.name) === bare(find.name)) find = was;
+          if (find) {
+            first.set(el, find);
+            pend.set(el, false); const f = fld(el, find); emit({ do: 'fill', ...f, ...(!f.secret && { typed: typed(el) }) }); }
+          return;
+        }
         const ent = e instanceof KeyboardEvent && e.key === 'Enter' && !e.repeat && !e.isComposing && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey;
         if (type === 'keydown' && !ent) return;
         const find = ident(el);
@@ -398,11 +583,14 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
           if ((subKey && e instanceof MouseEvent && !e.detail) || ed || tn(el) === SE || (inp && find.role !== BU)) return;
           emit({ do: 'click', find });
         } else if (ed) {
-          if (pend.get(el) ?? type === 'change') { pend.set(el, false); emit({ do: 'fill', ...fld(el, find) }); }
-          if (ent) { emit({ do: 'press', find, key: 'Enter' }); subKey = true; sT(() => { subKey = false; }, 0); }
+          if (pend.get(el) ?? type === 'change') { pend.set(el, false); const f = fld(el, find); emit({ do: 'fill', ...f, ...(!f.secret && { typed: typed(el) }) }); }
+          const enter = () => emit({ do: 'press', find, key: 'Enter' });
+          // In a long text Enter is one more line of it, unless the page takes the key, as a chat does to send.
+          if (ent && !inp) { line = false; sT(() => { e.defaultPrevented ? enter() : sT(() => { line || enter(); }, 50); }, 0); }
+          else if (ent) { enter(); subKey = true; sT(() => { subKey = false; }, 0); }
         } else if (type === 'change') {
           const t = fld(el, find);
-          if (tn(el) === SE) emit({ do: 'select', ...t });
+          if (tn(el) === SE) emit({ do: 'select', ...t, ...(!t.secret && { typed: typed(el) }) });
           if (inp && CHK_T.test((el as HTMLInputElement).type)) emit({ do: 'check', ...t, ...(!t.secret && { checked: (el as HTMLInputElement).checked }) });
         }
       };
@@ -445,12 +633,12 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
       const ms = mp<string, Map<Node, string>>();
       for (const l of labels) if (l !== null) ms.set(key(l), mp());
       const add = (n: string, nd: Node, v: string) => { const r = ms.get(n), raw = cl(v); if (r && r.size < 2 && raw && !sec(n)) r.set(nd, sl(raw, 1000)); };
-      const assoc = st<Element>();
+      const assoc = st<Element>(), fields = st<string>();
       if (ms.size) {
         const rts: (Document | ShadowRoot)[] = [D];
         for (let i = 0; i < rts.length; i++) for (const e of qa(rts[i]!, '*')) if (sr(e)) rts.push(sr(e)!);
         for (const r of rts) {
-          for (const l of qa<HTMLLabelElement>(r, LB)) if (l.control) { assoc.add(l); if (vis(l)) add(key(txt(l)), l.control, read(l.control)); }
+          for (const l of qa<HTMLLabelElement>(r, LB)) if (l.control) { assoc.add(l); if (vis(l)) fields.add(key(txt(l))), add(key(txt(l)), l.control, read(l.control)); }
           for (const e of qa(r, '[aria-labelledby]')) {
             const src = ariaEls(e).filter(vis);
             for (const l of src) assoc.add(l);
@@ -480,15 +668,24 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
         for (let nd = w.nextNode(); nd; nd = w.nextNode()) {
           const p = pe(nd);
           if (!p || assoc.has(p) || assoc.has(co(p, LDT) ?? p) || co(p, 'textarea,select,script,style,template')) continue;
-          const raw = nd.nodeValue ?? '', c = raw.indexOf(':'), n = key(c < 0 ? raw : sl(raw, c));
+          const raw = nd.nodeValue ?? '', cut = raw.split(/\s[·•|]\s/);
+          // "NIF: 1 · Correo: a@b.es" are several fields on one line, but "Horario: mañana · tarde" is one. Two equal labels
+          // on one line are two candidates, hence a key for each piece.
+          if (cut.length > 1 && cut.slice(1).some(t => /^\s*[^:]{1,40}:\s/.test(t))) {
+            for (const t of cut) { const i = t.indexOf(':'), k = key(sl(t, max(i, 0))); if (k && ms.has(k) && vis(p)) add(k, {} as Node, t.slice(i + 1)); }
+            continue;
+          }
+          const c = raw.indexOf(':'), n = key(c < 0 ? raw : sl(raw, c));
           if (!ms.has(n) || !vis(p)) continue;
+          // Found by the tester on 2026-12-24: the "Correo" of a menu gave its next link as the value of the field "Correo".
+          if (c < 0 && (fields.has(n) || co(p, 'nav,[role=navigation],[role=menu],[role=menubar],[role=tablist]'))) continue;
           const inl = c < 0 ? '' : cl(raw.slice(c + 1));
           if (inl) add(n, p, inl);
           else {
             let nx = nd.nextSibling;
             while (nx && !isE(nx) && !tr(tc(nx))) nx = nx.nextSibling;
             const sib = nx && isE(nx) ? nx as Element : key(txt(p)) === n ? nes(p) : null;
-            if (sib) add(n, sib, read(sib));
+            if (sib && !(ma(p, 'a,button') && ma(sib, 'a,button'))) add(n, sib, read(sib));
           }
         }
         labels.forEach((l, i) => { if (l !== null) { const f = ms.get(key(l)); res[i] = f && f.size > 1 ? false : f?.values().next().value ?? null; } });
@@ -507,13 +704,23 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
         ...qa(D, GRID).filter(g => tn(g) !== 'TABLE'),
       ];
       const enc = new TextEncoder(), bytes = (v: unknown) => enc.encode(J(v)).byteLength, sel = tables[index!];
-      const cellTxt = (cell: HTMLElement) => sl(cl([
-        it(cell),
-        ...qa<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(cell, 'input:not([type=hidden]),select,textarea').map(c =>
-          c.type === PW || isSecret(c.name || '') ? redacted
-            : tn(c) === SE ? (c as HTMLSelectElement).selectedOptions?.[0]?.text ?? c.value ?? ''
-            : CHK_T.test(c.type) ? ((c as HTMLInputElement).checked ? '[x]' : '[ ]') : c.value),
-      ].join(' ')), 500);
+      const shown = (c: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement) => c.type === PW || isSecret(c.name || '') ? redacted
+        : tn(c) === SE ? [...(c as HTMLSelectElement).selectedOptions ?? []].map(o => o.text).join(', ') || (c.value ?? '')
+        : CHK_T.test(c.type) ? ((c as HTMLInputElement).checked ? '[x]' : '[ ]') : c.value;
+      const around = (n: Node): string => {
+        if (nt(n) === 3) return n.nodeValue ?? '';
+        if (isE(n) && tn(n as Element) === SE) return (n as Element).checkVisibility?.() === false ? ' ' : ` ${shown(n as HTMLSelectElement)} `;
+        if (!isE(n) || tn(n as Element) === 'BR') return ' ';
+        const { display, visibility } = CS(n as Element);
+        if (display === 'none' || visibility === 'hidden') return ' ';
+        const text = qs(n as Element, 'select') ? [...n.childNodes].map(around).join('') : it(n as HTMLElement);
+        return /^(?:inline|contents)/.test(display) ? text : ` ${text} `;
+      };
+      let cut = false;
+      const cellTxt = (cell: HTMLElement) => { const t = cl([
+        qa(cell, 'select').length ? [...cell.childNodes].map(around).join('') : it(cell),
+        ...qa<HTMLInputElement | HTMLTextAreaElement>(cell, 'input:not([type=hidden]),textarea').map(shown),
+      ].join(' ')); cut ||= t.length > 500; return sl(t, 500); };
       const matrix = (rows: HTMLElement[][], hdrs: number, hRows?: HTMLTableRowElement[]) => {
         const sv = (v: number) => min(max((v || 1) | 0, 1), 100), out: string[][] = [];
         rows.forEach((cells, r) => {
@@ -538,7 +745,8 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
         const ht = tbl as HTMLTableElement;
         if (tn(tbl) === 'TABLE') {
           hRows = [...ht.rows]; rows = hRows.map(r => [...r.cells]);
-          hdrs = ht.tHead?.rows.length || +!!rows[0]?.some(c => tn(c) === 'TH');
+          // When the second row starts with a name of its own, so does the first: they are data, unless it holds nothing but names.
+          hdrs = ht.tHead?.rows.length || +!!(rows[0]?.some(c => tn(c) === 'TH') && (rows[1]?.[0] && tn(rows[1][0]) !== 'TH' || rows[0].every(c => tn(c) === 'TH' || !cl(it(c)))));
           total = rows.length - hdrs;
         } else {
           rows = qa(tbl, '[role=row]').filter(r => co(r, TBL) === tbl).map(r => qa<HTMLElement>(r, '[role=cell],[role=gridcell],[role=columnheader],[role=rowheader]'));
@@ -548,9 +756,11 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
           virt = dec > rows.length;
           total = (virt ? dec : rows.length) - hdrs;
         }
+        cut = false;
         const cells = matrix(sl(rows, max(hdrs, 1) + (lim ?? 0)), hdrs, hRows), w = max(0, ...cells.map(r => r.length)), hr = sl(cells, hdrs);
         const headers = AF({ length: w }, (_, c) => hdrs ? [...st(hr.map(r => r[c] ?? '').filter(Boolean))].join(' / ') : `col_${c + 1}`);
         const res: FrameTable = { index: idx, caption: sl(cl(ht.caption?.innerText ?? aL(tbl)), 500), headers, rowCount: max(0, total), ...(virt && { virtualized: true }) };
+        if (cut) res.truncated = true;
         if (bytes(res) > cap) { res.headers = []; res.truncated = true; }
         if (lim !== undefined) {
           res.rows = [];
@@ -583,7 +793,9 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
             return { ...out, binary: true, bytes: l !== null && /^\d+$/.test(tr(l)) ? +l : null };
           }
           if (!r.body) return out;
-          const rd = r.body.getReader(), dec = new TextDecoder();
+          const rd = r.body.getReader();
+          let dec = new TextDecoder();
+          try { dec = new TextDecoder(/charset="?([\w-]+)/i.exec(ct)?.[1]); } catch { /* An unknown name reads as UTF-8. */ }
           let text = '', bytes = 0, cut = false;
           for (;;) {
             const { done, value } = await rd.read();
@@ -597,60 +809,16 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
             const b = new DOMParser().parseFromString(text, 'text/html').body;
             if (b) {
               for (const n of qa(b, SKIP)) n.remove();
-              for (const n of qa(b, 'br,p,div,li,section,article,header,footer,h1,h2,h3,h4,h5,h6,td,th,tr')) { n.before(' '); n.after(' '); }
+              // Lines and cells stay apart: what a "Contraseña" label or column holds is hidden only while they are.
+              for (const n of qa(b, 'br,p,div,li,section,article,header,footer,h1,h2,h3,h4,h5,h6,tr,dt,dd,table')) { n.before('\x02'); n.after('\x02'); }
+              for (const n of qa(b, 'td,th')) if (nes(n)) n.after('\x01');
             }
-            text = cl(tc(b));
+            const lines = cl(tc(b)).split('\x02').map(l => l.split('\x01').map(tr).join(' | ')).filter(l => l.trim());
+            text = lines.join('\n');
           }
           return { ...out, text: sl(text, maxChars), truncated: cut || text.length > maxChars };
         } finally { delete G[controllerKey]; }
       })();
-    }
-    case 9: {
-      const [binding, token, t, css, visibleMs] = a as [string, string, CardText, string, number], rep = G[binding] as ((p: string) => void) | undefined;
-      if (typeof rep !== 'function' || ((G as unknown as Window).top && (G as unknown as Window).top !== (G as unknown as Window))) return;
-      onR(() => {
-        if (qs(D, 'browsen-handover')) return;
-        const host = mk('browsen-handover'), root = sh(host), card = mk(DV, 'card'), dn = Date.now, win = G as unknown as Window & EventTarget;
-        sa(card, 'role', 'alertdialog'); sa(card, 'aria-label', t.title);
-        for (const c of spl('title,text,agent,origin') as (keyof CardText)[]) if (t[c]) card.append(mk('p', c, t[c]));
-        const shown = mp<Element, number>(), IO = G.IntersectionObserver as (new (cb: (e: { target: Element; isIntersecting: boolean; isVisible?: boolean }[]) => void, o: object) => { observe(t: Element): void }) | undefined;
-        const obs = IO && new IO(es => {
-          for (const e of es) if (e.isIntersecting && e.isVisible === true) { if (!shown.has(e.target)) shown.set(e.target, dn()); } else shown.delete(e.target);
-        }, { trackVisibility: true, delay: 100, threshold: [1] });
-        const hint = mk('p', 'hint'), row = mk(DV, 'row');
-        for (const action of spl('done,cancel,site24h,siteAlways') as (keyof CardText)[]) {
-          const lbl = t[action]; if (!lbl) continue;
-          const b = mk(BU, action.startsWith('site') ? 'site' : action, lbl) as HTMLButtonElement;
-          b.type = BU;
-          on(b, 'pointerdown', e => e.preventDefault());
-          on(b, 'click', e => {
-            if (!e.isTrusted) return;
-            const s = shown.get(b);
-            if (s !== undefined && dn() - s >= visibleMs) rep(J({ token, action }));
-            else if (t.blocked) hint.textContent = t.blocked;
-          });
-          obs?.observe(b); row.append(b);
-        }
-        const ring = mk(DV, 'ring'), sel = `[data-browsen-handover="${token}"]`, px = (n: number) => n + 'px', clp = (v: number, hi: number) => min(max(8, v), max(8, hi)), S = (e: HTMLElement, o: object) => OA(e.style, o);
-        card.append(row, hint); root.append(mk(ST, '', css), card, ring);
-        let rafId = 0;
-        const place = () => {
-          rafId = 0;
-          if (!ic(host)) { win.removeEventListener?.('scroll', sched, true); win.removeEventListener?.('resize', sched); return; }
-          const b = qs(D, sel)?.getBoundingClientRect(), iw = innerWidth, ih = innerHeight, vis = b && posR(b) && b.bottom > 0 && b.top < ih;
-          ring.style.display = vis ? 'block' : NO;
-          if (vis) {
-            const { top: T, left: X, width: W, height: H, bottom: B, right: R } = b, cw = card.offsetWidth, ch = card.offsetHeight, side = R + 16 + cw < iw;
-            S(ring, { top: px(T - 5), left: px(X - 5), width: px(W + 4), height: px(H + 4) });
-            S(card, { top: px(side ? clp(T - 8, ih - ch - 8) : B + 12 + ch < ih ? B + 12 : max(8, T - ch - 12)), left: px(side ? R + 16 : clp(X, iw - cw - 8)), right: '' });
-          } else S(card, { top: '16px', right: '16px', left: '' });
-        };
-        const sched = () => { if (!rafId) rafId = raf(place); };
-        BD().append(host);
-        place();
-        if (qs(D, sel) && typeof win.addEventListener === 'function') { on(win, 'scroll', sched, { capture: true, passive: true }); on(win, 'resize', sched, { passive: true }); }
-      });
-      return;
     }
     case 10: {
       const limit = (a[0] as number | undefined) ?? 1200, cutQ = (u: string) => u.replace(/[?#].*$/, ''), vis = (e: HTMLElement) => !e.hidden && !hid(CS(e)) && posR(rc(e));
@@ -666,7 +834,8 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
         .map(e => ({ text: sl(tr(tc(e) || (e as HTMLInputElement).value || aL(e)), 80), selector: sel(e) }));
       const links = pick<HTMLAnchorElement>(AHREF, 30).map(e => ({ text: sl(tr(tc(e)), 80), href: cutQ(e.href) }));
       return {
-        url: cutQ(L.href), title: D.title, textSummary: sl(cl(D.body ? it(D.body) : ''), limit),
+        url: cutQ(L.href), title: D.title, // Lines stay apart: what follows "Contraseña" is hidden only while its label stands alone.
+        textSummary: sl((D.body ? it(D.body) : '').split('\n').map(l => tr(l) && l.split('\t').map(cl).join(' | ')).filter(Boolean).join('\n'), limit),
         inputs, buttons, links, hasLoginForm: inputs.some(i => i.type === PW),
         hasTotpField: inputs.some(i => i.autocomplete === 'one-time-code' || /otp|totp|2fa|codigo|code|token/i.test(`${i.name} ${i.id} ${i.placeholder}`)),
         hasCaptcha: !!qs(D, 'iframe[src*=recaptcha],iframe[src*=hcaptcha],iframe[src*=turnstile],.g-recaptcha,.h-captcha,.cf-turnstile'),
@@ -720,76 +889,113 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
       else return err('FORM_NOT_FOUND');
       return { ok: true, submitted: true } as JsonRecord;
     }
-    case 12: {
-      const [name, input, timeoutMs, guard] = a as [string?, object?, number?, CallGuard?];
-      return (async (): Promise<WebmcpListResult | WebmcpCallResult> => {
-        const isFn = (v: unknown) => typeof v === 'function', ownT = (t: McpTool) => t.source === undefined || t.source === (G as unknown);
-        const get = () => {
-          const m = (D as Document & { modelContext?: ModelContext }).modelContext, l = (navigator as Navigator & { modelContextTesting?: LegacyContext }).modelContextTesting;
-          return isFn(m?.getTools) && isFn(m?.executeTool) ? { m, list: () => m!.getTools() }
-            : isFn(l?.listTools) && isFn(l?.executeTool) ? { l, list: () => Promise.resolve(l!.listTools()) } : 0;
-        };
-        if (name === undefined) {
-          const c = get(), aKeys = spl('readOnlyHint,consequentialHint,untrustedContentHint,debugging') as (keyof Annotations)[];
-          return c ? {
-            available: true,
-            tools: (await c.list()).filter(t => ownT(t) && isS(t.name)).map(t => {
-              const annotations: Annotations = {}, s = t.inputSchema, j = (isS(s) ? s : J(s ?? null)) ?? 'null';
-              for (const k of aKeys) if (typeof t.annotations?.[k] === 'boolean') annotations[k] = t.annotations[k];
-              return { name: t.name, title: sOr(t.title), description: sl(sOr(t.description), 500), inputSchema: j.length <= 4000 ? j : null, ...(j.length > 4000 && { inputSchemaTruncated: true as const }), annotations };
-            }),
-          } : { available: false, tools: [] };
-        }
-        const ac = AC(), W = 'WEBMCP_', err = (error: string): WebmcpCallResult => ({ status: 'error', error }), TO = W + 'TIMEOUT', DC = 'DOCUMENT_CHANGED';
-        let tm: ReturnType<typeof setTimeout> | undefined;
-        try {
-          return await Promise.race([
-            pr<WebmcpCallResult>(r => { tm = sT(() => { ac.abort(); r(err(TO)); }, timeoutMs); }),
-            (async (): Promise<WebmcpCallResult> => {
-              const same = () => !guard || (L.href === guard.url && PF.timeOrigin === guard.timeOrigin), c = same() ? get() : 0;
-              if (!same()) return err(DC);
-              if (!c) return err(W + 'UNAVAILABLE');
-              const tools = await c.list();
-              if (ac.signal.aborted) return err(TO);
-              if (!same()) return err(DC);
-              const t = tools.find(x => x.name === name && ownT(x)), an = t?.annotations;
-              if (!t) return err(W + 'TOOL_NOT_FOUND');
-              if (guard && (guard.readOnly !== (an?.readOnlyHint === true) || guard.consequential !== (an?.consequentialHint === true) || guard.title !== sOr(t.title))) return err(W + 'TOOL_CHANGED');
-              const output = c.m ? await c.m.executeTool(t, input!, { signal: ac.signal }) : await c.l!.executeTool(name, J(input));
-              return output === null ? { status: 'navigated' } : { status: 'ok', output };
-            })(),
-          ]);
-        } catch { return err(ac.signal.aborted ? TO : W + 'FAILED'); } finally { cT(tm); }
-      })();
-    }
     case 13: {
-      const [dom, last] = a as [boolean, string?], iw = innerWidth, ih = innerHeight, rows: { key: string; text: string; date?: string | undefined }[] = [], CHROME = 'nav,header,footer';
-      let gone = false;
+      const [dom, last] = a as [boolean, string?], iw = innerWidth, ih = innerHeight, rows: { key: string; text: string; date?: string | undefined; cells?: [string, string][] | undefined }[] = [], CHROME = 'nav,header,footer';
+      let gone = false, x = iw / 2, y = ih / 2;
+      // Rows without an id or a link are told apart by their text and by how many equal ones come before: three equal coffees are three.
+      const nth = mp<Element, number>(), equal = mp<string, number>();
       const keyOf = (e: Element, text?: string) => {
         const l = qs<HTMLAnchorElement>(e, 'a[href*="/status/"],' + AHREF);
-        return sl(ga(e, 'data-id') || l?.pathname.match(/\/status\/(\d+)/)?.[1] || l?.href || text || tr(it(e)), 800);
+        return sl(ga(e, 'data-id') || l?.pathname.match(/\/status\/(\d+)/)?.[1] || l?.href || sl(text || tr(it(e)), 780) + (nth.get(e)! > 1 ? ` #${nth.get(e)}` : ''), 800);
       };
-      let nd = D.elementFromPoint(iw / 2, ih / 2), scroll = scrollY;
-      for (; nd && nd !== D.body; nd = pe(nd)) if (isH(nd) && nd.scrollHeight > nd.clientHeight && /auto|scroll/.test(CS(nd).overflowY)) { scroll = nd.scrollTop; break; }
+      // The cells of a table row under their headings, unless some heading or cell spans several columns.
+      const heads = mp<Element, string[]>();
+      const cellsOf = (e: Element) => {
+        const t = tn(e) === 'TR' && e.closest('table');
+        if (!t) return;
+        let h = heads.get(t);
+        if (!h) {
+          const first = [...t.rows].find(r => qs(r, 'th')) ?? t.rows[0];
+          const all = [...(first?.cells ?? [])];
+          heads.set(t, h = first && all.length > 1 && all.every(c => tn(c) === 'TH' && c.colSpan === 1) ? all.map(c => sl(tr(it(c)), 100)) : []);
+        }
+        const cs = [...(e as HTMLTableRowElement).cells];
+        if (cs.length > 30 || cs.length !== h.length || cs.some(c => c.colSpan > 1)) return;
+        return cs.map((c, i): [string, string] => [h[i] || `col${i + 1}`, sl(tr(it(c)), 800)]);
+      };
+      const boxOf = (nd: Element | null) => {
+        for (; nd && nd !== D.body; nd = pe(nd)) if (isH(nd) && nd.scrollHeight > nd.clientHeight && /auto|scroll/.test(CS(nd).overflowY)) return nd;
+        return null;
+      };
+      const under = (px: number, py: number) => boxOf(D.elementFromPoint(px, py));
+      let box = under(x, y);
       if (dom) {
         const rt = qs(D, 'main,[role=main]') ?? D.body;
-        const list = rt ? qa(rt, 'article,[role=article],[role=listitem],li,:is([role=row],tr:has(td)):not(thead *,tfoot *),[data-id]').filter(e => !co(e, CHROME)) : [];
+        const list = rt ? qa(rt, 'article,[role=article],[role=listitem],li,:is([role=row],tr:has(td)):not(thead *,tfoot *),[data-id]').filter(e => !co(e, CHROME) &&
+          // A row that holds a whole list is the frame of an old page, not a row.
+          !(tn(e) === 'TR' && qa(e, 'tr').length > 2)) : [];
         const grp = !list.length && rt ? sl(qa(rt, 'div,section'), 1000).find(e => e.children.length >= 3 && [...e.children].every(c =>
           tn(c) === e.firstElementChild?.tagName && c.className === e.firstElementChild.className && !!qs(c, 'a[href],time,img'))) : 0;
-        const cs = list.length ? list : grp ? [...grp.children] : [];
-        const lf = cs.map(e => { const as = qa(e, 'a'); return as.length === 1 && !as[0]!.children.length && tr(tc(as[0])) === tr(tc(e)); });
+        const bare = (e: Element) => { const as = qa(e, 'a'); return as.length === 1 && !as[0]!.children.length && tr(tc(as[0])) === tr(tc(e)); };
+        // Product cards, posts and results carry a picture, a heading or a date; menus, breadcrumbs and categories do not.
+        const CARD = 'img,picture,time,h1,h2,h3,h4,h5,h6', space = (es: Element[]) => es.reduce((n, e) => { const b = rc(e); return n + b.width * (b.bottom - b.top); }, 0);
+        const rich = list.filter(e => !!qs(e, CARD) && !bare(e));
+        let cs = list.length ? list : grp ? [...grp.children] : [];
+        if (rich.length > 2 && space(rich) > space(list) / 2) {
+          const homes = st(rich.map(pe)), cards = st(rich);
+          cs = list.filter(e => cards.has(e) || (!bare(e) && (homes.has(pe(e)) || (tr(tc(e)).length >= 30 && !qs(e, 'li')))));
+        } else if (list.length && (!rich.length || list.length < 3) && rt) {
+          // Every <li> belongs to a menu, or one <article> wraps the whole page, and the cards are plain blocks.
+          let most = space(list) / (list.length < 3 ? 2 : 1);
+          for (const e of sl(qa(rt, 'div,section,ul,ol,article'), 2000)) {
+            // The children that look the same: a heading or the page numbers may stand among them.
+            const alike = mp<string, Element[]>();
+            for (const c of qa(e, ':scope>*')) alike.set(c.className, [...(alike.get(c.className) ?? []), c]);
+            const kids = [...alike.values()].reduce((p, q) => q.length > p.length ? q : p, []);
+            if (kids.length < 3 || co(e, CHROME) || !kids.every(c => qs(c, CARD) && (c.matches(AHREF) || qs(c, AHREF)))) continue;
+            const size = space(kids);
+            if (size > most) { most = size; cs = kids; }
+          }
+        }
+        const lf = cs.map(bare);
         const full = lf.filter(Boolean).length * 2 < cs.length;
+        // What scrolls is the box, or the page, that shows most of the rows: filters, a reading pane or a post may have a box of their own.
+        // A thread of three tall messages fills more of the window than the mailbox it belongs to, so how many are in sight counts too.
+        const area = mp<HTMLElement | null, number>(), many = mp<HTMLElement | null, number>(), spots: [number, number][] = [];
+        for (const e of cs) {
+          const b = rc(e);
+          if (!b.width) continue;
+          const own = boxOf(pe(e));
+          if (b.bottom < 0 || b.top > ih) continue;
+          // The short names of a menu or of a list of channels hardly count.
+          many.set(own, (many.get(own) ?? 0) + (tr(tc(e)).length < 30 ? 0.1 : 1));
+          const c = own && rc(own), top = max(b.top, 0, c ? c.top : 0), end = min(b.bottom, ih, c ? c.bottom : ih);
+          if (end <= top) continue;
+          area.set(own, (area.get(own) ?? 0) + (end - top) * b.width);
+          if (spots.length < 60) spots.push([b.left + 4, top + 1], [(b.left + b.right) / 2, (top + end) / 2]);
+        }
+        const most = [...area].sort((p, q) => q[1] * many.get(q[0])! - p[1] * many.get(p[0])!)[0];
+        if (most && most[0] !== box) {
+          box = most[0];
+          const r = box && rc(box);
+          if (r) {
+            const top = max(r.top, 0), end = min(r.bottom, ih), lt = max(r.left, 0), rt = min(r.right, iw);
+            if (end - top > 1 && rt - lt > 1) { x = (lt + rt) / 2; y = (top + end) / 2; }
+          }
+          if (under(x, y) !== box) [x, y] = spots.find(([px, py]) => px >= 0 && px < iw && under(px, py) === box) ?? [x, y];
+        }
+        // A box may stick out below the window: its rows are drawn all the same, and the wheel moves them past.
+        let kept = null as Element | null;
+        for (const e of cs) {
+          const t = tr(tc(e)), inside = kept && tr(tc(kept)) === t && kept.contains(e);
+          if (!inside) { kept = e; equal.set(t, (equal.get(t) ?? 0) + 1); }
+          nth.set(e, equal.get(t)!);
+        }
+        let shown = null as Element | null;
+        const to = max(ih, box ? rc(box).bottom : ih);
         gone = last !== undefined && !cs.some(e => keyOf(e) === last);
         for (let i = 0; i < cs.length; i++) {
           const e = cs[i]!, b = rc(e);
-          if (!b.width || b.bottom < 0 || b.top > ih || (full && lf[i]) || (!list.length && co(e, CHROME))) continue;
+          if (!b.width || b.bottom < 0 || b.top > to || (full && lf[i]) || (!list.includes(e) && co(e, CHROME))) continue;
           const text = sl(tr(it(e)), 800);
-          if (!text || text === rows.at(-1)?.text) continue;
-          rows.push({ key: keyOf(e, text), text, date: qs<HTMLTimeElement>(e, 'time')?.dateTime?.slice(0, 200) });
+          if (!text || (text === rows.at(-1)?.text && shown?.contains(e))) continue;
+          shown = e;
+          rows.push({ key: keyOf(e, text), text, date: qs<HTMLTimeElement>(e, 'time')?.dateTime?.slice(0, 200), cells: cellsOf(e) });
           if (rows.length >= 100) break;
         }
       }
-      return { origin: L.origin, path: L.pathname, visible: D.visibilityState, scroll, w: iw, h: ih, rows, gone };
+      const hit = under(x, y), scroll = scrollY + (box?.scrollTop ?? 0) + (hit !== box ? hit?.scrollTop ?? 0 : 0);
+      return { origin: L.origin, path: L.pathname, visible: D.visibilityState, scroll, x, y, by: min(ih, box?.clientHeight ?? ih) * 0.9, rows, gone };
     }
     case 14: {
       const limit = a[0] as number, loc = L.href, done = (e: number, s = 0) => e > 0 ? rnd(e - s) : null;
@@ -824,9 +1030,10 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
       const [origin, arg, scoped] = a as [string, number | null | [string, string][], [string, string][]?], ls = localStorage, ss = sessionStorage;
       if (L.origin !== origin) return null;
       if (Array.isArray(arg)) {
+        const kept = Array.from({ length: ls.length }, (_, i) => ls.key(i)).filter(k => !arg.some(([n]) => n === k)).length;
         for (const [k, v] of arg) ls.setItem(k, v);
         for (const [k, v] of scoped ?? []) ss.setItem(k, v);
-        return { localStorage: arg.length, sessionStorage: scoped?.length ?? 0 };
+        return { localStorage: arg.length, sessionStorage: scoped?.length ?? 0, ...(kept && { kept }) };
       }
       const read = (s: Storage) => {
         const entries: [string, string][] = [], n = s.length;
@@ -837,7 +1044,8 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
     }
     case 18: {
       const me = this as HTMLInputElement, txt = (e: Element) => cl(String(aL(e) || tc(lbls(e)[0]) || tc(e))), t = tn(me);
-      if (t === SE) return [...(me as unknown as HTMLSelectElement).options].map(o => o.label);
+      if (t === SE) return [aL(me), tc(lbls(me)[0]), ...[...(me as unknown as HTMLSelectElement).options].map(o => o.label)];
+      if (t === IN && [me, me.form].some(e => e && /submit/i.test(ga(e, 'onchange') + ga(e, 'oninput')))) return [`Enviar «${sl(txt(me), 60)}»`];
       if (!a[0]) return [];
       if (t === IN && me.type === 'radio' && me.name) return qa<HTMLInputElement>((me.form ?? rn(me)) as ParentNode, 'input[type=radio]').filter(r => r !== me && r.name === me.name).map(txt);
       const g = co(me, '[role=radiogroup],[role=listbox]');
@@ -851,7 +1059,15 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
       return f.length ? f : null;
     }
     case 23: {
-      const link = a[0] as string;
+      const link = a[0] as string, role = a[1];
+      // With a role, even an empty one, the first control whose name contains the text, on pages too large to read whole.
+      if (isS(role)) {
+        if (D.getElementsByTagName('*').length < 3000) return null;
+        const controls = BTN_SEL + ',summary', links = 'a[href],[role=link]', fields = 'input,textarea,[role=textbox],[contenteditable]', lists = 'select,[role=combobox]';
+        const known: Record<string, string> = { '': [controls, links, fields, lists].join(), button: controls, link: links, row: 'tr,[role=row]', textbox: fields, combobox: lists, checkbox: 'input[type=checkbox],[role=checkbox]', radio: 'input[type=radio],[role=radio]' };
+        const plain = (t: string) => cl(t).normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
+        return !known[role] ? null : qa(D, known[role]).find(e => plain(aL(e) || tc(lbls(e)[0]) || tc(e) || (BTN_T.test(ga(e, 'type')) && (e as HTMLInputElement).value) || ga(e, 'title') || ga(e, 'placeholder')).includes(link) && e.checkVisibility(CV)) ?? null;
+      }
       return qa<HTMLAnchorElement>(D, AHREF).find(e => { try { return new URL(e.href, D.baseURI).pathname.includes(link); } catch { return false; } })
         ?.closest('article,[role=article],li,[role=listitem],[role=row],tr,[role=dialog]') ?? null;
     }

@@ -207,8 +207,8 @@ function setup(globals: object = {}, trace: 'ok' | 'reject' | 'silent' | 'large'
     removeListener: (listener: Listener) => listeners.delete(listener),
   } } });
   const session: TabSession = {
-    root, tabId: root.tabId, target: () => root, children: new Map(), inflight: new Map(), networkTracked: false,
-    loading: false, signal: controller.signal, remaining: () => Infinity,
+    root, tabId: root.tabId, target: () => root, children: new Map(), reqs: new Map(), netOn: false,
+    loading: false, signal: controller.signal, left: () => Infinity,
     check() { if (controller.signal.aborted) throw new Error('CANCELLED'); },
   };
   return { session, sendCommand, listeners, controller };

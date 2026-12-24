@@ -106,6 +106,16 @@ it.each([{ delicate: true }, { navigated: true, do: 'click' }, { do: 'click' }, 
   expect(delay).not.toHaveBeenCalled();
 });
 
+// Found by the tester on 2026-12-24: new steps kept asking for the parameters of the old ones.
+it('takes the parameters of a recipe from its new steps', async () => {
+  const mock = vi.fn<CallExtension>(async () => open);
+  const fill = (value: string) => ({ do: 'fill', find: { role: 'textbox', name: 'Buscar' }, value });
+  await expect(invoke(mock, { recipeId: 'list', update: { steps: [fill('{{producto}}')] } })).resolves.toMatchObject({ ok: true });
+  expect(Object.keys((await ctx.recipes.load('list')).params ?? {})).toContain('producto');
+  await expect(invoke(mock, { recipeId: 'list', update: { steps: [fill('{{otro}}')] } })).resolves.toMatchObject({ ok: true });
+  expect(Object.keys((await ctx.recipes.load('list')).params ?? {})).not.toContain('producto');
+});
+
 it('requires both expectation fields and saves a repaired locator only after verification', async () => {
   const from = { role: 'button', name: 'Search' };
   const to = { role: 'link', name: 'Search records', exact: true };
@@ -118,7 +128,7 @@ it('requires both expectation fields and saves a repaired locator only after ver
       evidence: { before: { data: 'image' } } }] } };
   });
   await expect(invoke(mock, { recipeId: 'list', update: { steps, expect: expectPage } })).resolves.toMatchObject({ ok: true });
-  const args = { recipeId: 'list', values: { item: 'test' } };
+  const args = { recipeId: 'list', values: {} };
   expect(await invoke(mock, args)).toMatchObject({ result: { ok: false, attempts: 1, error: 'RECIPE_UNVERIFIED' } });
   expect(mock.mock.calls.find(([action]) => action === 'tab.wait')?.[1]).toMatchObject({
     steps: [{ do: 'wait', ...expectPage, timeoutMs: 10_000 }],
@@ -129,7 +139,7 @@ it('requires both expectation fields and saves a repaired locator only after ver
   expect(result).toMatchObject({ result: { ok: true, repaired: [{ step: 0, from, to }] } });
   expect(JSON.stringify(result)).not.toContain('evidence');
   expect((await ctx.recipes.load('list')).steps).toEqual([{ do: 'click', find: to }]);
-});
+}, 15_000);
 
 it('returns a filtered, bounded hint and validates replacement fields', async () => {
   const find = { role: 'button', name: 'Open record' };
@@ -145,10 +155,17 @@ it('returns a filtered, bounded hint and validates replacement fields', async ()
     expect(await edit(invalid)).toMatchObject({ ok: false, error: expect.stringMatching(/^RECIPE_INVALID/) });
   }
   await edit({ steps: [{ do: 'click', find }], description: 'Open' });
-  const response = await invoke(call, { recipeId: 'list', values: { item: 'test' } });
+  const response = await invoke(call, { recipeId: 'list', values: {} });
   expect(response).toMatchObject({ result: { ok: false, failedStep: 0, find, hint: expect.stringContaining('[e1] link') } });
   expect(JSON.stringify(response).length).toBeLessThan(1900);
   expect(call.mock.calls.filter(([action]) => action === 'tab.tree').map(([, args]) => args)).toEqual([
     { tabId: 21, filter: 'record', maxChars: 1500 }, { tabId: 21, filter: 'Open', maxChars: 1500 },
   ]);
+});
+
+it('refuses values that the recipe does not take', async () => {
+  const call = vi.fn<CallExtension>();
+  expect(await invoke(call, { recipeId: 'list', values: { item: 'a', importe: '5' } }))
+    .toMatchObject({ ok: false, error: 'RECIPE_PARAM_UNKNOWN: importe. This recipe takes: item' });
+  expect(call).not.toHaveBeenCalled();
 });

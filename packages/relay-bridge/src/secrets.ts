@@ -1,6 +1,8 @@
+import { checkedTarget, checkedText, publishText } from './site-policy.js';
+import { writeVerifiedFile } from './io/verified-file.js';
 import { execFile } from 'node:child_process';
 import { randomInt, randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { saveBitwardenLogin, type BitwardenRunner } from './auth/bitwarden.js';
@@ -19,7 +21,8 @@ const isRecord = (value: unknown): value is JsonRecord =>
 const failWith = (code: string): never => { throw new Error(code); };
 
 const NAME = /^[A-Z_][A-Z0-9_]{0,63}$/;
-const BLOCKED_FOLDERS = new Set(['appdata', 'node_modules', '.git']);
+const BLOCKED_FOLDERS = new Set(['appdata', 'node_modules', '.git', '.ssh', '.aws', '.gnupg', '.azure', '.kube', '.docker',
+  '.pki', '.config', '.password-store', '.mozilla', 'keychains', '.browsen', '.codex']);
 
 export interface EnvTarget { name: string; envFile: string; label: string }
 
@@ -45,25 +48,27 @@ export async function checkEnvTarget(raw: unknown, home = homedir()): Promise<En
   if (!isRecord(raw) || Object.keys(raw).some(key => key !== 'name' && key !== 'envFile')) invalid();
   const { name, envFile } = raw as JsonRecord;
   if (typeof name !== 'string' || !NAME.test(name) || typeof envFile !== 'string' || envFile.length > 1024 ||
-      !/^[A-Za-z]:[\\/]/.test(envFile) || /[\u0000-\u001f"*?<>|:]/.test(envFile.slice(2))) invalid();
+      !isAbsolute(envFile) || (process.platform === 'win32' && !/^[A-Za-z]:[\\/]/.test(envFile)) ||
+      /[\u0000-\u001f"*?<>|:]/.test(envFile.slice(process.platform === 'win32' ? 2 : 0)) ||
+      envFile.split(/[\\/]/).some(part => part === '..' || /[. ]$/.test(part))) invalid();
   const file = resolve(envFile as string);
   const base = basename(file);
-  if (base !== '.env' && !base.startsWith('.env.')) invalid();
+  if (!/^\.env(?:\.[\w.-]+)?$/.test(base)) invalid();
+  try { checkedTarget(file); } catch { invalid(); }
   let folder = '';
   let root = '';
   try {
     folder = realpathSync.native(dirname(file));
     root = realpathSync.native(home);
   } catch { invalid(); }
-  if (!statSync(folder).isDirectory()) invalid();
+  if (!statSync(folder).isDirectory() || /^\/(?:etc|proc|sys|dev|boot|root|private\/etc)(?:\/|$)/.test(folder) ||
+      /^[a-z]:\\(?:windows|programdata)(?:\\|$)/i.test(folder)) invalid();
   const path = relative(root, folder);
   if (path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path) ||
       path.split(sep).some(part => BLOCKED_FOLDERS.has(part.toLowerCase()))) invalid();
   const target = join(folder, base);
-  const stat = lstatSync(target, { throwIfNoEntry: false });
-  if (stat && !stat.isFile()) invalid();
   if (insideGitRepo(folder) && !await gitIgnores(folder, target)) failWith('ENV_NOT_IGNORED');
-  return { name: name as string, envFile: target, label: `${name as string} -> ${basename(folder)}\\${base}` };
+  return { name: name as string, envFile: target, label: `${name as string} -> ${basename(folder)}${sep}${base}` };
 }
 
 const quote = (value: string) => /[\s#"'\\]/.test(value) ? `"${value.replace(/[\\"]/g, char => `\\${char}`)}"` : value;
@@ -71,27 +76,45 @@ const keyLine = (name: string, rest = '') => new RegExp(`^\\s*(?:export\\s+)?${n
 
 /** Sets NAME=value in a .env file, keeping every other line and the line endings; written atomically. */
 export function upsertEnv(file: string, name: string, value: string): void {
-  if (!NAME.test(name)) failWith('INVALID_SECRET_TARGET');
-  let text = '';
-  try { text = readFileSync(file, 'utf8'); } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-  }
+  const identity = checkedTarget(file).identity;
+  publishText(file, updatedEnv(file, name, value), identity);
+}
+
+function updatedEnv(file: string, name: string, value: string) {
+  if (!NAME.test(name) || /[\r\n\0]/.test(value)) failWith('INVALID_SECRET_TARGET');
+  const text = checkedText(file);
   const eol = text.includes('\r\n') ? '\r\n' : '\n';
   const line = `${name}=${quote(value)}`;
   const key = keyLine(name);
   let found = false;
+  let open: string | undefined;
   const lines = text.split(/\r?\n/).flatMap(current => {
+    // The rest of a value that took several lines goes with it.
+    if (open) { if (current.replace(/\\./g, '').includes(open)) open = undefined; return []; }
     if (!key.test(current)) return [current];
+    const [, mark, rest] = /=\s*(["'])(.*)$/.exec(current) ?? [];
+    if (mark && !rest!.replace(/\\./g, '').includes(mark) && text.slice(text.indexOf(current) + current.length).includes(mark)) open = mark;
     if (found) return [];
     found = true;
     return [line];
   });
   if (!found) lines.splice(lines.at(-1) === '' ? lines.length - 1 : lines.length, 0, line);
-  const temporary = `${file}.${randomUUID()}.tmp`;
+  return lines.join(eol);
+}
+
+// The general verified-file API intentionally excludes .env. Stage a private sibling
+// through it, then publish only if the approved target and its parent still match.
+async function saveEnv(target: EnvTarget, value: string, home?: string) {
+  const { name, envFile } = await checkEnvTarget({ name: target.name, envFile: target.envFile }, home);
+  const identity = checkedTarget(envFile).identity;
+  const temporary = join(dirname(envFile), `.${randomUUID()}.tmp`);
+  const data = Buffer.from(updatedEnv(envFile, name, value));
   try {
-    writeFileSync(temporary, lines.join(eol), { flag: 'wx', mode: 0o600 });
-    renameSync(temporary, file);
+    await writeVerifiedFile(temporary, data, 4 * 1024 * 1024);
+    if (identity !== checkedTarget(envFile).identity || !checkedTarget(temporary).stat) failWith('INVALID_SECRET_TARGET');
+    renameSync(temporary, envFile);
   } finally {
+    data.fill(0);
     rmSync(temporary, { force: true });
   }
 }
@@ -99,13 +122,16 @@ export function upsertEnv(file: string, name: string, value: string): void {
 /** Reads NAME from a .env file; undefined when the file or a non-empty value is missing. */
 export function readEnvValue(file: string, name: string): string | undefined {
   let text: string;
-  try { text = readFileSync(file, 'utf8'); } catch { return undefined; }
+  try { text = checkedText(file); } catch { return undefined; }
   const key = keyLine(name, '(.*)$');
-  for (const line of text.split(/\r?\n/)) {
+  const lines = text.split(/\r?\n/);
+  for (const [index, line] of lines.entries()) {
     const raw = key.exec(line)?.[1]?.trim();
     if (raw === undefined) continue;
-    const double = /^"((?:[^"\\]|\\.)*)"/.exec(raw);
-    const single = /^'([^']*)'/.exec(raw);
+    // A quoted value may take several lines, as a private key does.
+    const whole = [raw, ...lines.slice(index + 1)].join('\n');
+    const double = /^"((?:[^"\\]|\\.)*)"/.exec(whole);
+    const single = /^'([^']*)'/.exec(whole);
     const value = double ? double[1]!.replace(/\\(.)/g, '$1') : single ? single[1]! : raw.replace(/\s+#.*$/, '');
     return value || undefined;
   }
@@ -142,14 +168,14 @@ export interface SecretRun {
   /** fromEnv steps, so the site a key was typed on is remembered for that key. */
   fills?: Map<number, EnvTarget>;
   home?: string | undefined;
-  account?: { step: number; username: string; password: string };
+  account?: { step: number; username: string; password: string; stagedOrigin?: string; stagedId?: string; tabId?: number };
 }
 const SECRET_FIELDS = ['saveSecret', 'fromEnv', 'newPassword', 'samePassword'];
 
 // The sites (origins) each .env key was typed on with the user's approval. Typing it anywhere else asks the
 // user again at every permission level, so a page cannot talk an agent into sending the key to another site.
 const sitesFile = (home = homedir()) => join(home, '.browsen', 'secret-sites.json');
-const siteKey = (target: EnvTarget) => `${target.envFile.toLowerCase()}|${target.name}`;
+const siteKey = (target: EnvTarget) => `${process.platform === 'win32' ? target.envFile.toLowerCase() : target.envFile}|${target.name}`;
 export function readSecretSites(home?: string): Record<string, string[]> {
   try {
     const parsed: unknown = JSON.parse(readFileSync(sitesFile(home), 'utf8'));
@@ -176,14 +202,14 @@ function rememberSecretSites(home: string | undefined, added: [EnvTarget, string
 
 // The last saved new password per tab, so a run cut short (for example by another extension's
 // frame) can still repeat it in a later run on the same tab.
-const recentPasswords = new Map<number, { password: string; until: number }>();
-export function rememberNewPassword(tabId: number, password: string, now = Date.now()): void {
+const recentPasswords = new Map<number, { password: string; origin: string; until: number }>();
+export function rememberNewPassword(tabId: number, password: string, origin: string, now = Date.now()): void {
   for (const [id, entry] of recentPasswords) if (entry.until <= now) recentPasswords.delete(id);
-  recentPasswords.set(tabId, { password, until: now + 600_000 });
+  recentPasswords.set(tabId, { password, origin, until: now + 600_000 });
 }
 const recentPassword = (tabId: Json | undefined, now = Date.now()) => {
   const entry = typeof tabId === 'number' ? recentPasswords.get(tabId) : undefined;
-  return entry && entry.until > now ? entry.password : undefined;
+  return entry && entry.until > now ? entry : undefined;
 };
 
 /**
@@ -218,7 +244,7 @@ export async function prepareSecretRun(args: Json, home?: string): Promise<{ arg
         registerSessionSecret(value);
         run.fills!.set(index, target);
         const sites = readSecretSites(home)[siteKey(target)] ?? [];
-        steps.push({ ...step, value, __daemon: { secret: `${target.name} -> `, host: true, sites, log: `Escribir la clave ${target.name}` } });
+        steps.push({ ...step, value, __daemon: { secret: `${target.label.replace(' -> ', ' (')}) -> `, host: true, sites, log: `Escribir la clave ${target.name}` } });
       } else if (newPassword !== undefined) {
         if (run.account) failWith('INVALID_NEW_PASSWORD');
         const { username, length, symbols } = newPasswordOptions(newPassword);
@@ -228,8 +254,10 @@ export async function prepareSecretRun(args: Json, home?: string): Promise<{ arg
         steps.push({ ...step, value: password, __daemon: { password: true, log: 'Rellenar contraseña nueva' } });
       } else {
         if (samePassword !== true) failWith('INVALID_SECRET_TARGET');
-        const earlier = run.account?.password ?? recentPassword(args.tabId) ?? failWith('NO_NEW_PASSWORD');
-        steps.push({ ...step, value: earlier, __daemon: { password: true, log: 'Repetir contraseña nueva' } });
+        // Only the site that got the password may get it again; within one run the extension keeps that site itself.
+        const recent = run.account ? undefined : recentPassword(args.tabId) ?? failWith('NO_NEW_PASSWORD');
+        steps.push({ ...step, value: run.account?.password ?? recent!.password,
+          __daemon: { password: true, ...(recent && { site: recent.origin }), log: 'Repetir contraseña nueva' } });
       }
     }
     return { args: { ...args, steps }, run };
@@ -239,7 +267,7 @@ export async function prepareSecretRun(args: Json, home?: string): Promise<{ arg
 }
 
 export interface SecretDeps {
-  vault: Pick<CredentialVault, 'upsert'> | null;
+  vault: Pick<CredentialVault, 'upsert'> & Partial<Pick<CredentialVault, 'discardPending'>> | null;
   bitwarden: BitwardenRunner;
 }
 export interface SecretAttach { secrets: Map<number, JsonRecord>; account?: JsonRecord }
@@ -271,7 +299,7 @@ export async function finishSecretRun(result: Record<string, Json>, run: SecretR
       continue;
     }
     try {
-      upsertEnv(target.envFile, target.name, value);
+      await saveEnv(target, value, run.home);
       attach.secrets.set(entry.step, { name: target.name, envFile: target.envFile, length: value.length, starts: value.slice(0, 4) });
     } catch {
       errors.set(entry.step, 'SECRET_SAVE_FAILED');
@@ -288,24 +316,40 @@ export async function finishSecretRun(result: Record<string, Json>, run: SecretR
   if (Array.isArray(result.steps)) cleaned.steps = clean(result.steps, 'index')!;
   if (errors.size) cleaned.ok = false;
   try { rememberSecretSites(run.home, typedOn); } catch { /* The next use asks again. */ }
-  if (run.account && origin) attach.account = await saveAccount({ ...run.account, origin }, deps);
+  if (run.account && origin) {
+    const { username, password, stagedOrigin, stagedId, tabId } = run.account;
+    if (tabId !== undefined) rememberNewPassword(tabId, password, origin);
+    attach.account = await saveAccount({ username, password, origin, ...(stagedId && { stagedId }) }, deps);
+    if (stagedOrigin && stagedOrigin !== origin) discardStaged(run, deps.vault);
+  } else if (run.account && !laterStepRan(result, run.account.step)) discardStaged(run, deps.vault);
   return { result: cleaned, attach };
 }
 
+// A step that ran after the failed fill may still have sent the form, so then the pending copy stays.
+const laterStepRan = (result: Record<string, Json>, step: number) => (Array.isArray(result.results) ? result.results : [])
+  .some(entry => isRecord(entry) && typeof entry.step === 'number' && entry.step > step && entry.ok === true);
+
+/** Forgets a staged password the page never received. Never throws. */
+export function discardStaged(run: SecretRun | undefined, vault: SecretDeps['vault']): void {
+  const account = run?.account;
+  if (!account?.stagedOrigin) return;
+  try { if (account.stagedId) vault?.discardPending?.(account.stagedId); } catch { /* The next save replaces it. */ }
+}
+
 /** Saves the new account in the Browsen vault; false when there is no vault or the save failed. Never throws. */
-export function saveAccountInVault(vault: SecretDeps['vault'], { origin, username, password }:
-  { origin: string; username: string; password: string }): boolean {
+export function saveAccountInVault(vault: SecretDeps['vault'], { origin, username, password, stagedId }:
+  { origin: string; username: string; password: string; stagedId?: string }, pending = false): string | false {
   try {
     if (!vault || !/^https?:\/\//.test(origin)) return false;
     // Hints show only the first character, like accounts from other password managers.
-    vault.upsert({ origin, username, usernameHint: `${[...username][0]}…`, password, allowBackgroundLogin: true });
-    return true;
+    const entry = { origin, username, usernameHint: `${[...username][0]}…`, password, allowBackgroundLogin: true };
+    return (pending ? vault.upsert(entry, true) : stagedId ? vault.upsert(entry, false, stagedId) : vault.upsert(entry)).id;
   } catch {
     return false;
   }
 }
 
-async function saveAccount(account: { origin: string; username: string; password: string },
+async function saveAccount(account: { origin: string; username: string; password: string; stagedId?: string },
   deps: SecretDeps): Promise<JsonRecord> {
   const { origin, username, password } = account;
   const savedIn: string[] = [];

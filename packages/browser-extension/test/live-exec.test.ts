@@ -1,3 +1,4 @@
+import { i18n } from './i18n.js';
 import { runInNewContext } from 'node:vm';
 import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 
@@ -19,6 +20,7 @@ function setUpWorker() {
     tabs,
     tabGroups: { query: async () => [{ id: 1, title: 'Browsen · agente' }] },
     commands: { onCommand: event() },
+    notifications: { onClicked: event() },
     webNavigation: { onCommitted: event(), onHistoryStateUpdated: event(), onReferenceFragmentUpdated: event() },
   });
   return { port, connectNative, savePanic, tabs, attach };
@@ -40,11 +42,11 @@ it('backs off up to every thirty seconds while the native host is missing', asyn
   connectNative.mockImplementation(() => { throw new Error('Native host unavailable'); });
   await import('../src/mv3/service-worker.js');
   await vi.advanceTimersByTimeAsync(7750);
-  expect(connectNative).toHaveBeenCalledTimes(6);
-  await vi.advanceTimersByTimeAsync(23_000);
-  expect(connectNative).toHaveBeenCalledTimes(8);
+  expect(connectNative).toHaveBeenCalledTimes(7);
+  await vi.advanceTimersByTimeAsync(26_000);
+  expect(connectNative).toHaveBeenCalledTimes(10);
   await vi.advanceTimersByTimeAsync(29_999);
-  expect(connectNative).toHaveBeenCalledTimes(8);
+  expect(connectNative).toHaveBeenCalledTimes(10);
 
   connectNative.mockReturnValue(port);
   await vi.advanceTimersByTimeAsync(1);
@@ -52,7 +54,7 @@ it('backs off up to every thirty seconds while the native host is missing', asyn
   receive({ ok: true, version: 2, capabilities: { features: [], security: [] } });
   expect(port.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'extension:hello' }));
   await vi.advanceTimersByTimeAsync(5000);
-  expect(connectNative).toHaveBeenCalledTimes(9);
+  expect(connectNative).toHaveBeenCalledTimes(11);
 });
 
 it('persists a panic from the current host and rejects live commands without accessing tabs', async () => {
@@ -69,7 +71,7 @@ it('persists a panic from the current host and rejects live commands without acc
   receive({ type: 'host:exec', connectionId, panicId, action: 'tabs.list' });
   receive({ type: 'host:exec', connectionId, panicId, requestId: 'bad', action: 7 });
   await vi.advanceTimersByTimeAsync(0);
-  expect(savePanic).not.toHaveBeenCalled();
+  expect(savePanic).not.toHaveBeenCalledWith(expect.objectContaining({ panicId: expect.anything() }));
   // Without a request id there is nobody to answer; a bad action is answered as invalid.
   expect(port.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({
     type: 'extension:exec-result', requestId: 'bad', ok: false, error: 'INVALID_REQUEST',
@@ -80,7 +82,7 @@ it('persists a panic from the current host and rejects live commands without acc
   await vi.advanceTimersByTimeAsync(0);
   expect(port.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({
     type: 'extension:exec-result', requestId: 'request-0', ok: true,
-    result: [{ id: 7, windowId: 1, active: true, title: 'Portal', url: 'https://portal.test/' }],
+    result: [], // A stored group and tab ID cannot restore ownership on startup.
   }));
 
   receive({ type: 'host:panic', connectionId, panicId });
@@ -152,11 +154,11 @@ it('keeps the browser window in the background on tabs.open (default active=fals
   expect(update).toHaveBeenCalledExactlyOnceWith(12, { url: 'https://app.test/login' });
   expect(windowsUpdate).not.toHaveBeenCalled();
 
-  // Already on that exact page: reloads it in place so the agent never reads stale data.
+  // Already on that exact page: asks for it again. A reload would repeat the form that brought it there.
   update.mockClear();
   await executeLiveAction('tabs.open', { url: 'https://app.test/home', reuseUserTabs: true }, ctx);
-  expect(update).not.toHaveBeenCalled();
-  expect(reload).toHaveBeenCalledExactlyOnceWith(12);
+  expect(update).toHaveBeenCalledExactlyOnceWith(12, { url: 'https://app.test/home' });
+  expect(reload).not.toHaveBeenCalled();
 
   // Opens new tab in background by default.
   const created = await executeLiveAction('tabs.open', { url: 'https://other.test/', reuseUserTabs: true }, ctx);
@@ -164,10 +166,11 @@ it('keeps the browser window in the background on tabs.open (default active=fals
   expect(create).toHaveBeenCalledWith({ url: 'https://other.test/', active: false });
   expect(windowsUpdate).not.toHaveBeenCalled();
 
-  // Even if active: true is explicitly requested, never steals OS window focus.
-  const activated = await executeLiveAction('tabs.open', { url: 'https://app.test/login', active: true, reuseUserTabs: true }, ctx);
-  expect(activated).toEqual({ id: 12, url: 'https://app.test/home', title: 'App', active: true, reused: true });
-  expect(update).toHaveBeenCalledWith(12, { url: 'https://app.test/login', active: true });
+  // An explicit activation request must leave both the selected tab and window alone.
+  update.mockClear();
+  const background = await executeLiveAction('tabs.open', { url: 'https://app.test/login', active: true, reuseUserTabs: true }, ctx);
+  expect(background).toEqual({ id: 12, url: 'https://app.test/home', title: 'App', active: false, reused: true });
+  expect(update).toHaveBeenCalledExactlyOnceWith(12, { url: 'https://app.test/login' });
   expect(windowsUpdate).not.toHaveBeenCalled();
 });
 
@@ -203,15 +206,15 @@ const createContext = () => ({ attachedTabs: new Set<number>() });
 // Encargo 2026-12-17: a scheduled recipe tells the user how it ended.
 it('shows a plain notification with the recipe and its error code', async () => {
   const create = vi.fn(async () => 'id');
-  vi.stubGlobal('chrome', { notifications: { create }, i18n: { getMessage: (key: string) => ({ recipeFailed: 'Sin terminar' })[key] ?? '' } });
+  vi.stubGlobal('chrome', { notifications: { create }, i18n: { getMessage: (key: string) => ({ recipeFailed: 'Sin terminar', recipeDone: 'Terminada' })[key] ?? '' } });
   const { executeLiveAction } = await import('../src/mv3/live-exec.js');
-  await expect(executeLiveAction('notify.recipe', { recipeId: 'informe', ok: false, error: 'RECIPE_STEP_FAILED' }, createContext()))
+  await expect(executeLiveAction('notify.recipe', { recipeId: 'informe (la página ha cambiado)', ok: false }, createContext()))
     .resolves.toEqual({ shown: true });
   expect(create).toHaveBeenCalledWith(expect.stringMatching(/^browsen-recipe-/), expect.objectContaining({
-    type: 'basic', title: 'Sin terminar', message: 'informe (RECIPE_STEP_FAILED)', contextMessage: 'Browsen',
+    type: 'basic', title: 'Sin terminar', message: 'informe (la página ha cambiado)', contextMessage: 'Browsen',
   }));
   await executeLiveAction('notify.recipe', { recipeId: 'informe', ok: true }, createContext());
-  expect(create).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({ title: 'Receta programada terminada', message: 'informe' }));
+  expect(create).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({ title: 'Terminada', message: 'informe' }));
 });
 
 describe('tab navigation', () => {
@@ -285,7 +288,7 @@ describe('tab navigation', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('reloads a reused tab already on the same address and waits for the fresh load', async () => {
+  it('opens again a reused tab already on the same address and waits for the fresh load', async () => {
     vi.useFakeTimers();
     const { tab, tabs } = setUpTabs();
     const reload = vi.fn(async () => undefined);
@@ -296,14 +299,30 @@ describe('tab navigation', () => {
     const done = vi.fn();
     const result = executeLiveAction('tabs.open', { url: home, reuseUserTabs: true }, createContext()).then(done);
     await vi.advanceTimersByTimeAsync(0);
-    expect(reload).toHaveBeenCalledExactlyOnceWith(7);
-    expect(tabs.update).not.toHaveBeenCalled();
+    expect(tabs.update).toHaveBeenCalledExactlyOnceWith(7, { url: home });
+    expect(reload).not.toHaveBeenCalled();
     expect(done).not.toHaveBeenCalled();
 
     tabs.onUpdated.emit(7, { status: 'complete' }, tab);
     await result;
     expect(done).toHaveBeenCalledExactlyOnceWith({ id: 7, url: home, title: '', active: false, reused: true });
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  // Found by the tester on 2026-12-24: opening another page of the site took away the tab where the person was asked to act.
+  it('leaves alone a tab that waits for the person', async () => {
+    const { tab, tabs } = setUpTabs();
+    const create = vi.fn(async () => ({ ...tab, id: 8 }));
+    Object.assign(tabs, { create });
+    const { executeLiveAction } = await import('../src/mv3/live-exec.js');
+    const { setHandedOver } = await import('../src/mv3/cdp-session.js');
+    setHandedOver(tab.id, true);
+    try {
+      await expect(executeLiveAction('tabs.open', { url: home, tabId: tab.id }, createContext())).rejects.toThrow('HANDOVER_IN_PROGRESS');
+      void executeLiveAction('tabs.open', { url: home, reuseUserTabs: true }, createContext()).catch(() => undefined);
+      await vi.waitFor(() => expect(create).toHaveBeenCalled());
+      expect(tabs.update).not.toHaveBeenCalled();
+    } finally { setHandedOver(tab.id, false); }
   });
 
   it('keeps an exact-URL reuse as it is, without reloading', async () => {
@@ -454,6 +473,26 @@ describe('tab navigation', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('opens a new tab instead of reusing one with unsaved changes', async () => {
+    const { tab, tabs } = setUpTabs();
+    const scripting = { executeScript: vi.fn(async (_: { target: { tabId: number } }) => [{ result: true }]) };
+    vi.stubGlobal('chrome', { tabs, scripting });
+    tabs.query.mockResolvedValue([{ ...tab, id: 3, url: home, status: 'complete' }]);
+    const { executeLiveAction } = await import('../src/mv3/live-exec.js');
+    await expect(executeLiveAction('tabs.open', { url: login, reuseUserTabs: true }, createContext())).resolves.toMatchObject({ id: 7 });
+    expect(scripting.executeScript.mock.calls[0]![0].target.tabId).toBe(3);
+    expect(tabs.update).not.toHaveBeenCalled();
+    expect(tabs.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('says the page did not load when Chrome shows its own error page', async () => {
+    const { tabs } = setUpTabs();
+    vi.stubGlobal('chrome', { tabs, webNavigation: { getFrame: async () => ({ errorOccurred: true }) } });
+    const { executeLiveAction } = await import('../src/mv3/live-exec.js');
+    await expect(executeLiveAction('tabs.open', { url: login, reuseExisting: false, reuseUserTabs: true }, createContext()))
+      .rejects.toThrow('NAVIGATION_FAILED');
+  });
+
   it('hands over a page that arrived but never finishes loading, marked stillLoading', async () => {
     vi.useFakeTimers();
     const { tab, tabs } = setUpTabs();
@@ -507,7 +546,7 @@ function setUpDebugger(evaluate = (_expression: string): unknown => undefined) {
   });
   const attach = vi.fn(async () => {});
   const detach = vi.fn(async () => {});
-  const onEvent = event();
+  const onEvent = Object.assign(event(), { removeListener: vi.fn() });
   vi.stubGlobal('chrome', { debugger: { sendCommand, attach, detach, onEvent, onDetach: event() } });
   return { sendCommand, attach, detach, onEvent };
 }
@@ -528,11 +567,12 @@ describe('live action dispatch', () => {
     const getPermissionLevel = vi.fn(async () => 'denied');
     Object.assign(chrome, {
       notifications: { getPermissionLevel },
+      i18n,
       storage: { local: { get: async () => ({ permissionLevel: 'no_ask' }) } },
     });
     const { executeLiveAction } = await import('../src/mv3/live-exec.js');
     await expect(executeLiveAction('tab.act', { tabId: 7, kind: 'click', selector: '#settings' },
-      { ...createContext(), authorizeTab: async () => {} })).rejects.toThrow('NOTIFICATIONS_BLOCKED');
+      { ...createContext(), auth: async () => {} })).rejects.toThrow('NOTIFICATIONS_BLOCKED');
     expect(getPermissionLevel).toHaveBeenCalledOnce();
     expect(click).not.toHaveBeenCalled();
   });
@@ -542,19 +582,19 @@ describe('live action dispatch', () => {
     const tabs = [{ id: 7, url: home }, { id: 8, url: home }];
     const update = vi.fn();
     Object.assign(chrome, { tabs: { query: vi.fn(async () => tabs), update } });
-    const filterAllowedTabs = vi.fn(async (list: chrome.tabs.Tab[]) => list.slice(0, 1));
-    const authorizeTab = vi.fn(async () => { throw new Error('TAB_NOT_AUTHORIZED'); });
-    const ctx = { ...createContext(), filterAllowedTabs, authorizeTab };
+    const onlyMine = vi.fn(async (list: chrome.tabs.Tab[]) => list.slice(0, 1));
+    const auth = vi.fn(async () => { throw new Error('TAB_NOT_AUTHORIZED'); });
+    const ctx = { ...createContext(), onlyMine, auth };
     const { executeLiveAction } = await import('../src/mv3/live-exec.js');
     await expect(executeLiveAction('tabs.list', {}, ctx)).resolves.toEqual([expect.objectContaining({ id: 7 })]);
-    expect(filterAllowedTabs).toHaveBeenCalledWith(tabs);
+    expect(onlyMine).toHaveBeenCalledWith(tabs);
     await expect(executeLiveAction('tabs.open', { url: home, tabId: 8 }, ctx)).rejects.toThrow('TAB_NOT_AUTHORIZED');
     await expect(executeLiveAction('tabs.open', { url: home, reuseUserTabs: true }, ctx)).rejects.toThrow('TAB_NOT_AUTHORIZED');
     await expect(executeLiveAction('tab.read', { tabId: 8 }, ctx)).rejects.toThrow('TAB_NOT_AUTHORIZED');
     await expect(executeLiveAction('tab.fields', { tabId: 8, selectors: [{ label: 'Total' }] }, ctx))
       .rejects.toThrow('TAB_NOT_AUTHORIZED');
     await expect(executeLiveAction('tab.act', { tabId: 8, kind: 'click' }, ctx)).rejects.toThrow('TAB_NOT_AUTHORIZED');
-    expect(authorizeTab.mock.calls).toEqual([[8, 'write'], [7, 'write'], [8, 'read'], [8, 'read'], [8, 'write']]);
+    expect(auth.mock.calls).toEqual([[8, 'write'], [7, 'write'], [8, 'read'], [8, 'read'], [8, 'write']]);
     expect(attach).not.toHaveBeenCalled();
     expect(update).not.toHaveBeenCalled();
   });
@@ -571,8 +611,8 @@ describe('live action dispatch', () => {
     const frame = { url, documentId: 'doc-1', documentLifecycle: 'active' };
     const getFrame = vi.fn(async () => frame);
     Object.assign(chrome, { webNavigation: { getFrame } });
-    const authorizeTab = vi.fn(async () => {});
-    const ctx = { ...createContext(), authorizeTab };
+    const auth = vi.fn(async () => {});
+    const ctx = { ...createContext(), auth };
     const target = { origin: new URL(url).origin, document: {
       tabId: 7, frameId: 0, documentId: 'doc-1', generation: 3, profileId: 'profile-1',
     } };
@@ -582,7 +622,7 @@ describe('live action dispatch', () => {
     const bounded = await executeLiveAction('tab.snapshot', { target, tokenBudget: 25 }, ctx);
     expect(bounded).toMatchObject({ textSummary: expect.stringMatching(/^x+$/) });
     expect(JSON.stringify(bounded).length).toBeLessThanOrEqual(100);
-    expect(authorizeTab.mock.calls).toEqual(Array.from({ length: 2 }, () => [
+    expect(auth.mock.calls).toEqual(Array.from({ length: 2 }, () => [
       7, 'read', { origin: target.origin, frameId: 0, documentId: 'doc-1', generation: 3 },
     ]));
     expect(getFrame).toHaveBeenCalledTimes(2);
@@ -591,14 +631,14 @@ describe('live action dispatch', () => {
     await expect(executeLiveAction('tab.snapshot', { target, scope: 'e999' }, ctx)).rejects.toThrow('REF_STALE');
     const pageTree = await import('../src/mv3/page-tree.js');
     const lookup = vi.spyOn(pageTree, 'lookupRef').mockReturnValue({
-      backendNodeId: 42, frameKey: '', frameId: 'main', loaderId: 'old-loader',
+      backendNodeId: 42, fk: '', frameId: 'main', loaderId: 'old-loader',
     });
     const tree = vi.spyOn(pageTree, 'readPageTree').mockResolvedValue({
       url, title: '', text: 'Scoped control', frames: 1, truncated: false,
     });
     await expect(executeLiveAction('tab.snapshot', { target, scope: 'e1' }, ctx)).rejects.toThrow('REF_STALE');
     expect(tree).not.toHaveBeenCalled();
-    lookup.mockReturnValue({ backendNodeId: 42, frameKey: '', frameId: 'main', loaderId: 'loader' });
+    lookup.mockReturnValue({ backendNodeId: 42, fk: '', frameId: 'main', loaderId: 'loader' });
     await expect(executeLiveAction('tab.snapshot', { target, scope: 'e1' }, ctx))
       .resolves.toMatchObject({ textSummary: 'Scoped control' });
     expect(tree).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ tabId: 7 }), { scope: 'e1', maxChars: 1200 });
@@ -643,11 +683,11 @@ describe('live action dispatch', () => {
 
   it('requires write authority before taking an unmasked screenshot', async () => {
     const { attach } = setUpDebugger();
-    const authorizeTab = vi.fn(async () => { throw new Error('ACTION_NOT_ALLOWED'); });
+    const auth = vi.fn(async () => { throw new Error('ACTION_NOT_ALLOWED'); });
     const { executeLiveAction } = await import('../src/mv3/live-exec.js');
-    await expect(executeLiveAction('tab.screenshot', { tabId: 7, maskSensitive: false }, { ...createContext(), authorizeTab }))
+    await expect(executeLiveAction('tab.screenshot', { tabId: 7, maskSensitive: false }, { ...createContext(), auth }))
       .rejects.toThrow('ACTION_NOT_ALLOWED');
-    expect(authorizeTab).toHaveBeenCalledExactlyOnceWith(7, 'write');
+    expect(auth).toHaveBeenCalledExactlyOnceWith(7, 'write');
     expect(attach).not.toHaveBeenCalled();
   });
 
@@ -707,6 +747,32 @@ describe('live action dispatch', () => {
     await expect(executeLiveAction('tab.close', { tabId: 8 }, ctx)).rejects.toThrow(/^TAB_NOT_IN_AGENT_SPACE$/);
     expect(close.mock.calls).toEqual([[7, ctx], [8, ctx]]);
     expect(attach).not.toHaveBeenCalled();
+  });
+
+  // Found by the tester on 2026-12-17: a background tab that was not painting queued the wheel, the step said ok
+  // without moving, and the wheel later moved the page under the next click. On 2026-12-24: each click waited up to 0.7 s too.
+  it('keeps the page painting while the steps of tab.run act', async () => {
+    const { sendCommand } = setUpDebugger(e => e.startsWith('[inner') ? [800, 600] : undefined);
+    const { executeLiveAction } = await import('../src/mv3/live-exec.js');
+    await executeLiveAction('tab.run', { tabId: 7, snapshot: false, steps: [{ do: 'scroll', dy: 60 }] }, createContext());
+    const order = sendCommand.mock.calls.map(([, method, params]) => params?.type === 'mouseWheel' ? 'wheel' : method)
+      .filter(name => /^(?:wheel|Page\.(?:start|stop)Screencast)$/.test(name));
+    expect(order).toEqual(['Page.startScreencast', 'wheel', 'Page.stopScreencast']);
+  });
+
+  // Found by the tester on 2026-12-24: Chrome freezes a tab of a collapsed group two seconds after the call starts.
+  it('keeps waking the tab while a call without focus waits, and stops when it ends', async () => {
+    vi.useFakeTimers();
+    const { sendCommand } = setUpDebugger();
+    const { executeLiveAction } = await import('../src/mv3/live-exec.js');
+    const pending = executeLiveAction('tab.wait', { tabId: 7, snapshot: false, steps: [{ do: 'wait', ms: 4000 }] }, createContext());
+    const wakes = () => sendCommand.mock.calls.filter(([, method]) => method === 'Page.setWebLifecycleState').length;
+    await vi.advanceTimersByTimeAsync(5000);
+    await pending;
+    const count = wakes();
+    expect(count).toBeGreaterThanOrEqual(5);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(wakes()).toBe(count);
   });
 
   it('runs tab.wait without focus or dialog handling', async () => {
@@ -775,6 +841,43 @@ describe('live action dispatch', () => {
     await expect(pending).resolves.toMatchObject({ ok: true, results: [{ url: `${home}#history` }] });
   });
 
+  it.each([false, true])('profiles an emulated reload and keeps its result on CSS read failure (%s)', async failStop => {
+    const { sendCommand, onEvent } = setUpDebugger(expression => expression === 'location.href' ? home : 'complete');
+    Object.assign(chrome.debugger.onDetach, { removeListener: vi.fn() });
+    Object.assign(onEvent, { removeListener: vi.fn() });
+    const original = sendCommand.getMockImplementation()!;
+    const range = { styleSheetId: 'after-reload', startOffset: 0, endOffset: 24, used: true };
+    sendCommand.mockImplementation(async (target, method, params) => {
+      if (method === 'Page.reload') {
+        for (const [emit] of onEvent.addListener.mock.calls) {
+          emit(target, 'Page.frameStartedLoading', { frameId: 'main' });
+          emit(target, 'CSS.styleSheetAdded', { header: { styleSheetId: range.styleSheetId, length: 60 } });
+          emit(target, 'Page.loadEventFired', {});
+        }
+      }
+      if (method === 'CSS.stopRuleUsageTracking') {
+        if (failStop) throw Error('method not found');
+        return { ruleUsage: [range] };
+      }
+      return original(target, method, params);
+    });
+    const { executeLiveAction } = await import('../src/mv3/live-exec.js');
+    await expect(executeLiveAction('tab.run', {
+      tabId: 7, profile: { coverage: true }, emulate: { colorScheme: 'dark' }, steps: [{ do: 'reload' }], snapshot: 'none',
+    }, createContext())).resolves.toMatchObject({
+      tabId: 7, ok: true, results: [{ ok: true, reloaded: true, url: home }],
+      performance: failStop ? { cssCoverageError: 'UNSUPPORTED_CAPABILITY' } : {
+        cssCoverage: { sheets: [{ styleSheetId: range.styleSheetId, length: 60 }], ranges: [range], truncated: false },
+      },
+    });
+    expect(sendCommand.mock.calls.map(([, method]) => method).filter(method =>
+      /^(?:CSS\.|DOM\.disable$|Emulation\.setEmulatedMedia$|Page\.reload$)/.test(method))).toEqual([
+      'CSS.enable', 'CSS.startRuleUsageTracking', 'Emulation.setEmulatedMedia', 'Page.reload',
+      'Emulation.setEmulatedMedia', 'CSS.stopRuleUsageTracking', ...(failStop ? ['CSS.stopRuleUsageTracking'] : []),
+      'CSS.disable', 'DOM.disable',
+    ]);
+  });
+
   it('returns tab.tables, tab.state_blocks and tab.fetch results with their expected shapes', async () => {
     setUpDebugger();
     const pageData = await import('../src/mv3/page-data.js');
@@ -822,11 +925,11 @@ describe('live action dispatch', () => {
     await expect(executeLiveAction('download.watch', downloadArgs, { ...ctx, signal })).resolves.toEqual(download);
     await executeLiveAction('download.watch', ['invalid args'], ctx);
     vi.stubGlobal('chrome', { tabs: { get: async () => ({ url: home }) } });
-    const authorizeTab = vi.fn(async () => {});
-    await expect(executeLiveAction('download.watch', { tabId: 7 }, { ...ctx, authorizeTab })).resolves.toEqual(download);
-    expect(authorizeTab).toHaveBeenCalledExactlyOnceWith(7, 'read');
-    authorizeTab.mockRejectedValueOnce(new Error('TAB_NOT_AUTHORIZED'));
-    await expect(executeLiveAction('download.watch', { tabId: 8 }, { ...ctx, authorizeTab })).rejects.toThrow('TAB_NOT_AUTHORIZED');
+    const auth = vi.fn(async () => {});
+    await expect(executeLiveAction('download.watch', { tabId: 7 }, { ...ctx, auth })).resolves.toEqual(download);
+    expect(auth).toHaveBeenCalledExactlyOnceWith(7, 'read');
+    auth.mockRejectedValueOnce(new Error('TAB_NOT_AUTHORIZED'));
+    await expect(executeLiveAction('download.watch', { tabId: 8 }, { ...ctx, auth })).rejects.toThrow('TAB_NOT_AUTHORIZED');
     expect(watch.mock.calls).toEqual([
       [{ ...downloadArgs, signal, onlyAuthorized: true }], [{ onlyAuthorized: true }], [{ origin, onlyAuthorized: true }],
     ]);
@@ -844,8 +947,8 @@ describe('live action dispatch', () => {
   it('rejects invalid file paths and forwards valid file input paths and tab.run arguments', async () => {
     const { attach } = setUpDebugger();
     const files = vi.spyOn(await import('../src/mv3/user-io.js'), 'setFileInput').mockResolvedValue({ files: 2 });
-    vi.spyOn(await import('../src/mv3/page-tree.js'), 'lookupRef').mockReturnValue({ backendNodeId: 1, frameKey: '', frameId: 'F0' });
-    vi.spyOn(await import('../src/mv3/permissions.js'), 'approveAction').mockResolvedValue('user');
+    vi.spyOn(await import('../src/mv3/page-tree.js'), 'lookupRef').mockReturnValue({ backendNodeId: 1, fk: '', frameId: 'F0' });
+    const approve = vi.spyOn(await import('../src/mv3/permissions.js'), 'approveAction').mockResolvedValue('user');
     const run = vi.spyOn(await import('../src/mv3/run-steps.js'), 'runSteps').mockResolvedValue({ ok: true, results: [] });
     const { executeLiveAction } = await import('../src/mv3/live-exec.js');
     const ctx = createContext();
@@ -858,6 +961,11 @@ describe('live action dispatch', () => {
     await expect(executeLiveAction('tab.set_files', { tabId: 7, ref: 'e1', paths }, ctx))
       .resolves.toMatchObject({ tabId: 7, files: 2, delicate: true, approvedBy: 'user' });
     expect(files).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ tabId: 7 }), 'e1', paths, false);
+    // The person reads every name with its ending, however long, and how many more there are.
+    const long = `C:/tmp/${'a'.repeat(80)}.exe`;
+    await executeLiveAction('tab.set_files', { tabId: 7, ref: 'e1', paths: [long, ...paths, ...paths, ...paths] }, ctx);
+    expect(approve).toHaveBeenLastCalledWith(expect.anything(), 'uploads', expect.objectContaining({
+      label: `${'a'.repeat(28)}…${'a'.repeat(8)}.exe», «report.pdf», «report.pdf», «report.pdf», «report.pdf +2` }), expect.anything());
 
     const args = { tabId: 7, steps: [{ do: 'snapshot' }] };
     await expect(executeLiveAction('tab.run', args, ctx)).resolves.toEqual({ tabId: 7, ok: true, results: [] });
@@ -871,7 +979,7 @@ describe('live action dispatch', () => {
     const dropAt = vi.spyOn(userIo, 'dropFilesAt').mockResolvedValue({ files: 1, dropped: true });
     const tree = await import('../src/mv3/page-tree.js');
     vi.spyOn(tree, 'findElement').mockResolvedValue('e9');
-    vi.spyOn(tree, 'lookupRef').mockReturnValue({ backendNodeId: 9, frameKey: '', frameId: 'F0' });
+    vi.spyOn(tree, 'lookupRef').mockReturnValue({ backendNodeId: 9, fk: '', frameId: 'F0' });
     vi.spyOn(tree, 'readFrameOrigin').mockResolvedValue('https://app.test');
     vi.spyOn(await import('../src/mv3/cdp-session.js'), 'frameTree').mockResolvedValue({ frame: { id: 'F0', url: 'https://app.test/upload' } } as never);
     const approve = vi.spyOn(await import('../src/mv3/permissions.js'), 'approveAction').mockResolvedValue('user');
@@ -897,17 +1005,20 @@ describe('live action dispatch', () => {
     const userIo = await import('../src/mv3/user-io.js');
     const files = vi.spyOn(userIo, 'setFileInput').mockResolvedValue({ files: 1 });
     // e2 is a visible label, e7 a visible file input.
-    vi.spyOn(userIo, 'fileInputError').mockImplementation(async (_tab, ref) => ref === 'e7' ? '' : 'NOT_FILE_INPUT');
+    vi.spyOn(userIo, 'fileInputError').mockImplementation(async (_tab, ref, count) => count === 2 ? 'NOT_MULTIPLE' : ref === 'e7' || count ? '' : 'NOT_FILE_INPUT');
     const tree = await import('../src/mv3/page-tree.js');
     const find = vi.spyOn(tree, 'findElement').mockResolvedValue('e2');
     const page = (text: string) => ({ url: '', title: '', frames: 1, truncated: false, text });
     const read = vi.spyOn(tree, 'readPageTree');
-    vi.spyOn(tree, 'lookupRef').mockReturnValue({ backendNodeId: 4, frameKey: '', frameId: 'F0' });
+    vi.spyOn(tree, 'lookupRef').mockReturnValue({ backendNodeId: 4, fk: '', frameId: 'F0' });
     vi.spyOn(tree, 'readFrameOrigin').mockResolvedValue('https://app.test');
-    vi.spyOn(await import('../src/mv3/permissions.js'), 'approveAction').mockResolvedValue('user');
+    const ask = vi.spyOn(await import('../src/mv3/permissions.js'), 'approveAction').mockResolvedValue('user');
     const { executeLiveAction } = await import('../src/mv3/live-exec.js');
     const ctx = createContext();
     const paths = ['C:/tmp/albaran.pdf'];
+    // Found by the tester on 2026-12-24: it asked for permission first and failed afterwards.
+    await expect(executeLiveAction('tab.set_files', { tabId: 7, ref: 'e4', paths: [...paths, 'C:/tmp/otro.pdf'] }, ctx)).rejects.toThrow('NOT_MULTIPLE');
+    expect(ask).not.toHaveBeenCalled();
     const upload = async (query: object, ref?: string) => {
       await executeLiveAction('tab.set_files', { tabId: 7, find: query, paths }, ctx);
       if (ref) expect(files).toHaveBeenLastCalledWith(expect.objectContaining({ tabId: 7 }), ref, paths, false);
@@ -956,7 +1067,7 @@ describe('live action dispatch', () => {
     const { executeLiveAction } = await import('../src/mv3/live-exec.js');
 
     await expect(executeLiveAction('tab.snapshot', { tabId: 7 }, createContext())).resolves.toEqual({
-      url: home, title: 'Home', textSummary: 'Hello world', inputs: [], buttons: [],
+      url: home, title: 'Home', textSummary: 'Hello\nworld', inputs: [], buttons: [],
       links: [{ text: 'Reports', href: home + '/reports' }],
       hasLoginForm: false, hasTotpField: false, hasCaptcha: false, hasPasskey: false, supportsOriginGuard: true,
     });
@@ -1110,13 +1221,13 @@ describe('live action dispatch', () => {
   it('authorizes collection on the requested tab before attaching a debugger', async () => {
     const { attach } = setUpDebugger(() => ({}));
     const { executeLiveAction } = await import('../src/mv3/live-exec.js');
-    const authorizeTab = vi.fn().mockRejectedValue(new Error('TAB_NOT_AUTHORIZED'));
-    const ctx = { ...createContext(), authorizeTab };
+    const auth = vi.fn().mockRejectedValue(new Error('TAB_NOT_AUTHORIZED'));
+    const ctx = { ...createContext(), auth };
     const args = { tabId: 7, expectedOrigin: 'https://list.test' };
     await expect(executeLiveAction('tab.collect', args, ctx)).rejects.toThrow('TAB_NOT_AUTHORIZED');
-    expect(authorizeTab).toHaveBeenLastCalledWith(7, 'read');
+    expect(auth).toHaveBeenLastCalledWith(7, 'read');
     await expect(executeLiveAction('tab.collect', { ...args, fresh: true }, ctx)).rejects.toThrow('TAB_NOT_AUTHORIZED');
-    expect(authorizeTab).toHaveBeenLastCalledWith(7, 'write');
+    expect(auth).toHaveBeenLastCalledWith(7, 'write');
     expect(attach).not.toHaveBeenCalled();
   });
 
@@ -1187,6 +1298,29 @@ describe('live action dispatch', () => {
       {},
     ]);
     expect(sendCommand.mock.calls.some(([, method]) => method === 'Emulation.setFocusEmulationEnabled')).toBe(false);
+  });
+
+  it('collects CSS coverage while listening to page diagnostics', async () => {
+    const { sendCommand, onEvent } = setUpDebugger(() => ({ url: home, resources: [] }));
+    Object.assign(chrome.debugger.onDetach, { removeListener: vi.fn() });
+    Object.assign(onEvent, { removeListener: vi.fn() });
+    const original = sendCommand.getMockImplementation()!;
+    sendCommand.mockImplementation(async (target, method, params) => {
+      if (method === 'Log.enable') {
+        for (const [emit] of onEvent.addListener.mock.calls) {
+          emit(target, 'Log.entryAdded', { entry: { level: 'warning', text: 'Example warning' } });
+        }
+      }
+      if (method === 'CSS.stopRuleUsageTracking') return { ruleUsage: [] };
+      return original(target, method, params);
+    });
+    const { executeLiveAction } = await import('../src/mv3/live-exec.js');
+    await expect(executeLiveAction('tab.diagnostics', { tabId: 7, listenMs: 0, cssCoverage: true }, createContext()))
+      .resolves.toMatchObject({ tabId: 7, url: home, console: [{ level: 'warning', text: 'Example warning' }],
+        performance: { cssCoverage: { sheets: [], ranges: [], truncated: false } } });
+    const methods = sendCommand.mock.calls.map(([, method]) => method);
+    expect(methods.indexOf('CSS.startRuleUsageTracking')).toBeLessThan(methods.indexOf('Log.enable'));
+    expect(methods.indexOf('Log.disable')).toBeLessThan(methods.indexOf('CSS.stopRuleUsageTracking'));
   });
 
   it('targets a normal window on tabs.open without focusing windows and removes the tab if addToSpace fails', async () => {

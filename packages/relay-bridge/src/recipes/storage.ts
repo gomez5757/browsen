@@ -10,6 +10,21 @@ export function readStateFile(path: string, code: string): string {
   }
 }
 
+/** Adds one line and waits until it is on disk. */
+export function durableAppend(path: string, line: string, code: string): void {
+  try {
+    const file = openSync(path, 'a', 0o600);
+    try {
+      writeFileSync(file, line, 'utf8');
+      fsyncSync(file);
+    } finally {
+      closeSync(file);
+    }
+  } catch {
+    throw new Error(code);
+  }
+}
+
 export function atomicWrite(dir: string, path: string, data: string, code: string): void {
   const temporary = `${path}.${randomUUID()}.tmp`;
   try {

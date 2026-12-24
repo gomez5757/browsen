@@ -11,14 +11,17 @@
 <body>
   <header class="site-header shell">
     <a class="wordmark" href="./index.html?lang=en"><img src="icon.svg" alt="" width="28" height="28"> Browsen</a>
-    <button type="button" id="theme" hidden aria-label="Toggle theme">◐</button>
+    <nav aria-label="Navigation">
+      <a href="./privacy.html" lang="es">Español</a>
+      <button type="button" id="theme" hidden aria-label="Toggle theme">◐</button>
+    </nav>
   </header>
   <main class="shell policy">
     <h1>Privacy policy</h1>
 
     <h2>Local operation</h2>
     <p>Browsen is MIT-licensed software. By default, the extension and bridge run entirely on your device without an account or subscription. The project does not receive or process personal data from local use on project servers. Depending on the feature you choose, Browsen processes the URL, structure, text, tables or images of authorised tabs on your device to perform the task you request. The extension and local bridge communicate through the browser’s native messaging system.</p>
-    <p>Browsen also keeps on your device the activity log, with masked before and after captures of delicate actions, screen recordings, PDFs and downloads you request, and copies of files you upload. Passwords in the Browsen vault are encrypted with Windows data protection. API keys you copy into a <code>.env</code> file are written there in plain text.</p>
+    <p>Browsen also keeps on your device the activity log, with masked before and after captures of delicate actions, screen recordings, PDFs and downloads you request, and copies of files you upload. Passwords in the Browsen vault are encrypted with Windows data protection, the macOS keychain or the Linux secret service. API keys you copy into a <code>.env</code> file are written there in plain text.</p>
     <p>The website and demo are static. The demo uses fictional data. The page stores your language and explicit theme choice in the browser’s <code>sessionStorage</code> and runs without cookies, analytics or data collection forms.</p>
 
     <h2>Optional data collection in Firefox</h2>

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { approvalSource, carriesData, classifyAction, isDelicate, readLevel, updatePermission, type Level } from '../src/mv3/permissions.js';
+import { approvalSource, approveNavigation, carriesData, classifyAction, ensurePermissionRules, isDelicate, readLevel, updatePermission, type Level } from '../src/mv3/permissions.js';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -95,11 +95,17 @@ it.each([
   ['Publicar', 'button'], ['Post', 'button'], ['Merge pull request', 'button'], ['Close account', 'button'],
   ['Withdraw', 'button'], ['Retirar', 'button'], ['Dar de baja', 'link'], ['Envía', 'button'], ['Bestellen', 'button'],
   ['Senden', 'button'], ['Grant access', 'button'], ['Löschen', 'button'], ['Supprimer', 'button'], ['Conferma', 'button'],
+  ['Pa\u200Bgar ahora', 'button'], ['Pa\u00ADgar', 'link'], ['\u0420agar', 'button'], ['\u{1F5D1}\uFE0F', 'button'],
 ])('treats %s on a %s as delicate', (name, role) => {
   expect(isDelicate(role, name)).toBe(true);
 });
 
-it.each(['Allow all cookies', 'Aceptar cookies', 'Posts', 'Enviados', 'Signature settings', 'Order history', 'Next'])(
+it('asks before buying cookies, not before answering a cookie notice', () => {
+  expect(['Comprar cookies', 'Pagar 3 cookies', 'Buy cookies', 'Acheter des cookies'].map(name => isDelicate('button', name))).toEqual([true, true, true, true]);
+  expect(['Permitir cookies', 'Delete cookies', 'Confirmar cookies'].map(name => isDelicate('button', name))).toEqual([false, false, false]);
+});
+
+it.each(['Allow all cookies', 'Aceptar cookies', 'Posts', 'Enviados', 'Signature settings', 'Order history', 'Next', 'Открыть Telegram', 'Ver \u{1F5D1} papelera'])(
   'leaves %s alone', name => {
     expect(isDelicate('button', name)).toBe(false);
   });
@@ -160,3 +166,21 @@ const permissionNo = ['Change text on the right', 'Eliminar cargo', 'Quitar filt
 it.each(permissionYes)('asks before the permission change %s', l => expect(classifyAction('', 'button', l)).toBe('sensitive_change'));
 it.each(permissionNo)('does not ask for the ordinary %s', l => expect(classifyAction('', 'button', l)).toBe(undefined));
 it.each(['grant_write_right', 'revocar_privilegio_editor', 'dar_direitos_administrador', 'rimuovere_permesso_scrittura', 'schreibrecht_widerrufen'])('asks before the WebMCP permission tool %s', n => expect(permissionTool(n)).toBe('sensitive_change'));
+
+it('knows an address that changes something from one that only shows, found by the tester on 2026-12-24', async () => {
+  const { actionUrl } = await ensurePermissionRules();
+  for (const path of ['/borrado', '/eliminar-cuenta', '/pagar', '/logout', '/x?action=delete', '/cerrar-sesion', '/api/remove/3', '/checkout/confirm', '/cart/empty', '/transferir', '/unsubscribe'])
+    expect(actionUrl.test(path), path).toBe(true);
+  for (const path of ['/', '/posts/3', '/orders', '/pagos', '/api/yo', '/envios?page=2', '/facturas/2026', '/deleted-items', '/account', '/search?q=zapatos'])
+    expect(actionUrl.test(path), path).toBe(false);
+});
+
+it('asks before a request to such an address, and not before a plain one', async () => {
+  const handover = vi.spyOn(await import('../src/mv3/user-io.js'), 'handover').mockResolvedValue({ status: 'cancelled' });
+  vi.stubGlobal('chrome', { storage: { local: { get: async () => ({}), set: async () => undefined } }, i18n: { getMessage: (key: string, values?: string[]) => [key, ...values ?? []].join('|') } });
+  for (const url of ['https://app.test/deleteUser?id=3', 'https://app.test/logout'])
+    await expect(approveNavigation('ask_sensitive', url, url)).rejects.toThrow('APPROVAL_DENIED');
+  expect(handover).toHaveBeenCalledTimes(2);
+  await expect(approveNavigation('ask_sensitive', 'https://pay.app.test/api/list?page=2', 'https://pay.app.test/api/list?page=2')).resolves.toBe('level');
+  handover.mockRestore();
+});

@@ -1,9 +1,9 @@
-import { clampNumber, E_DENIED, E_HAND, E_ORIGIN, evaluateIsolated, fail, INP_MOUSE, isErr, isHandedOver, isNum, isStr, jStr, min, mp, now, pageFunction, parseUrl, send, sleep, trackNetwork, type LiveExecContext, type TabSession } from './cdp-session.js';
+import { clampNumber, E_DENIED, E_HAND, E_ORIGIN, evaluateIsolated, fail, INP_MOUSE, isErr, isHandedOver, isNum, isStr, jStr, min, mp, now, parseUrl, send, sleep, trackNetwork, type LiveExecContext, type TabSession } from './cdp-session.js';
 import { startNetworkCapture, type CollectChunk } from './page-network.js';
 import { whilePainting } from './page-screenshot.js';
 import { batchApprovalEpoch, isDelicate, readLevel } from './permissions.js';
 import { reload, runSteps } from './run-steps.js';
-import { pageScript } from './page-scripts.js';
+import { shadowReader } from './page-data.js';
 import type { readList } from '../page/collect.js';
 
 const approvals = mp<string, { approvedLabel?: string }>();
@@ -20,22 +20,23 @@ export async function collectPage(tab: TabSession, ctx: LiveExecContext, args: R
     if (approvals.size >= 32) approvals.delete(approvals.keys().next().value!);
     approvals.set(key, approval);
   }
-  let visible = '', scrolled = false, responses = 0, transportFailed = false, rateLimited = false;
+  let closedShadow = false, visible = '', scrolled = false, responses = 0, transportFailed = false, rateLimited = false;
   const hostSuffix = '.' + site.hostname.replace(/^www\./, '');
   const allowUrl = (raw: string) => {
     const u = raw.length <= 2048 ? parseUrl(raw) : null;
     if (!u || (u.origin !== origin && (u.protocol !== site.protocol || u.port !== site.port || !u.hostname.endsWith(hostSuffix)))) return false;
-    try { ctx.checkSite?.(raw); return true; } catch { return false; }
+    try { ctx.okSite?.(raw); return true; } catch { return false; }
   };
   const emit = (chunk: CollectChunk) => { if (ctx.sendCollect && !ctx.sendCollect(chunk)) transportFailed = true; };
-  const readListScript = pageFunction(await pageScript(13), '13');
+  const readListScript = await shadowReader(13);
   const read = async (last?: string) => {
     tab.check();
     if (isHandedOver(tab.tabId)) fail(E_HAND);
-    const state = await evaluateIsolated(tab, `(${readListScript})(${args.source !== 'api'},${jStr(last)})`) as ReturnType<typeof readList>;
+    const state = await evaluateIsolated(tab, `(${readListScript})(${args.source !== 'api'},${jStr(last)})`) as ReturnType<typeof readList> & { closedShadow?: boolean };
+    closedShadow ||= !!state?.closedShadow;
     if (state && /^\/(?:i\/flow\/login|login|signin|sign-in)(?:\/|$)/i.test(state.path)) fail('NEEDS_SIGN_IN');
     if (!state || state.origin !== origin) fail(E_ORIGIN);
-    ctx.checkSite?.(origin);
+    ctx.okSite?.(origin);
     if (state.visible !== visible) emit({ visible: visible = state.visible });
     return state;
   };
@@ -43,20 +44,21 @@ export async function collectPage(tab: TabSession, ctx: LiveExecContext, args: R
   if (domOnly) await trackNetwork(tab);
   const capture = domOnly ? undefined : await startNetworkCapture(tab, {
     allowUrl, ...(isStr(args.match) && { urlContains: args.match }),
-    stream: chunk => { responses++; if (chunk.status === 401 || chunk.status === 403 || chunk.status === 429) rateLimited = true; emit(chunk); },
+    stream: chunk => { responses++; if (chunk.status === 429) rateLimited = true; emit(chunk); },
   });
-  let rounds = 0, idle = 0;
+  const cursor = args.cursor as { idle?: number; still?: boolean; top?: boolean } | undefined;
+  let rounds = 0, idle = cursor?.idle ?? 0;
   const idleLimit = clampNumber(Number(args.idle) || 5, 2, 20), settleMs = clampNumber(isNum(args.settleMs) ? args.settleMs : 2500, 0, 2500);
   const publish = (s: Awaited<ReturnType<typeof read>>) => { if (s.rows.length) emit({ dom: s.rows }); };
   try {
     return await whilePainting(tab.root, async () => {
-      let state = await read(), still = false, top = false;
+      let state = await read(), still = !!cursor?.still, top = !!cursor?.top;
       if (args.fresh === true) {
         await reload(tab, false).catch((e: unknown) => { if (!isErr(e, 'WAIT_TIMEOUT')) throw e; });
         state = await read();
       }
-      publish(state);
-      while (idle < idleLimit && !rateLimited && !transportFailed && tab.remaining() > 3500 && rounds < 60) {
+      if (!cursor || cursor.idle === undefined) publish(state);
+      while (idle < idleLimit && !rateLimited && !transportFailed && tab.left() > 3500 && rounds < (cursor ? 1 : 60)) {
         tab.check();
         const prevResp = responses, pressed = more && still;
         if (pressed) {
@@ -68,14 +70,14 @@ export async function collectPage(tab: TabSession, ctx: LiveExecContext, args: R
         }
         tab.check();
         if (isHandedOver(tab.tabId)) fail(E_HAND);
-        await send(tab.root, INP_MOUSE, { type: 'mouseWheel', x: state.w / 2, y: state.h / 2, deltaX: 0, deltaY: top ? -1e6 : state.h * 0.9 });
+        await send(tab.root, INP_MOUSE, { type: 'mouseWheel', x: state.x, y: state.y, deltaX: 0, deltaY: top ? -1e6 : state.by });
         const start = now();
         let quietSince = start, sawTraffic = false;
         do {
           await sleep(min(100, settleMs), tab.signal);
           tab.check();
-          if (tab.inflight.size) { sawTraffic = true; quietSince = now(); }
-        } while (!rateLimited && now() - start < settleMs && now() - quietSince < (domOnly && !sawTraffic ? 200 : 750));
+          if (tab.reqs.size) { sawTraffic = true; quietSince = now(); }
+        } while (!rateLimited && now() - start < settleMs && now() - quietSince < (pressed ? 1500 : sawTraffic ? still ? 750 : 400 : domOnly || !still ? 200 : 750));
         const next = await read(pressed ? state.rows.at(-1)?.key : undefined);
         publish(next);
         const moved = next.scroll !== state.scroll, same = next.rows.at(-1)?.key === state.rows.at(-1)?.key;
@@ -85,7 +87,7 @@ export async function collectPage(tab: TabSession, ctx: LiveExecContext, args: R
         state = next; rounds++;
       }
       if (transportFailed) fail('EXTENSION_DISCONNECTED');
-      return { rounds, endOfList: idle >= idleLimit };
+      return { rounds, endOfList: idle >= idleLimit, ...(cursor && { cursor: { idle, still, top } }), ...(closedShadow && { closedShadow }) };
     });
   } finally { await capture?.stop(); }
 }

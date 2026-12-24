@@ -1,5 +1,6 @@
-import { all, clamp, E_DEADLINE, evaluate, fail, frameTree, fromEntries, interruptible, isErr, isFin, isolatedWorld, min, mp, nop, offDebugger, onDebugger, pageCall, pageFunction, pr, quiet, send, sendQ, sleep, st, type TabSession } from './cdp-session.js';
+import { errMsg, all, clamp, E_DEADLINE, evaluate, fail, frameTree, fromEntries, interruptible, isErr, isFin, isolatedWorld, min, mp, nop, offDebugger, onDebugger, pageCall, pageFunction, pr, quiet, send, sendQ, sleep, st, type TabSession } from './cdp-session.js';
 import { pageScript } from './page-scripts.js';
+import { measureUsage } from './coverage.js';
 import { redactSensitiveText } from './redact-sensitive.js';
 import { redactUrl } from './urls.js';
 import type { auditAccessibility, readVitals } from '../page/performance.js';
@@ -12,45 +13,20 @@ type TraceEvent = {
   name: string; ph: string; pid: number; tid: number; ts: number; dur?: number;
   args?: { name?: string; data?: { url?: string; scriptName?: string; frame?: string; frames?: { frame: string; processId?: number }[] } };
 };
-type PerformanceOptions = { vitals?: boolean; metrics?: boolean; traceMs?: number; listenMs?: number };
-type PerformanceResult = { vitals?: Vitals; vitalsError?: 'VITALS_TIMEOUT'; metrics?: Record<string, number>; trace?: TraceSummary; traceError?: string };
+type PerformanceOptions = { vitals?: boolean; metrics?: boolean; traceMs?: number; listenMs?: number; heap?: boolean; cssCoverage?: boolean };
+type PerformanceResult = Awaited<ReturnType<typeof measureUsage>> & { vitals?: Vitals; vitalsError?: 'VITALS_TIMEOUT'; metrics?: Record<string, number>; trace?: TraceSummary; traceError?: string };
 
-const within = <T>(s: TabSession, run: () => Promise<T>, t = Infinity) => (s.check(), interruptible(s.signal, run, { remaining: () => min(s.remaining(), t), stop: nop }));
+const within = <T>(s: TabSession, run: () => Promise<T>, t = Infinity) => (s.check(), interruptible(s.signal, run, { left: () => min(s.left(), t), stop: nop }));
 
-async function readInPage<T>(s: TabSession, op: 2 | 3, value: number): Promise<T> {
-  const [src, { frame }] = await all([within(s, () => pageScript(op)), within(s, () => frameTree(s.root))]);
+async function readInPage<T>(s: TabSession, op: 2 | 3 | 4, ...args: unknown[]): Promise<T> {
+  const [src, { frame }] = await all([within(s, () => pageScript(op > 3 ? 'summarizeTrace' : op)), within(s, () => frameTree(s.root))]);
   const ctx = await within(s, () => isolatedWorld(s.root, frame.id));
-  const res = await within(s, () => evaluate(s.root, pageCall(pageFunction(src, String(op)), value), ctx), (op === 2 ? value : 0) + 5000);
+  const res = await within(s, () => evaluate(s.root, pageCall(pageFunction(src, String(op)), ...args), ctx), (op === 2 ? args[0] as number : 0) + 5000);
   s.check();
   return res as T;
 }
 
 const metricNames = st('JSHeapUsedSize,Nodes,LayoutCount,RecalcStyleCount,TaskDuration,ScriptDuration,LayoutDuration'.split(','));
-const categories = ['other', 'scripting', 'rendering', 'painting'] as const;
-
-function summarize(events: { s: number; e: number; c: number; t: boolean; u?: string }[], truncated: boolean): TraceSummary {
-  const bounds = events.flatMap(({ s, e, c }) => [[s, c, 1] as const, [e, c, -1] as const]).sort((a, b) => a[0] - b[0]);
-  const categoryMs = { scripting: 0, rendering: 0, painting: 0, other: 0 }, active = [0, 0, 0, 0];
-  let prev = bounds[0]?.[0] ?? 0;
-  for (const [time, c, d] of bounds) {
-    let i = 3;
-    while (i >= 0 && !active[i]) i--;
-    if (i >= 0) categoryMs[categories[i]!] += (time - prev) / 1000;
-    active[c] = active[c]! + d;
-    prev = time;
-  }
-  const scripts = events.filter(e => e.u).sort((a, b) => a.s - b.s), tasks: typeof events = [];
-  for (const t of events.filter(e => e.t).sort((a, b) => a.s - b.s || b.e - a.e)) {
-    const outer = tasks.at(-1);
-    if (!outer || t.s >= outer.e) tasks.push(t);
-  }
-  const longTasks = tasks.filter(t => t.e - t.s > 50_000).sort((a, b) => (b.e - b.s) - (a.e - a.s)).slice(0, 10).map(t => {
-    const scriptUrl = t.u ?? scripts.find(e => e.s >= t.s && e.e <= t.e)?.u;
-    return { durationMs: (t.e - t.s) / 1000, ...(scriptUrl && { scriptUrl }) };
-  });
-  return { categoryMs, longTasks, truncated };
-}
-
 async function readTrace(s: TabSession, traceMs: number): Promise<TraceSummary> {
   const { frame } = await within(s, () => frameTree(s.root));
   const threads = mp<number, number>(), framePids = st<number>();
@@ -91,8 +67,8 @@ async function readTrace(s: TabSession, traceMs: number): Promise<TraceSummary> 
       const renderers = [...threads.keys()], own = renderers.filter(p => framePids.has(p));
       pid = renderers.length === 1 ? renderers[0] : own.length === 1 ? own[0] : undefined;
     }
-    const tid = pid === undefined ? fail('TRACE_TARGET_UNAVAILABLE') : threads.get(pid) ?? fail('TRACE_TARGET_UNAVAILABLE');
-    return summarize(events.filter(e => e.p === pid && e.d === tid), truncated);
+    const tid = threads.get(pid!) ?? fail('TRACE_TARGET_UNAVAILABLE');
+    return await readInPage(s, 4, events.filter(e => e.p === pid && e.d === tid), truncated);
   } finally { closed = true; offDebugger(listener); if (started && !ending) void end().catch(nop); }
 }
 
@@ -100,7 +76,9 @@ export async function readPerformance(s: TabSession, options: PerformanceOptions
   s.check();
   const res: PerformanceResult = {}, { listenMs = 350, traceMs } = options;
   if (traceMs !== undefined && (!isFin(traceMs) || traceMs < 500 || traceMs > 10_000)) fail('INVALID_TRACE_DURATION');
-  const selected = options.vitals === true || options.metrics === true || traceMs !== undefined;
+  const usage = options.heap || options.cssCoverage;
+  const selected = options.vitals === true || options.metrics === true || traceMs !== undefined || usage;
+  if (usage) Object.assign(res, await measureUsage(s, !!options.heap, !!options.cssCoverage, clamp(listenMs, 0, 10_000, 350)));
   if (options.vitals ?? !selected) {
     try {
       const vitals = await readInPage<Vitals>(s, 2, isFin(listenMs) ? clamp(listenMs, 0, 10_000, 350) : 350);
@@ -108,7 +86,7 @@ export async function readPerformance(s: TabSession, options: PerformanceOptions
       res.vitals = vitals;
     } catch (e) {
       s.check();
-      if (!isErr(e, E_DEADLINE) || s.remaining() <= 0) throw e;
+      if (!isErr(e, E_DEADLINE) || s.left() <= 0) throw e;
       res.vitalsError = 'VITALS_TIMEOUT';
     }
   }
@@ -124,7 +102,7 @@ export async function readPerformance(s: TabSession, options: PerformanceOptions
   if (traceMs !== undefined) {
     try { res.trace = await readTrace(s, traceMs); } catch (e) {
       s.check();
-      const code = e instanceof Error ? e.message : '';
+      const code = errMsg(e);
       res.traceError = /^TRACE_(?:START_FAILED|TIMEOUT|TARGET_UNAVAILABLE)$/.test(code) ? code : 'TRACE_FAILED';
     }
   }

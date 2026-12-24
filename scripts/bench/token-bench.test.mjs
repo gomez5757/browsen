@@ -164,10 +164,10 @@ test('token-bench --offline --json passes quality gate and reports catalog overh
   const read = [
     'tabs', 'spaces', 'tree', 'read', 'timings', 'accessibility', 'screenshot', 'diagnostics',
     'snapshot', 'state_peek', 'extract_table', 'extract_fields', 'query', 'page_cursor',
-    'reconcile_preview', 'wait_settled',
+    'reconcile_preview', 'wait_settled', 'network',
   ];
   const interactive = [
-    ...read, 'webmcp', 'storage', 'collect', 'open', 'run', 'network', 'space_close', 'tab_close',
+    ...read, 'webmcp', 'storage', 'collect', 'open', 'run', 'space_close', 'tab_close',
     'act', 'batch_act', 'fetch_in_session', 'handover', 'download_watch', 'upload_local', 'recipe_run',
   ];
   for (const [mode, names] of Object.entries({ strict_read: read, interactive })) {

@@ -5,19 +5,16 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { rolldown } from 'rolldown';
-import { audit, auditArchives, geckoDataCollection, serializedSmoke } from './audit-stores.mjs';
+import { agentCodeFailures, audit, auditArchives, geckoDataCollection, serializedSmoke } from './audit-stores.mjs';
 import { readZip, zip } from './zip.mjs';
 import { writeReleaseFiles } from '../../packages/browser-extension/scripts/package-stores.mjs';
 import { buildPageScripts } from '../../packages/browser-extension/scripts/page-scripts.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const fixtureWorker = Buffer.from(`
-function idleSample() {}
-const IDLE_SAMPLE = '"42:1"';
-function collectPageText() {}
-const PAGE_TEXT = '"fixture"';
-function hasLargeCanvas() {}
-const LARGE_CANVAS_EXPRESSION = 'true';
+function idleSample() { return '42:1'; }
+function frameText() { return 'fixture'; }
+function hasLargeCanvas() { return true; }
 function readStateScripts() { return [{ source: 'next', text: '{}' }]; }
 function resourceSnapshot() { return { url: 'https://example.test/', resources: [{ name: 'asset.js', duration: 10 }] }; }
 `);
@@ -33,6 +30,54 @@ function buildFiles(manifest = { background: { service_worker: 'custom/worker.js
 
 const failed = results => results.filter(([, status]) => status === 'FAIL');
 const resultFor = (results, name) => results.find(([, , check]) => check === name);
+
+test('only free-js.ts can dispatch agent expressions, including via CDP aliases', () => {
+  const authorized = ['free-js.ts', "send(tab, 'Runtime.evaluate', {expression: step.code})"];
+  assert.deepEqual(agentCodeFailures(new Map([authorized, ['read.ts', "evaluate(tab, 'document.title')"]])), []);
+  for (const code of [
+    authorized[1], 'sendQ(tab, RT_EVAL, {expression: code})', 'evaluate(tab, step.js)',
+    "client.send('Runtime.evaluate', {expression: request.code})",
+    "import { evaluate as run } from './cdp-session.js'; run(tab, input)",
+    "const method = 'Runtime.callFunctionOn'; send(tab, method, {functionDeclaration: input})",
+    "dataEval(tab, {expression: '1', ...options})", 'callPage(tab, receiver, step.fn, [])',
+    'evaluate(tab, pageCall(step.script))', 'eval(input)',
+  ]) {
+    const errors = agentCodeFailures(new Map([authorized, ['nested/free-js.ts', code]]));
+    assert.match(errors.join(' '), /nested\/free-js\.ts:1: .*outside authorized/, code);
+  }
+  assert.ok(agentCodeFailures(new Map([['free-js.ts', 'eval(step.code)']])).length);
+});
+
+test('extension worker, popup and archive code reject eval, Function and remote loaders', async () => {
+  for (const [path, code, check] of [
+    ['custom/worker.js', 'eval(input)', 'eval() or new Function()'],
+    ['popup.js', 'new Function(input)', 'eval() or new Function()'],
+    ['popup.html', '<script src="https://example.test/script"></script>', 'Remote executable URLs'],
+    ['chunk.js', 'importScripts(url)', 'Remote executable URLs'],
+    ['popup.js', 'import(remote)', 'Remote executable URLs'],
+  ]) {
+    const files = buildFiles();
+    files.set(path, Buffer.from(code));
+    const rows = await audit('chrome', 'fixture', async () => files);
+    assert.deepEqual(resultFor(rows, check).slice(1), ['FAIL', check, path]);
+    const archives = archiveFixture();
+    archives.set('browsen-firefox-amo.xpi', zip(files));
+    const archived = await auditArchives({ load: archiveLoader(archives) });
+    assert.equal(resultFor(archived.filter(([target]) => target.endsWith('.xpi')), check)[1], 'FAIL');
+  }
+});
+
+test('both browsers reject additional API and host grants, including optional permissions', async () => {
+  for (const browser of ['chrome', 'firefox']) {
+    for (const field of ['permissions', 'optional_permissions', 'host_permissions', 'optional_host_permissions']) {
+      const grant = field.includes('host') ? '<all_urls>' : 'history';
+      const rows = await audit(browser, 'fixture', async () => buildFiles({ [field]: [grant] }));
+      const row = resultFor(rows, 'Manifest permission allowlist');
+      assert.equal(row[1], 'FAIL');
+      assert.equal(row[3], `${field}: ${grant}`);
+    }
+  }
+});
 
 async function temporaryRepository(t) {
   const directory = await mkdtemp(join(root, '.release-audit-test-'));
@@ -80,6 +125,40 @@ test('Chrome audits the declared internal worker, including its smoke and 220000
     const results = await audit('chrome', 'fixture', async () => buildFiles(undefined, padded));
     assert.equal(resultFor(results, 'Chrome worker size')[1], size === 220_000 ? 'PASS' : 'FAIL');
     assert.equal(resultFor(results, 'Serialized worker smoke')[1], 'PASS');
+  }
+});
+
+test('Chrome audits the worker behind the build loader, and no other loader', async () => {
+  const files = buildFiles();
+  const manifest = JSON.parse(files.get('manifest.json'));
+  manifest.background = { service_worker: 'mv3/service-worker-0a1b2c3d.js', type: 'module' };
+  files.set('manifest.json', Buffer.from(JSON.stringify(manifest)));
+  files.set('mv3/service-worker-0a1b2c3d.js', Buffer.from("import './service-worker.js';\n"));
+  files.set('mv3/service-worker.js', Buffer.concat([fixtureWorker, Buffer.alloc(220_001 - fixtureWorker.length, ' ')]));
+  assert.equal(resultFor(await audit('chrome', 'fixture', async () => files), 'Chrome worker size')[1], 'FAIL');
+  files.set('mv3/service-worker-0a1b2c3d.js', Buffer.from("import './service-worker.js'; other();\n"));
+  assert.match(resultFor(await audit('chrome', 'fixture', async () => files), 'Chrome declared worker')[3], /0a1b2c3d/);
+});
+
+test('reports transitive worker chunks and decoded page script bytes separately', async () => {
+  const files = buildFiles(undefined, Buffer.concat([fixtureWorker, Buffer.from("import './chunk.js';")]));
+  files.set('custom/chunk.js', Buffer.from("import '../other.js';"));
+  files.set('other.js', Buffer.from('//é'));
+  files.set('page/scripts.json', Buffer.from(JSON.stringify({ sample: '()=>"é"' })));
+  const rows = await audit('chrome', 'fixture', async () => files);
+  assert.match(resultFor(rows, 'Imported worker chunks')[3], /custom\/chunk.js: 21 bytes, other.js: 4 bytes/);
+  assert.match(resultFor(rows, 'Page script bytes')[3], /8 JS bytes/);
+});
+
+test('budget exceptions are documented and never override the hard limit', async () => {
+  for (const size of [195_001, 199_999, 220_001]) {
+    const worker = Buffer.concat([fixtureWorker, Buffer.alloc(size - fixtureWorker.length, ' ')]);
+    const load = async () => buildFiles(undefined, worker);
+    const run = async reason => resultFor(await audit('chrome', 'fixture', load, false, reason), 'Chrome worker size');
+    assert.equal((await run(' '))[1], 'FAIL');
+    const result = await run('release note #42');
+    assert.equal(result[1], size > 220_000 ? 'FAIL' : 'PASS');
+    if (size < 200_000) assert.match(result[3], /budget_exceeded.*release note #42/);
   }
 });
 
@@ -243,8 +322,6 @@ test('serialized page code survives Rolldown compression and fails on a missing 
     const worker = output.find(part => part.fileName === 'mv3/service-worker.js').code;
     const pageScripts = await buildPageScripts(extension);
     assert.deepEqual(serializedSmoke(Buffer.from(worker), pageScripts), []);
-    const broken = worker.replace(/function idleSample\([^)]*\)\s*\{/, '$& missingReference();');
-    assert.match(serializedSmoke(Buffer.from(broken), pageScripts).join('\n'), /IDLE_SAMPLE: missingReference/);
     const brokenPage = { ...pageScripts, readStateScripts: pageScripts.readStateScripts.replace(/\{/, '$& missingReference();') };
     assert.match(serializedSmoke(Buffer.from(worker), brokenPage).join('\n'), /readStateScripts: missingReference/);
   } finally {

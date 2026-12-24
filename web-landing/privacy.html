@@ -11,14 +11,17 @@
 <body>
   <header class="site-header shell">
     <a class="wordmark" href="./index.html?lang=es"><img src="icon.svg" alt="" width="28" height="28"> Browsen</a>
-    <button type="button" id="theme" hidden aria-label="Cambiar tema">◐</button>
+    <nav aria-label="Navegación">
+      <a href="./privacy-en.html" lang="en">English</a>
+      <button type="button" id="theme" hidden aria-label="Cambiar tema">◐</button>
+    </nav>
   </header>
   <main class="shell policy">
     <h1>Política de privacidad</h1>
 
     <h2>Funcionamiento local</h2>
     <p>Browsen es software con licencia MIT. Por defecto, la extensión y el puente se ejecutan íntegramente en tu equipo, sin cuenta ni suscripción. El proyecto no recibe ni trata en sus servidores datos personales derivados del uso local. Según la función que elijas, Browsen procesa en tu equipo la URL, la estructura, el texto, las tablas o las imágenes de las pestañas autorizadas para realizar la tarea que solicitas. La extensión y el puente local se comunican mediante la mensajería nativa del navegador.</p>
-    <p>Browsen también guarda en tu equipo el registro de actividad, con capturas enmascaradas de antes y después de las acciones delicadas, las grabaciones de pantalla, los PDF y descargas que pides y las copias de los archivos que subes. Las contraseñas de la caja fuerte de Browsen se cifran con la protección de datos de Windows. Las claves de API que copias a un archivo <code>.env</code> se escriben en texto plano en ese archivo.</p>
+    <p>Browsen también guarda en tu equipo el registro de actividad, con capturas enmascaradas de antes y después de las acciones delicadas, las grabaciones de pantalla, los PDF y descargas que pides y las copias de los archivos que subes. Las contraseñas de la caja fuerte de Browsen se cifran con la protección de datos de Windows, el llavero de macOS o el almacén de claves de Linux. Las claves de API que copias a un archivo <code>.env</code> se escriben en texto plano en ese archivo.</p>
     <p>La web y la demo son estáticas. La demo utiliza datos ficticios. La página guarda el idioma y el tema que elijas expresamente en el <code>sessionStorage</code> del navegador y funciona sin cookies, analítica ni formularios de recogida de datos.</p>
 
     <h2>Recopilación opcional en Firefox</h2>

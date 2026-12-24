@@ -1,9 +1,9 @@
 {
   "permissionSite24h": {
-    "message": "Consenti su questo sito per 24 ore"
+    "message": "Consenti tutto su questo sito per 24 ore, pagamenti inclusi"
   },
   "permissionSiteAlways": {
-    "message": "Consenti sempre su questo sito"
+    "message": "Consenti sempre tutto su questo sito, pagamenti inclusi"
   },
   "permissionSites": {
     "message": "Siti autorizzati"
@@ -121,6 +121,15 @@
   "permissionAction_check": {
     "message": "modificare una casella di controllo"
   },
+  "permissionAction_type": {
+    "message": "scrivere"
+  },
+  "permissionAction_mouse": {
+    "message": "usare il mouse"
+  },
+  "setShortcut": {
+    "message": "Imposta una scorciatoia"
+  },
   "permissionAction_press": {
     "message": "premere un tasto"
   },
@@ -129,6 +138,9 @@
   },
   "permissionAction_upload": {
     "message": "caricare un file"
+  },
+  "permissionAction_uploads": {
+    "message": "caricare più file"
   },
   "permissionAction_download": {
     "message": "scaricare"
@@ -194,7 +206,7 @@
     "message": "Dopo"
   },
   "logUnavailable": {
-    "message": "Impossibile aprire il registro."
+    "message": "Impossibile aprire il registro. Controlla nel menu di Browsen che sia connesso e aggiorna."
   },
   "languageTag": {
     "message": "it"
@@ -202,14 +214,17 @@
   "cmdPanicStop": {
     "message": "Interrompi ora"
   },
+  "statusWaiting": {
+    "message": "L’agente aspetta la tua risposta"
+  },
+  "statusOwn": {
+    "message": "L’agente sta usando questa scheda"
+  },
   "statusIdle": {
     "message": "Nessuna sessione in questa scheda"
   },
   "statusDisconnected": {
     "message": "Browsen è disconnesso"
-  },
-  "shortcutUnassigned": {
-    "message": "Nessuna scorciatoia assegnata"
   },
   "statusUnavailable": {
     "message": "Impossibile verificare lo stato"
@@ -321,15 +336,158 @@
     "message": "ripristinare una sessione salvata"
   },
   "viewerAccessLabel": {
-    "message": "Live viewer"
+    "message": "Visore in diretta"
   },
   "viewerAccess_off": {
-    "message": "Off"
+    "message": "Disattivato"
   },
   "viewerAccess_agent": {
-    "message": "Agent tabs only"
+    "message": "Solo schede dell’agente"
   },
   "viewerAccess_all": {
-    "message": "All tabs"
+    "message": "Tutte le schede"
+  },
+  "statusShared": {
+    "message": "Questa scheda è condivisa con l’agente"
+  },
+  "statusActive": {
+    "message": "Connesso · al lavoro in background"
+  },
+  "shareTab": {
+    "message": "Condividi questa scheda con l’agente"
+  },
+  "unshareTab": {
+    "message": "Interrompi la condivisione di questa scheda"
+  },
+  "permissionNoAskWarning": {
+    "message": "Attenzione. L’agente può agire senza chiedertelo."
+  },
+  "logFailed": {
+    "message": "Non completato"
+  },
+  "logDenied": {
+    "message": "Autorizzazione negata"
+  },
+  "pairTitle": {
+    "message": "Pair this profile with Browsen"
+  },
+  "pairChallenge": {
+    "message": "Code from browsen setup"
+  },
+  "pairConfirm": {
+    "message": "Confirm and show local code"
+  },
+  "pairInvalid": {
+    "message": "That code is not valid. Copy the whole code shown in the terminal."
+  },
+  "updatePending": {
+    "message": "Browsen è stato aggiornato. Ricaricalo nella pagina delle estensioni per usare la nuova versione."
+  },
+  "logTimeout": {
+    "message": "Tempo scaduto"
+  },
+  "logStopped": {
+    "message": "Interrotto"
+  },
+  "logDialog": {
+    "message": "La pagina mostrava un avviso"
+  },
+  "logNotFound": {
+    "message": "Elemento non trovato"
+  },
+  "logRange": {
+    "message": "Si conservano solo gli ultimi 90 giorni."
+  },
+  "logMissed": {
+    "message": "Non eseguito: Browsen non era attivo all'ora prevista"
+  },
+  "logDisconnected": {
+    "message": "Browser non connesso"
+  },
+  "logTabCut": {
+    "message": "Il controllo della scheda è stato interrotto dal browser"
+  },
+  "logNotOwned": {
+    "message": "La scheda non era più dell’agente"
+  },
+  "permissionSiteUntil": {
+    "message": "fino al $one$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "goToTab": {
+    "message": "Vai alla scheda"
+  },
+  "permissionHelpRead": {
+    "message": "Legge le schede che condividi. Non apre e non cambia nulla."
+  },
+  "permissionHelpAll": {
+    "message": "Chiede prima di ogni modifica in una pagina."
+  },
+  "permissionHelpSites": {
+    "message": "Nei siti autorizzati chiede solo prima di eliminare per sempre o cambiare gli accessi."
+  },
+  "permissionHelp": {
+    "message": "Chiede prima di inviare, pagare, eliminare o pubblicare."
+  },
+  "viewerHelp": {
+    "message": "Permette di vedere e usare le schede dell'agente da un'altra app."
+  },
+  "viewerHelpAll": {
+    "message": "Permette di vedere e usare tutte le tue schede da un'altra app, non solo quelle dell'agente."
+  },
+  "pairHelp": {
+    "message": "Incolla il codice mostrato da browsen setup nel terminale. Serve una sola volta."
+  },
+  "disconnectedHelp": {
+    "message": "Apri la tua app per agenti, come Claude o Codex, e usa Browsen da lì."
+  },
+  "pairNext": {
+    "message": "Torna al terminale e ripeti il comando browsen setup aggiungendo: --resume --code"
+  },
+  "statusTaken": {
+    "message": "L'agente non usa più questa scheda. Condividila per restituirgliela."
+  },
+  "logSearch": {
+    "message": "Cerca per sito o per azione"
+  },
+  "logOlder": {
+    "message": "Mostra precedenti"
+  },
+  "logFilterAll": {
+    "message": "Tutto"
+  },
+  "logFilterDelicate": {
+    "message": "Delicato"
+  },
+  "logFilterFailed": {
+    "message": "Con errori"
+  },
+  "logNoMatch": {
+    "message": "Nessun risultato per questa ricerca."
+  },
+  "logByYou": {
+    "message": "Lo hai permesso tu"
+  },
+  "logBySite": {
+    "message": "Per il permesso del sito"
+  },
+  "logByLevel": {
+    "message": "Senza chiedere, per il tuo livello"
+  },
+  "logBySchedule": {
+    "message": "Attività pianificata che hai approvato"
+  },
+  "moreSettings": {
+    "message": "Altre impostazioni"
+  },
+  "copy": {
+    "message": "Copia"
+  },
+  "copied": {
+    "message": "Copiato."
   }
 }

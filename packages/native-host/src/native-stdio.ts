@@ -1,6 +1,10 @@
 import type { Readable, Writable } from 'node:stream';
 import { MAX_FRAME_BYTES } from '@browsen/core-protocol/limits';
 
+export function nativeTransport(platform = process.platform) {
+  return platform === 'win32' ? 'pipe' : 'unix';
+}
+
 export const HOST_TO_BROWSER_LIMIT = MAX_FRAME_BYTES;
 export const BROWSER_TO_HOST_LIMIT = 16 * 1024 * 1024;
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });

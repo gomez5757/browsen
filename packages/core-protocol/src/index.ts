@@ -2,6 +2,8 @@ export * from './handshake.js';
 export * from './authority.js';
 export * from './snapshot.js';
 export * from './execution.js';
+export * from './live-actions.js';
+export * from './flow.js';
 export * from './events.js';
 export * from './pro.js';
 export { ExtractFieldsSchema } from './field-extraction.js';

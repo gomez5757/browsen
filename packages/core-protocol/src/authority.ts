@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { IdSchema, OriginSchema, TimestampSchema, ownObject, withOwnFields } from './common.js';
 import { DocumentRefSchema, ElementRefSchema, MoneyValueSchema, sameDocument } from './snapshot.js';
 import type { DocumentRef } from './snapshot.js';
+import { BrowserSchema } from './live-actions.js';
 
 export { OriginSchema } from './common.js';
 
@@ -16,6 +17,27 @@ export type ClientMaxMode = z.infer<typeof ClientMaxModeSchema>;
 
 export const AuthorityModeSchema = z.enum([...ClientMaxModeSchema.options, 'advanced_diagnostic']);
 export type AuthorityMode = z.infer<typeof AuthorityModeSchema>;
+
+export const ModeEpochSchema = z.int().nonnegative();
+export const OwnerContextSchema = ownObject(z.strictObject({
+  ownerId: IdSchema, connectionId: IdSchema, modeEpoch: ModeEpochSchema,
+  browser: BrowserSchema, profileId: IdSchema, spaceId: IdSchema,
+}));
+export type OwnerContext = z.infer<typeof OwnerContextSchema>;
+export const DocumentIdentitySchema = DocumentRefSchema;
+export type DocumentIdentity = DocumentRef;
+
+export const RejectionCodeSchema = z.enum([
+  'EVAL_REQUIRES_NO_ASK', 'NO_BACKGROUND_TARGET', 'USER_ACTION_REQUIRED', 'EFFECT_UNKNOWN',
+  'UNSUPPORTED_CAPABILITY', 'VERSION_INCOMPATIBLE', 'CAPABILITY_INCOMPATIBLE',
+]);
+export type RejectionCode = z.infer<typeof RejectionCodeSchema>;
+export const PermissionModeSchema = z.enum(['read_only', 'ask_all', 'ask_sensitive', 'no_ask']);
+export type PermissionMode = z.infer<typeof PermissionModeSchema>;
+
+export function checkEvalMode(mode: PermissionMode) {
+  return mode === 'no_ask' ? { ok: true } as const : { ok: false, code: 'EVAL_REQUIRES_NO_ASK' } as const;
+}
 
 export const PrincipalSchema = ownObject(z.strictObject({ clientId: IdSchema, deviceId: IdSchema }));
 export type Principal = z.infer<typeof PrincipalSchema>;

@@ -16,6 +16,32 @@ const algorithms = ['SHA1', 'SHA256', 'SHA512'] as const satisfies readonly Totp
 const secrets = [20, 32, 64].map(length =>
   Buffer.from('1234567890'.repeat(7).slice(0, length)));
 
+it('keeps earlier pending passwords until one is taken', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'browsen-pending-'));
+  const path = join(dir, 'vault.json');
+  try {
+    const vault = new CredentialVault(path, { seal: plain => Buffer.from(plain), unseal: blob => Buffer.from(blob) });
+    const account = { ...credential, origin: 'https://pending.test', username: 'eva' };
+    const staged = vault.upsert({ ...account, password: 'staged-one' }, true);
+    const later = vault.upsert({ ...account, password: 'staged-two' }, true);
+    const ids = () => vault.listEntries().filter(entry => entry.origin === account.origin).map(entry => entry.id);
+    expect(ids()).toEqual([staged.id, later.id]);
+    vault.discardPending(later.id);
+    expect(ids()).toEqual([staged.id]);
+    const other = vault.upsert({ ...account, password: 'other-run' }, true);
+    const saved = vault.upsert({ ...account, password: 'taken' }, false, staged.id);
+    expect(ids()).toEqual([other.id, saved.id]);
+    for (let i = 0; i < 15; i++) vault.upsert({ ...account, password: `cut-${i}` }, true);
+    expect(ids()).toHaveLength(11);
+    expect(ids()).toContain(saved.id);
+    vault.upsert({ ...account, password: 'taken' });
+    expect(ids()).toEqual([saved.id]);
+  } finally {
+    unlinkSync(path);
+    rmdirSync(dir);
+  }
+});
+
 describe('TOTP', () => {
   // RFC 6238 Appendix B.
   it.each([
@@ -62,7 +88,7 @@ describe('TOTP', () => {
   });
 });
 
-describe('DPAPI vault and login cascade', () => {
+describe.skipIf(process.platform !== 'win32')('DPAPI vault and login cascade', () => {
   let folder: string;
   let vault: CredentialVault;
   let vaultPath: string;

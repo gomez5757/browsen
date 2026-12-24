@@ -10,38 +10,50 @@
 <body>
   <main id="panel">
     <h1>Browsen</h1>
+    <button id="panic" class="panic" type="button">Stop now</button>
+    <button id="resume" type="button" hidden>Resume</button>
     <p id="status" role="status"></p>
     <p id="activity" role="status" hidden></p>
+    <p id="status-help" class="help" hidden></p>
     <section id="approvals" aria-labelledby="approvals-heading" hidden>
       <h2 id="approvals-heading"></h2>
       <ul id="approvals-list"></ul>
     </section>
-    <button id="panic" class="panic" type="button">Stop now</button>
-    <button id="resume" type="button" hidden>Resume</button>
-    <label id="permissions" hidden>
-      <span id="permission-label"></span>
-      <select id="permission-level"></select>
-    </label>
-    <label id="viewer-access" hidden>
-      <span id="viewer-access-label"></span>
-      <select id="viewer-access-level"></select>
-    </label>
-    <section id="site-permissions" aria-labelledby="site-permissions-heading" hidden>
-      <h2 id="site-permissions-heading"></h2>
-      <ul id="site-permissions-list"></ul>
-    </section>
-    <label id="profile" hidden>
-      <span id="profile-label"></span>
-      <input id="profile-name" maxlength="40" autocomplete="off" spellcheck="false">
-    </label>
+    <button id="share-tab" type="button" hidden></button>
+    <p id="approvals-status" class="visually-hidden" role="status"></p>
     <section id="spaces" aria-labelledby="spaces-heading" hidden>
       <h2 id="spaces-heading"></h2>
       <ul id="spaces-list"></ul>
     </section>
+    <label id="permissions" hidden>
+      <span id="permission-label"></span>
+      <select id="permission-level" aria-describedby="permission-warning permission-help"></select>
+      <span class="selection" id="permission-selection" aria-hidden="true"></span>
+    </label>
+    <p id="permission-warning" role="alert" hidden></p>
+    <p id="permission-help" class="help" hidden></p>
+    <section id="site-permissions" aria-labelledby="site-permissions-heading" hidden>
+      <h2 id="site-permissions-heading"></h2>
+      <ul id="site-permissions-list"></ul>
+    </section>
+    <details id="settings">
+      <summary id="settings-label"></summary>
+      <label id="viewer-access" hidden>
+        <span id="viewer-access-label"></span>
+        <select id="viewer-access-level" aria-describedby="viewer-help"></select>
+        <span class="selection" id="viewer-selection" aria-hidden="true"></span>
+      </label>
+      <p id="viewer-help" class="help" hidden></p>
+      <label id="profile" hidden>
+        <span id="profile-label"></span>
+        <input id="profile-name" maxlength="40" autocomplete="off" spellcheck="false">
+      </label>
+    </details>
     <button id="open-log" type="button" hidden>Ver registro</button>
     <p id="feedback" role="status"></p>
     <dl id="shortcuts">
       <dt id="panic-label"></dt><dd id="panic-key"><kbd></kbd></dd>
+      <dd id="panic-none" hidden><button type="button" id="set-shortcut" class="link"></button></dd>
     </dl>
   </main>
   <dialog id="close-space" aria-labelledby="close-space-title" aria-describedby="close-space-details">

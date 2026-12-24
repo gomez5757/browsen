@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { PROTOCOL_VERSION } from '@browsen/core-protocol';
 import { connectBridge } from '@browsen/native-host';
 import type { BridgePeer, TransportOptions } from '@browsen/native-host';
@@ -12,6 +12,7 @@ import { BitwardenSession, type BitwardenRunner } from '../src/auth/bitwarden.js
 import { normalizeLoginOrigin, type CredentialVault } from '../src/auth/vault.js';
 import { startDaemon } from '../src/daemon.js';
 import { createDpapiCodec } from '../src/security/dpapi.js';
+import { ownershipHandshake } from '../../cli-mcp/src/agent-space.js';
 
 const version = {
   minVersion: PROTOCOL_VERSION, maxVersion: PROTOCOL_VERSION, capabilities: { features: [], security: [] },
@@ -31,21 +32,21 @@ async function receive(peer: BridgePeer) {
 
 async function openPeer(options: TransportOptions, role: BridgePeer['role'] = 'cli', mode: BridgePeer['maxMode'] = 'interactive') {
   const peer = await connectBridge({ ...options, role, mode });
-  await peer.send(version);
+  await peer.send(role === 'cli' ? ownershipHandshake : version);
   expect(await receive(peer)).toMatchObject({ ok: true });
   return peer;
 }
 
 it('moves secrets through the daemon without any value reaching replies, errors or the activity log', async () => {
   const sandbox = realpathSync.native(await mkdtemp(join(tmpdir(), 'browsen-secrets-bridge-')));
-  const options = { root: join(sandbox, 'bridge'), namespace: randomUUID(), helperPath: join(sandbox, 'bridge.exe') };
+  const options = { root: join(sandbox, 'bridge'), namespace: randomUUID(), helperPath: process.platform === 'win32' ? join(sandbox, 'bridge.exe') : '' };
   const home = join(sandbox, 'home');
   const project = join(home, 'proyecto');
   mkdirSync(project, { recursive: true });
   const envFile = join(project, '.env');
   writeFileSync(envFile, 'STRIPE_KEY=sk_test_FROMFILE123\n');
   // Like the real vault, only https and http://localhost sites can be stored.
-  const vault = { upsert: vi.fn((login: { origin: string }) => { normalizeLoginOrigin(login.origin); }) };
+  const vault = { upsert: vi.fn((login: { origin: string }) => { normalizeLoginOrigin(login.origin); return { id: 'saved' }; }) };
   const bwCalls: { args: readonly string[]; input: string | undefined }[] = [];
   const bitwardenRunner: BitwardenRunner = async (args, input) => {
     bwCalls.push({ args, input });
@@ -65,6 +66,15 @@ it('moves secrets through the daemon without any value reaching replies, errors 
         await cli.send({ type: 'cli:status', requestId: randomUUID() });
         return receive(cli);
       }).toMatchObject({ result: { connectedExtensions: 1 } });
+      for (const id of [7, 9]) {
+        const requestId = randomUUID();
+        await cli.send({ type: 'cli:exec', action: 'tabs.open', requestId, mode: 'interactive',
+          args: { url: 'https://site.test/registro', reuseExisting: false } });
+        const open = await receive(extension);
+        expect(open).toMatchObject({ action: 'tabs.open', ownerId: expect.any(String) });
+        await extension.send({ type: 'extension:exec-result', ...ids, requestId: open.requestId, ok: true, result: { id } });
+        expect(await receive(cli)).toMatchObject({ requestId, ok: true, result: { id } });
+      }
       const run = async (steps: object[], result: (args: { steps: Record<string, unknown>[] }) => object, ok = true) => {
         const requestId = randomUUID();
         await cli.send({ type: 'cli:tool', requestId, name: 'browsen_run', mode: 'interactive', arguments: { tabId: 7, steps } });
@@ -86,7 +96,7 @@ it('moves secrets through the daemon without any value reaching replies, errors 
         tree: { text: `[e3] textbox "API key" = "${key}"` },
       }));
       expect(saved.outbound.args.steps).toEqual([{ do: 'read', ref: 'e3',
-        __daemon: { secret: 'OPENAI_API_KEY -> proyecto\\.env', log: 'Guardar clave OPENAI_API_KEY' } }]);
+        __daemon: { secret: `OPENAI_API_KEY -> proyecto${sep}.env`, log: 'Guardar clave OPENAI_API_KEY' } }]);
       expect(saved.reply.result.results).toEqual([{ step: 0, do: 'read', ok: true,
         secret: { name: 'OPENAI_API_KEY', envFile, length: key.length, starts: 'sk-p' } }]);
       expect(JSON.stringify(saved.reply)).not.toContain(key);
@@ -107,7 +117,7 @@ it('moves secrets through the daemon without any value reaching replies, errors 
         ok: true, results: [{ step: 0, do: 'fill', ok: true, filled: true, origin: 'https://site.test', echo: args.steps[0]!.value }],
       }));
       expect(typed.outbound.args.steps[0]).toMatchObject({ value: 'sk_test_FROMFILE123',
-        __daemon: { secret: 'STRIPE_KEY -> ', host: true } });
+        __daemon: { secret: expect.stringMatching(/^STRIPE_KEY \(.+\) -> $/), host: true } });
       expect(JSON.stringify(typed.reply)).not.toContain('sk_test_FROMFILE123');
 
       // A new account: same password twice, saved to the vault; Bitwarden is locked.
@@ -145,9 +155,9 @@ it('moves secrets through the daemon without any value reaching replies, errors 
       // The activity log names the keys only.
       const dir = join(options.root, 'registro');
       const log = readdirSync(dir).filter(name => name.endsWith('.jsonl')).map(name => readFileSync(join(dir, name), 'utf8')).join('');
-      expect(log).toContain('Guardar clave OPENAI_API_KEY [e3]');
-      expect(log).toContain('Escribir la clave STRIPE_KEY [e4]');
-      expect(log).toContain('Rellenar contraseña nueva [e1], Repetir contraseña nueva [e2]');
+      expect(log).toContain('Guardar clave OPENAI_API_KEY"');
+      expect(log).toContain('Escribir la clave STRIPE_KEY"');
+      expect(log).toContain('Rellenar contraseña nueva, Repetir contraseña nueva');
       for (const value of [key, 'sk_test_FROMFILE123', password]) expect(log).not.toContain(value);
 
       // Only an interactive CLI peer can hand over or forget the Bitwarden session.

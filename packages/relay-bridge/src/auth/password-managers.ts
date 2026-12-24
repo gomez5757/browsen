@@ -27,7 +27,7 @@ const names: Record<ProviderId, string> = {
   keepassxc: 'KeePassXC', dashlane: 'Dashlane', proton_pass: 'Proton Pass',
 };
 const unlock: Record<ProviderId, string> = {
-  browsen_vault: 'Abre Browsen desde la cuenta de Windows que creó la bóveda.',
+  browsen_vault: process.platform === 'win32' ? 'Abre Browsen desde la cuenta de Windows que creó la bóveda.' : 'Hace falta el llavero del sistema abierto; sin él no se pueden guardar contraseñas.',
   bitwarden: 'Inicia sesión con bw login y desbloquea la bóveda con bw unlock en esta terminal.',
   onepassword: 'Desbloquea 1Password y activa la integración con su herramienta de terminal.',
   keepassxc: 'Configura la ruta de la base en BROWSEN_KEEPASSXC_DATABASE y, si usa un archivo de clave, en BROWSEN_KEEPASSXC_KEY_FILE.',
@@ -42,17 +42,11 @@ export interface PasswordManagerStatus {
   guidance: string;
 }
 
-type Vault = Pick<CredentialVault, 'listEntries' | 'issueBlindTokens'>;
+type Vault = Pick<CredentialVault, 'listEntries' | 'issueBlindTokens' | 'isUsername'> & Partial<Pick<CredentialVault, 'probe'>>;
 interface KeePassDatabase { path: string; keyFile?: string }
 interface ProviderOptions { vault?: Vault | null; keepassxc?: KeePassDatabase }
 interface HubOptions extends ProviderOptions { runner?: CommandRunner; isPanicActive?: () => boolean }
 
-function defaultVault(): Vault | undefined {
-  if (process.platform === 'win32' && process.env.LOCALAPPDATA) {
-    return new CredentialVault(join(process.env.LOCALAPPDATA, 'Browsen', 'credentials.dpapi'));
-  }
-  return undefined;
-}
 
 function keepassOptions(database?: KeePassDatabase): string[] | undefined {
   const path = database?.path ?? process.env.BROWSEN_KEEPASSXC_DATABASE;
@@ -135,7 +129,7 @@ function statusFor(id: ProviderId, status: ProviderStatus): PasswordManagerStatu
 
 export async function detectPasswordManagers(
   runner: CommandRunner = defaultRunner,
-  { vault = defaultVault(), keepassxc }: ProviderOptions = {},
+  { vault = CredentialVault.default(), keepassxc }: ProviderOptions = {},
   signal?: AbortSignal,
 ): Promise<PasswordManagerStatus[]> {
   signal?.throwIfAborted();
@@ -143,6 +137,7 @@ export async function detectPasswordManagers(
   if (vault) {
     try {
       vault.listEntries();
+      vault.probe?.();
       local = 'ready';
     } catch {
       local = 'locked';
@@ -368,7 +363,7 @@ export class PasswordManagerHub {
   readonly #keepassxc: KeePassDatabase | undefined;
   readonly #isPanicActive: () => boolean;
 
-  constructor({ runner = defaultRunner, vault = defaultVault(), keepassxc, isPanicActive = () => false }: HubOptions = {}) {
+  constructor({ runner = defaultRunner, vault = CredentialVault.default(), keepassxc, isPanicActive = () => false }: HubOptions = {}) {
     this.#runner = runner;
     this.#vault = vault ?? undefined;
     this.#keepassxc = keepassxc;
@@ -400,8 +395,12 @@ export class PasswordManagerHub {
     const hint = fold(accountHint ?? '');
     const matches = hint ? candidates.filter(candidate =>
       accountId(candidate) === accountHint || fold(candidate.title) === hint || fold(candidate.username) === hint ||
-      fold(candidate.localHint ?? '') === hint) : [];
-    const selected = candidates.length === 1 ? candidates[0] : matches.length === 1 ? matches[0] : undefined;
+      fold(candidate.localHint ?? '') === hint ||
+      // The vault shows only a first letter: ask it whether the whole name is this one.
+      (candidate.provider === 'browsen_vault' && vault?.isUsername(candidate.key, hint))) : [];
+    const [only] = candidates.length === 1 ? candidates : [];
+    // The vault may keep no name to compare; a name that is known and differs is another account.
+    const selected = matches.length === 1 ? matches[0] : only && (!hint || (!only.username && !only.localHint)) ? only : undefined;
     if (!selected) {
       return candidates.length ? { status: 'account_selection_required', accounts: candidates.map(accountSummary) }
         : { status: 'not_found' };

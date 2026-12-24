@@ -94,7 +94,7 @@ function setUp() {
           return { result: { value: point[id] ?? { hidden: true } } };
         }
         if (fn.includes('this.readOnly')) { focused = id; return { result: { value: { kind: 'input', focused: true } } }; }
-        if (fn.includes('return this.isContentEditable ? this.innerText : this.value')) return { result: { value: values.get(id) } };
+        if (fn.includes('this.isContentEditable ? this.innerText : this.value')) return { result: { value: values.get(id) } };
         if (/new PointerEvent\(['"]pointerdown['"]/.test(fn)) domClicks.push(id);
         return { result: { value: true } };
       }

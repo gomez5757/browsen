@@ -33,8 +33,8 @@ it('writes one local JSON line using only allowlisted action metadata', () => {
   expect(raw.split('\n')).toHaveLength(2);
   expect(JSON.parse(raw)).toEqual({
     time: '15:16:17.018', tool: 'browsen_run', browser: 'brave', origin: 'https://site.test',
-    summary: 'Ejecutar pasos · Rellenar (15 caracteres), Pulsar [@e3], Escribir (11 caracteres), '
-      + 'Mantener pulsado el botón del ratón [e4], Soltar el botón del ratón', outcome: 'SITE_BLOCKED', durationMs: 150,
+    summary: 'Ejecutar pasos · Rellenar un campo, Pulsar, Escribir, '
+      + 'Mantener pulsado el botón del ratón, Soltar el botón del ratón', outcome: 'SITE_BLOCKED', durationMs: 150,
   });
   expect(raw).not.toMatch(/silent-password|secret-text|private|hidden|token|password/);
   expect(log.read('2026-12-08', now)).toEqual([JSON.parse(raw)]);
@@ -60,6 +60,18 @@ it('prunes only expired day files and their evidence directories and checks once
   expect(() => log.read('../other')).toThrow('INVALID_LOG_DAY');
 });
 
+// Found by the tester on 2026-12-24: the log showed "Recoger lista (13, END_OF_LIST)" to the user.
+it('describes a collection in plain words and says when it is not complete', () => {
+  const now = new Date(2026, 11, 24, 10, 0, 0);
+  const log = new ActivityLog();
+  for (const input of [{ items: 13, status: 'done', endReason: 'end_of_list' }, { items: 1, status: 'done', endReason: 'count' },
+    { items: 40, status: 'done', endReason: 'minutes' }, { items: 7, status: 'stopped' }]) {
+    log.append({ tool: 'browsen_collect', activity: { evidence: [] }, input, result: { ok: true }, startedAt: now }, now);
+  }
+  expect(log.read('2026-12-24', now).slice(-4).map(entry => entry.summary)).toEqual(['Recoger lista (13 elementos)',
+    'Recoger lista (1 elemento)', 'Recoger lista (40 elementos, sin terminar)', 'Recoger lista (7 elementos, sin terminar)']);
+});
+
 it('names every tool the daemon runs, so none shows as unknown', () => {
   const now = new Date(2026, 11, 17, 10, 0, 0);
   const log = new ActivityLog();
@@ -70,4 +82,48 @@ it('names every tool the daemon runs, so none shows as unknown', () => {
   const entries = log.read('2026-12-17', now);
   expect(entries.filter(entry => entry.tool === 'UNKNOWN_TOOL' || entry.summary === 'Herramienta desconocida')).toEqual([]);
   expect(entries.slice(-2).map(entry => entry.summary)).toEqual(['Restaurar sesión del sitio', 'Usar herramienta de la web']);
+});
+
+it('shows the newest line first', () => {
+  vi.useFakeTimers({ now: new Date(2026, 11, 8, 16) });
+  const log = new ActivityLog();
+  const at = (minute: number) => new Date(2026, 11, 8, 15, minute);
+  for (const minute of [1, 2, 3]) log.append({ tool: 'browsen_tabs', activity: { browser: 'chrome', evidence: [] }, input: {}, result: { ok: true, result: [] }, startedAt: at(minute) }, at(minute));
+  const { rows } = log.page('2026-12-08');
+  vi.useRealTimers();
+  expect(rows.map(row => row.time)).toEqual(['15:03:00.000', '15:02:00.000', '15:01:00.000']);
+});
+
+it('names the button of a sensitive action and nothing else', () => {
+  const now = new Date(2026, 11, 8, 15, 0, 0);
+  const log = new ActivityLog();
+  log.append({ tool: 'browsen_run', activity: { evidence: [] }, startedAt: now,
+    input: { steps: [{ do: 'fill', value: '3', find: { name: 'Cantidad' } }, { do: 'click', find: { name: 'Ana García' } }, { do: 'click', ref: 'e5' }] },
+    result: { ok: true, result: { ok: true, results: [{ ok: true }, { ok: true }, { ok: true, delicate: true, label: 'Comprar ahora', approvedBy: 'site' }] } } }, now);
+  expect(JSON.parse(readFileSync(join(dir, '2026-12-08.jsonl'), 'utf8')))
+    .toMatchObject({ summary: 'Ejecutar pasos · Rellenar un campo, Pulsar, Pulsar «Comprar ahora»', approved: 'site' });
+});
+
+// Found by the tester on 2026-12-24: the next page repeated the rows of the one before while the agent kept working.
+it('searches, filters and goes on from the last line seen while new ones arrive', () => {
+  vi.useFakeTimers({ now: new Date(2026, 11, 8, 16) });
+  const log = new ActivityLog(), now = new Date();
+  const add = (url: string, ok = true, times = 1) => { for (let i = 0; i < times; i++) log.append({ tool: 'browsen_open', activity: { evidence: [] }, input: { url }, result: ok ? { ok, result: {} } : { ok, error: 'WAIT_TIMEOUT' }, startedAt: now }, now); };
+  add('https://banco.test', false); add('https://tienda.test', true, 60);
+  const first = log.page('2026-12-08');
+  add('https://nueva.test', true, 7);
+  const second = log.page('2026-12-08', { before: first.next! });
+  expect([first.rows.length, second.rows.length, second.next]).toEqual([50, 11, null]);
+  expect(second.rows.at(-1)).toMatchObject({ origin: 'https://banco.test' });
+  expect(log.page('2026-12-08', { q: 'BANCO página' })).toMatchObject({ counts: { all: 1, failed: 1, delicate: 0 } });
+  expect(log.page('2026-12-08', { only: 'failed' }).rows).toHaveLength(1);
+  // The words of the row, as the page shows them.
+  expect(log.page('2026-12-08', { q: 'banco, tiempo' }).counts.all).toBe(1);
+  // The same rows for a browser in English.
+  expect(log.page('2026-12-08', { q: 'open page, timed out', lang: 'en' })).toMatchObject({ counts: { all: 1 }, total: 68, rows: [{ summary: 'Open page' }] });
+  log.append({ tool: 'browsen_recipe_run', activity: { evidence: [], steps: [{ do: 'fill' }, { do: 'fill' }, { do: 'click' }] }, input: { recipeId: 'apuntar-gasto' }, result: { ok: true, result: {} }, startedAt: now }, now);
+  log.append({ tool: 'browsen_handover', activity: { evidence: [] }, input: {}, result: { ok: true, result: { status: 'waiting' } }, startedAt: now }, now);
+  expect(log.page('2026-12-08').rows.slice(0, 2)).toMatchObject([{ pending: true }, { summary: 'Ejecutar receta «apuntar-gasto» · Rellenar un campo (2 veces), Pulsar' }]);
+  expect(log.page('2026-12-08', { lang: 'en' }).rows[1]).toMatchObject({ summary: 'Run recipe “apuntar-gasto” · Fill a field (2 times), Click' });
+  vi.useRealTimers();
 });

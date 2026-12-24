@@ -29,6 +29,8 @@ export function scopedSecrets(): string[] { return [...scopedValues].flatMap(val
 
 export function registerSessionSecret(value: string): void {
   if (value.length >= 4 && sessionSecretValues.size < 10_000) sessionSecretValues.add(value);
+  // A page may show it back in capitals.
+  if (value.length >= 8) for (const form of [value.toUpperCase(), value.toLowerCase()]) sessionSecretValues.add(form);
 }
 
 export function sessionSecrets(): readonly string[] {

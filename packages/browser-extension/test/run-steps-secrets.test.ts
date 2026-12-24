@@ -7,7 +7,7 @@ import { captureCopy as CAPTURE_COPY } from '../src/page/steps.js';
 
 vi.mock('../src/mv3/page-tree.js', async importOriginal => ({
   ...await importOriginal<typeof import('../src/mv3/page-tree.js')>(),
-  lookupRef: (_tabId: number, ref: string) => ({ frameKey: '', frameId: 'F0', backendNodeId: Number(ref.slice(1)) }),
+  lookupRef: (_tabId: number, ref: string) => ({ fk: '', frameId: 'F0', backendNodeId: Number(ref.slice(1)) }),
   readPageTree: vi.fn(async () => ({ text: 'tree' })),
   invalidateTreeCache: vi.fn(),
 }));
@@ -24,8 +24,8 @@ function page(level: string, copied = KEY) {
   const root = { tabId: 7 };
   const session: TabSession = {
     tabId: 7, root, target: () => root, children: new Map(),
-    check: () => checkContext({}), remaining: () => 60_000,
-    inflight: new Map(), networkTracked: false, loading: false,
+    check: () => checkContext({}), left: () => 60_000,
+    reqs: new Map(), netOn: false, loading: false,
   };
   const sendCommand = vi.fn(async (_target: unknown, method: string, params: Params = {}): Promise<unknown> => {
     switch (method) {
@@ -39,8 +39,8 @@ function page(level: string, copied = KEY) {
         if (fn.includes('clipboard')) return { result: { value: copied } };
         if (fn.includes('setter')) return { result: { value: args[0]?.value } };
         if (fn.includes('this.readOnly')) return { result: { value: { kind: 'input', focused: true } } };
+        if (fn.includes('selectedOptions')) return { result: { value: 'page text' } };
         if (fn.includes('TEXTAREA')) return { result: { value: 'own-value-from-input' } };
-        if (fn.includes('this.innerText || this.textContent')) return { result: { value: 'page text' } };
         if (fn.includes('input?.form')) return { result: { value: false } };
         return { result: { value: { x: 10, y: 20, top: true } } };
       }
@@ -108,7 +108,7 @@ it('reads the own value of a marked read step and names the site for fromEnv and
   expect(vi.mocked(handover).mock.calls.map(([args]) => args.message)).toEqual([
     'permissionRequest|permissionAction_read| «K -> p\\.env»|app.test',
     'permissionRequest|permissionAction_fill| «STRIPE_KEY -> app.test»|app.test',
-    'permissionRequest|permissionAction_fill||app.test',
+    'permissionRequest|permissionAction_fill| «Copiar»|app.test',
   ]);
 });
 

@@ -2,7 +2,7 @@ import { withoutGlow } from './activity-glow.js';
 import { all, b64Decode, b64Len, callPage, clampNumber, DOM_BOX, DOM_SCR, domObject, evaluate, fail, floor, frameTree, interruptible, isFin, isNum, isStr, isolatedWorld, jStr, layoutMetrics, max, min, pageCall, pageFunction, PG_SHOT, quiet, releaseGroup, round, send, sendNode, sendQ, trackLoading, urlOrigin, uuid, type TabSession } from './cdp-session.js';
 import { pageScript } from './page-scripts.js';
 import { findElement, listTabRefs, lookupRef, readPageTree, type FindQuery } from './page-tree.js';
-import { secretNameSource, screenshotValueSource } from './redact-sensitive.js';
+import { opaqueVisual, secretNameSource, screenshotValueSource } from './redact-sensitive.js';
 import { acquireScreencast, hasViewerScreencast } from './screencast-mux.js';
 import { redactUrl } from './urls.js';
 
@@ -99,25 +99,30 @@ async function trimImage(base64: string, mimeType: string, quality: number): Pro
 }
 
 interface DocumentNode {
-  backendNodeId: number; shadowRootType?: string; children?: DocumentNode[];
+  backendNodeId: number; localName?: string; shadowRootType?: string; children?: DocumentNode[];
   shadowRoots?: DocumentNode[]; contentDocument?: DocumentNode; documentURL?: string;
 }
 
-function closedHosts(root?: DocumentNode): number[] {
+export function maskHosts(root?: DocumentNode): number[] {
   const hosts: number[] = [], pending = root ? [root] : [], origin = urlOrigin(root?.documentURL);
   while (pending.length) {
     const n = pending.pop()!;
-    if (n.shadowRoots?.some(s => s.shadowRootType === 'closed')) hosts.push(n.backendNodeId);
+    const d = n.contentDocument;
+    const readable = d && (/^about:/.test(d.documentURL ?? '') || !!origin && urlOrigin(d.documentURL) === origin);
+    if ((!readable && opaqueVisual.test(n.localName ?? '')) || n.shadowRoots?.some(s => s.shadowRootType === 'closed')) {
+      hosts.push(n.backendNodeId);
+      continue;
+    }
     if (n.children) pending.push(...n.children);
     if (n.shadowRoots) pending.push(...n.shadowRoots);
-    const d = n.contentDocument;
-    if (d && (/^about:/.test(d.documentURL ?? '') || urlOrigin(d.documentURL) === origin)) pending.push(d);
+    if (readable) pending.push(d);
   }
   return hosts;
 }
 
+let painters = 0;
 export async function whilePainting<T>(root: TabSession['root'], work: () => Promise<T>): Promise<T> {
-  const rel = await quiet(acquireScreencast(root, { id: 'painter', maxWidth: 32, maxHeight: 32, quality: 10, autoAck: true }));
+  const rel = await quiet(acquireScreencast(root, { id: 'painter' + ++painters as 'painter', maxWidth: 32, maxHeight: 32, quality: 10, autoAck: true }));
   try { return await work(); } finally {
     if (rel) await rel();
     else if (root.tabId === undefined || !hasViewerScreencast(root.tabId)) await sendQ(root, 'Page.stopScreencast');
@@ -129,7 +134,7 @@ const frameSignature = (tree: Awaited<ReturnType<typeof frameTree>>): string =>
 
 async function elementClip(session: TabSession, ref: string): Promise<Clip> {
   const el = lookupRef(session.tabId, ref);
-  if (el.frameKey) fail('CROSS_ORIGIN_CLIP_UNSUPPORTED');
+  if (el.fk) fail('CROSS_ORIGIN_CLIP_UNSUPPORTED');
   const target = session.root, id = el.backendNodeId, inv = (): never => fail('ELEMENT_NOT_VISIBLE');
   let quad: number[] | undefined;
   try {
@@ -138,8 +143,8 @@ async function elementClip(session: TabSession, ref: string): Promise<Clip> {
     quad = (await sendNode<{ model?: { border: number[] } }>(target, DOM_BOX, id)).model?.border;
   } catch { session.check(); inv(); }
   if (quad?.length !== 8 || !quad.every(isFin)) inv();
-  const [x0, y0, x1, y1, x2, y2, x3, y3] = quad as [number, number, number, number, number, number, number, number];
-  const x = min(x0, x1, x2, x3), y = min(y0, y1, y2, y3), width = max(x0, x1, x2, x3) - x, height = max(y0, y1, y2, y3) - y;
+  const side = (odd: number) => quad!.filter((_, i) => i % 2 === odd), xs = side(0), ys = side(1);
+  const x = min(...xs), y = min(...ys), width = max(...xs) - x, height = max(...ys) - y;
   if (width <= 0 || height <= 0) inv();
   session.check();
   const { cssVisualViewport: { pageX, pageY } } = await layoutMetrics<Layout>(target);
@@ -149,9 +154,9 @@ async function elementClip(session: TabSession, ref: string): Promise<Clip> {
 export async function captureTabScreenshot(session: TabSession, options: ScreenshotOptions = {}): Promise<ScreenshotResult> {
   session.check();
   const { root, tabId, signal } = session;
-  const frameId = await interruptible(signal, () => trackLoading(session)), navSeq = session.navSeq;
+  const frameId = await interruptible(signal, () => trackLoading(session)), navs = session.navs;
   const changed = (): never => fail('DOCUMENT_CHANGED'), maskFail = (): never => fail('SCREENSHOT_MASK_FAILED');
-  const checkDoc = () => { session.check(); if (session.navSeq !== navSeq) changed(); };
+  const checkDoc = () => { session.check(); if (session.navs !== navs) changed(); };
   const run = async <T>(work: () => Promise<T>) => { checkDoc(); const r = await interruptible(signal, work); checkDoc(); return r; };
 
   const { find, region } = options;
@@ -160,20 +165,20 @@ export async function captureTabScreenshot(session: TabSession, options: Screens
   if (ref !== undefined) clip = await run(() => elementClip(session, ref));
   else if (options.fullPage) {
     const { cssContentSize: c } = await run(() => layoutMetrics<Layout>(root));
-    const width = min(c.width, MAX_FULLPAGE_AREA), height = min(c.height, max(1, floor(MAX_FULLPAGE_AREA / max(1, width))));
+    const width = min(c.width, MAX_FULLPAGE_AREA), height = min(c.height, floor(MAX_FULLPAGE_AREA / max(1, width)));
     clipped = width < c.width || height < c.height;
     clip = { ...c, width, height, scale: 1 };
   }
-  if (region && (ref !== undefined || options.fullPage || ![region.x, region.y, region.width, region.height].every(isFin))) fail('INVALID_REGION');
+  if (region && (ref !== undefined || options.fullPage)) fail('INVALID_REGION');
   const mask = options.maskSensitive !== false, annotate = options.annotate === true, rawMax = options.maxWidth;
   const maxWidth = rawMax === 0 ? 0 : isNum(rawMax) && isFin(rawMax) ? clampNumber(round(rawMax), 320, 4096) : 800;
   const beyondViewport = clip !== undefined, attribute = mask || annotate ? `data-browsen-mask-${uuid()}` : undefined;
   let nodeRefs = annotate ? listTabRefs(tabId) : [];
-  if (annotate && !nodeRefs.length) { await run(() => readPageTree(session, 20_000)); nodeRefs = listTabRefs(tabId); }
+  if (annotate && !nodeRefs.length) { await run(() => readPageTree(session, { maxChars: 20_000 })); nodeRefs = listTabRefs(tabId); }
 
   let world: number | undefined, objectGroup: string | undefined, url: unknown;
   let format = options.format ?? 'webp', maskedCount = 0, annotatedCount = 0, data = '', downgraded = false, trimmed = false;
-  let view: Partial<DecoratedPage> | undefined, used = 75, at: { x: number; y: number } | undefined;
+  let view: Partial<DecoratedPage> | undefined, used = 0, at: { x: number; y: number } | undefined;
 
   const sig = async () => frameSignature(await run(() => frameTree(root)));
   const before = attribute ? await sig() : undefined;
@@ -191,14 +196,14 @@ export async function captureTabScreenshot(session: TabSession, options: Screens
     if (attribute) {
       world = await run(() => isolatedWorld(root, frameId));
       if (!world) maskFail();
-      const cands = nodeRefs.filter(r => !r.frameKey && (!r.frameId || r.frameId === frameId)).slice(0, 60);
-      const hosts = mask ? closedHosts((await run(() => send<{ root?: DocumentNode }>(root, 'DOM.getDocument', { depth: -1, pierce: true }).catch(maskFail)))?.root) : [];
+      const cands = nodeRefs.filter(r => !r.fk && (!r.frameId || r.frameId === frameId)).slice(0, 60);
+      const hosts = mask ? maskHosts((await run(() => send<{ root?: DocumentNode }>(root, 'DOM.getDocument', { depth: -1, pierce: true }).catch(maskFail)))?.root) : [];
       if (cands.length || hosts.length) objectGroup = attribute;
       const resObj = (id: number) => quiet(domObject(root, id, world!, objectGroup));
       const nodes = (await run(() => all(cands.map(async ({ ref, backendNodeId }) => { const objectId = await resObj(backendNodeId); return objectId ? { ref, objectId } : undefined; })))).filter(n => !!n);
       const closed = await run(() => all(hosts.map(async id => ({ objectId: await resObj(id) || maskFail() }))));
       const config: Decorations = { attribute, mask, refs: nodes.map(n => n.ref), ...(closed.length && { closedCount: closed.length }), ...(!clip && !region && maxWidth > 0 && { maxWidth }) };
-      const decorate = pageFunction(await pageScript(1), '1', secretNameSource(), screenshotValueSource());
+      const decorate = pageFunction(await pageScript(1), '1', secretNameSource(), screenshotValueSource(await pageScript('screenshotMatcher')));
       const { result } = await run(() => callPage<DecoratedPage>(root, { executionContextId: world! }, decorate, [{ value: config }, ...nodes.map(({ objectId }) => ({ objectId })), ...closed]));
       const dec = result?.value;
       if (!dec || !isStr(dec.url)) return maskFail();
@@ -220,7 +225,9 @@ export async function captureTabScreenshot(session: TabSession, options: Screens
     }
     const q = round(options.quality ?? 75);
     await whilePainting(root, async () => {
-      for (const attempt of [isNaN(q) ? 75 : clampNumber(q, 10, 100), 55, 30]) {
+      for (const attempt of [isNaN(q) ? 75 : clampNumber(q, 10, 100), 55, 30, 30, 30]) {
+        // A long page still too big at the lowest quality comes out smaller.
+        if (used === attempt && clip) clip.scale /= 2;
         used = attempt;
         data = await capture(attempt);
         if (data.length <= MAX_BASE64) break;

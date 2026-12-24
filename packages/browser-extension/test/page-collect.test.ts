@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { evaluateIsolated, type TabSession } from '../src/mv3/cdp-session.js';
 import { collectPage } from '../src/mv3/page-collect.js';
 import { clearBatchApprovals, readLevel } from '../src/mv3/permissions.js';
@@ -22,19 +22,20 @@ function setup(controller = new AbortController()) {
   const root = { tabId: 7 };
   const tab: TabSession = {
     tabId: 7, root, children: new Map(), target: () => root, signal: controller.signal,
-    inflight: new Map(), networkTracked: false, loading: false, remaining: () => 10_000,
+    reqs: new Map(), netOn: false, loading: false, left: () => 10_000,
     check() { if (controller.signal.aborted) throw new Error('CANCELLED'); },
   };
   const sendCommand = vi.fn(async () => ({}));
   const removeListener = vi.fn();
   vi.stubGlobal('chrome', { debugger: { sendCommand, onEvent: { addListener: vi.fn(), removeListener } } });
   vi.mocked(evaluateIsolated).mockResolvedValue({
-    origin, path: '/', visible: 'hidden', scroll: 0, w: 200, h: 100, rows: [{ key: 'one', text: 'Item one' }],
+    origin, path: '/', visible: 'hidden', scroll: 0, x: 100, y: 50, by: 90, rows: [{ key: 'one', text: 'Item one' }],
   });
   const ctx = { attachedTabs: new Set<number>(), sendCollect: vi.fn(() => true) };
   return { tab, ctx, sendCommand, removeListener, controller };
 }
 
+beforeEach(() => { vi.stubGlobal('HTMLElement', class {}); });
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -95,7 +96,7 @@ it('presses more only once scrolling reaches the bottom so no row is skipped', a
   vi.mocked(evaluateIsolated).mockImplementation(async () => {
     const scroll = scrolls.shift() ?? 270;
     order.push(`read ${scroll}`);
-    return { origin, path: '/', visible: 'hidden', scroll, w: 200, h: 100, rows: [] };
+    return { origin, path: '/', visible: 'hidden', scroll, x: 100, y: 50, by: 90, rows: [] };
   });
   vi.mocked(runSteps).mockImplementation(async () => { order.push('more'); return { ok: true, results: [] }; });
   await collectPage(tab, ctx, { expectedOrigin: origin, source: 'dom', settleMs: 0, idle: 2, more: { name: 'More' } });
@@ -109,7 +110,7 @@ it('does not press more again while the last round showed new rows', async () =>
   vi.mocked(evaluateIsolated).mockImplementation(async () => {
     const key = keys.shift() ?? 'b';
     order.push(`read ${key}`);
-    return { origin, path: '/', visible: 'hidden', scroll: 0, w: 200, h: 100, rows: [{ key, text: 'Item' }] };
+    return { origin, path: '/', visible: 'hidden', scroll: 0, x: 100, y: 50, by: 90, rows: [{ key, text: 'Item' }] };
   });
   vi.mocked(runSteps).mockImplementation(async () => { order.push('more'); return { ok: true, results: [] }; });
   await collectPage(tab, ctx, { expectedOrigin: origin, source: 'dom', settleMs: 0, idle: 4, more: { name: 'More' } });
@@ -125,7 +126,7 @@ it('goes back to the top when the last row read before "more" left the list', as
   vi.mocked(evaluateIsolated).mockImplementation(async (_tab, expression) => {
     expressions.push(expression);
     const { key, gone = false } = reads.shift() ?? { key: 'b1' };
-    return { origin, path: '/', visible: 'hidden', scroll: 0, w: 200, h: 100, rows: [{ key, text: key }], gone };
+    return { origin, path: '/', visible: 'hidden', scroll: 0, x: 100, y: 50, by: 90, rows: [{ key, text: key }], gone };
   });
   vi.mocked(runSteps).mockResolvedValue({ ok: true, results: [] });
   await collectPage(tab, ctx, { expectedOrigin: origin, source: 'dom', settleMs: 0, idle: 3, more: { name: 'Next' } });
@@ -140,7 +141,7 @@ it('goes back to the top when the last row read before "more" left the list', as
 it('keeps one row for a list item that only wraps an article', async () => {
   const { readList } = await import('../src/page/collect.js');
   const card = (tag: string, text: string, attrs: Record<string, string> = {}) => ({
-    tagName: tag, innerText: text, getBoundingClientRect: () => ({ width: 100, top: 10, bottom: 50 }),
+    tagName: tag, innerText: text, contains: (other: { innerText: string }) => other.innerText === text, getBoundingClientRect: () => ({ width: 100, top: 10, bottom: 50 }),
     closest: () => null, getAttribute: (name: string) => attrs[name] ?? null,
     querySelector: (selector: string) => selector.startsWith('a[') ? { pathname: '/art/' + text } : null, querySelectorAll: () => [],
   });
@@ -159,7 +160,7 @@ it('skips items made of one bare link when most of the list has fuller items', a
   const { readList } = await import('../src/page/collect.js');
   // children: elements inside the link (a PyPI result holds a heading and a summary).
   const item = (text: string, href: string, linkText: string, links = 1, children = 0) => ({
-    tagName: 'LI', innerText: text, textContent: ` ${text} `, getBoundingClientRect: () => ({ width: 100, top: 10, bottom: 50 }),
+    tagName: 'LI', innerText: text, textContent: ` ${text} `, contains: () => false, getBoundingClientRect: () => ({ width: 100, top: 10, bottom: 50 }),
     closest: () => null, getAttribute: () => null, querySelector: () => ({ pathname: href, href: origin + href }),
     querySelectorAll: () => Array.from({ length: links }, () => ({ textContent: linkText, children: { length: children } })),
   });
@@ -194,7 +195,7 @@ it('looks for repeated blocks when every list item sits in a nav', async () => {
   const tab = { tagName: 'LI', innerText: 'Packages', closest: (selector: string) => selector.includes('nav') ? {} : null };
   const snippet = (name: string) => ({
     tagName: 'DIV', className: 'SearchSnippet', innerText: `${name}\nA Commander for modern Go CLI interactions`,
-    getBoundingClientRect: () => ({ width: 100, top: 10, bottom: 50 }), closest: () => null, getAttribute: () => null,
+    contains: () => false, getBoundingClientRect: () => ({ width: 100, top: 10, bottom: 50 }), closest: () => null, getAttribute: () => null,
     querySelector: () => ({ pathname: '/github.com/' + name, href: origin + '/github.com/' + name }), querySelectorAll: () => [],
   });
   const snippets = ['spf13/cobra', 'muesli/coral', 'cobra-shell/cobra'].map(snippet);
@@ -213,7 +214,7 @@ it('looks for repeated blocks when every list item sits in a nav', async () => {
 it('leaves table header rows out of the list', async () => {
   const { readList } = await import('../src/page/collect.js');
   const row = (text: string, cells: boolean) => ({
-    tagName: 'TR', innerText: text, cells, getBoundingClientRect: () => ({ width: 100, top: 10, bottom: 50 }),
+    tagName: 'TR', innerText: text, textContent: text, cells, contains: () => false, getBoundingClientRect: () => ({ width: 100, top: 10, bottom: 50 }),
     closest: () => null, getAttribute: () => null, querySelector: () => null, querySelectorAll: () => [],
   });
   const rows = [row('Codigo\tImporte', false), row('R1\t10', true), row('R2\t20', true)];
@@ -240,7 +241,7 @@ it('keeps pressing "more" while each page shows new rows without scrolling', asy
     const gone = pressed;
     pressed = false;
     seen.add(`p${page}`);
-    return { origin, path: '/', visible: 'hidden', scroll: 0, w: 200, h: 100, rows: [{ key: `p${page}`, text: `p${page}` }], gone };
+    return { origin, path: '/', visible: 'hidden', scroll: 0, x: 100, y: 50, by: 90, rows: [{ key: `p${page}`, text: `p${page}` }], gone };
   });
   vi.mocked(runSteps).mockImplementation(async () => {
     if (page === 7) return { ok: false, results: [{ error: 'FIND_NO_MATCH' }] };
@@ -256,7 +257,7 @@ it('keeps pressing "more" while each page shows new rows without scrolling', asy
 it('tells rows apart by the query and fragment of their link', async () => {
   const { readList } = await import('../src/page/collect.js');
   const card = (href: string) => ({
-    tagName: 'LI', innerText: 'Pedido ' + href.slice(-1), getBoundingClientRect: () => ({ width: 100, top: 10, bottom: 50 }),
+    tagName: 'LI', innerText: 'Pedido ' + href.slice(-1), contains: () => false, getBoundingClientRect: () => ({ width: 100, top: 10, bottom: 50 }),
     closest: () => null, getAttribute: () => null,
     querySelector: (selector: string) => selector.startsWith('a[') ? { pathname: '/pedido', href } : null, querySelectorAll: () => [],
   });
@@ -276,4 +277,115 @@ it('ends the list when the "more" button is disabled', async () => {
   vi.mocked(runSteps).mockResolvedValue({ ok: false, results: [{ error: 'ELEMENT_DISABLED' }] });
   await expect(collectPage(tab, ctx, { expectedOrigin: origin, source: 'dom', settleMs: 0, idle: 2, more: { name: 'Siguiente' } }))
     .resolves.toMatchObject({ endOfList: true });
+});
+
+it('moves by the height of the list that scrolls, not of the window, so no row is skipped', async () => {
+  const { readList } = await import('../src/page/collect.js');
+  const list = { nodeType: 1, scrollHeight: 14_000, clientHeight: 400, scrollTop: 360, parentElement: null };
+  const main = { querySelectorAll: () => [] };
+  vi.stubGlobal('HTMLElement', class { static [Symbol.hasInstance](e: unknown) { return e === list; } });
+  vi.stubGlobal('getComputedStyle', () => ({ overflowY: 'auto' }));
+  vi.stubGlobal('document', { elementFromPoint: () => list, querySelector: () => main, body: main, visibilityState: 'hidden' });
+  vi.stubGlobal('location', { origin, pathname: '/' });
+  vi.stubGlobal('innerWidth', 200);
+  vi.stubGlobal('innerHeight', 900);
+  vi.stubGlobal('scrollY', 0);
+  expect(readList(false)).toMatchObject({ scroll: 360, x: 100, y: 450, by: 360 });
+});
+
+it('turns the wheel over the box that holds the rows when it is not in the middle', async () => {
+  const { readList } = await import('../src/page/collect.js');
+  const box = { nodeType: 1, scrollHeight: 14_000, clientHeight: 300, scrollTop: 0, parentElement: null, contains: () => false, getBoundingClientRect: () => ({ top: 0, bottom: 300, left: 0, right: 120 }) };
+  const item = { tagName: 'ARTICLE', innerText: 'Factura 1', parentElement: box, contains: () => false, getBoundingClientRect: () => ({ width: 100, top: 10, bottom: 50 }),
+    closest: () => null, getAttribute: () => null, querySelector: () => null, querySelectorAll: () => [] };
+  const main = { querySelectorAll: () => [item] };
+  vi.stubGlobal('HTMLElement', class { static [Symbol.hasInstance](e: unknown) { return e === box; } });
+  vi.stubGlobal('getComputedStyle', () => ({ overflowY: 'auto' }));
+  vi.stubGlobal('document', { elementFromPoint: () => null, querySelector: () => main, body: main, visibilityState: 'hidden' });
+  vi.stubGlobal('location', { origin, pathname: '/' });
+  vi.stubGlobal('innerWidth', 200);
+  vi.stubGlobal('innerHeight', 900);
+  vi.stubGlobal('scrollY', 0);
+  expect(readList(true)).toMatchObject({ x: 60, y: 150, by: 270, rows: [{ text: 'Factura 1' }] });
+});
+
+it('reads the mailbox, not the open thread with fewer and taller rows', async () => {
+  const { readList } = await import('../src/page/collect.js');
+  const rect = (left: number, top: number, width: number, height: number) => ({ left, top, width, height, right: left + width, bottom: top + height });
+  const pane = (left: number, width: number) => ({ nodeType: 1, scrollHeight: 9000, clientHeight: 800, scrollTop: 0, parentElement: null, contains: () => false, getBoundingClientRect: () => rect(left, 0, width, 800) });
+  const mail = pane(0, 300), thread = pane(300, 900);
+  const row = (text: string, box: object, r: object) => ({ tagName: 'ARTICLE', innerText: text, parentElement: box, contains: () => false, getBoundingClientRect: () => r,
+    closest: () => null, getAttribute: () => null, querySelector: () => null, querySelectorAll: () => [] });
+  const rows = [...Array.from({ length: 120 }, (_, i) => row(`Correo ${i}`, mail, rect(0, i * 80, 300, 80))), ...[0, 1, 2].map(i => row(`Mensaje ${i}`, thread, rect(300, i * 700, 900, 700)))];
+  const main = { querySelectorAll: () => rows };
+  vi.stubGlobal('HTMLElement', class { static [Symbol.hasInstance](e: unknown) { return e === mail || e === thread; } });
+  vi.stubGlobal('getComputedStyle', () => ({ overflowY: 'auto' }));
+  vi.stubGlobal('document', { elementFromPoint: (x: number) => x < 300 ? mail : thread, querySelector: () => main, body: main, visibilityState: 'hidden' });
+  vi.stubGlobal('location', { origin, pathname: '/' });
+  vi.stubGlobal('innerWidth', 1200);
+  vi.stubGlobal('innerHeight', 800);
+  vi.stubGlobal('scrollY', 0);
+  expect(readList(true)).toMatchObject({ x: 150, y: 400 });
+});
+
+it('reads the rows of its box that fall below the window, which the wheel will move past', async () => {
+  const { readList } = await import('../src/page/collect.js');
+  const rect = (top: number, height: number) => ({ left: 0, top, width: 300, height, right: 300, bottom: top + height });
+  const box = { nodeType: 1, scrollHeight: 9000, clientHeight: 700, scrollTop: 0, parentElement: null, contains: () => false, getBoundingClientRect: () => rect(300, 700) };
+  const row = (text: string, top: number) => ({ tagName: 'ARTICLE', innerText: text, parentElement: box, contains: () => false, getBoundingClientRect: () => rect(top, 80),
+    closest: () => null, getAttribute: () => null, querySelector: () => null, querySelectorAll: () => [] });
+  const rows = [row('Dentro', 320), row('Asoma', 900), row('Lejos', 1100)], main = { querySelectorAll: () => rows };
+  vi.stubGlobal('HTMLElement', class { static [Symbol.hasInstance](e: unknown) { return e === box; } });
+  vi.stubGlobal('getComputedStyle', () => ({ overflowY: 'auto' }));
+  vi.stubGlobal('document', { elementFromPoint: () => box, querySelector: () => main, body: main, visibilityState: 'hidden' });
+  vi.stubGlobal('location', { origin, pathname: '/' });
+  vi.stubGlobal('innerWidth', 300);
+  vi.stubGlobal('innerHeight', 800);
+  vi.stubGlobal('scrollY', 0);
+  expect(readList(true).rows.map(r => r.text)).toEqual(['Dentro', 'Asoma']);
+  // Rows already past are not read again: a hundred of them would hide the rest.
+  rows.unshift(...Array.from({ length: 120 }, (_, i) => row(`Pasada ${i}`, -900)));
+  expect(readList(true).rows.map(r => r.text)).toEqual(['Dentro', 'Asoma']);
+});
+
+it('scrolls what shows most of the rows, not a box beside them', async () => {
+  const { readList } = await import('../src/page/collect.js');
+  const rect = (left: number, top: number, width: number, height: number) => ({ left, top, width, height, right: left + width, bottom: top + height });
+  const boxAt = (r: ReturnType<typeof rect>) => ({ nodeType: 1, scrollHeight: 9000, clientHeight: r.height, scrollTop: 0, parentElement: null, contains: () => false, getBoundingClientRect: () => r });
+  const row = (text: string, parentElement: unknown, r: ReturnType<typeof rect>) => ({ tagName: 'ARTICLE', innerText: text, parentElement, contains: () => false, getBoundingClientRect: () => r,
+    closest: () => null, getAttribute: () => null, querySelector: () => null, querySelectorAll: () => [] });
+  const list = boxAt(rect(0, 0, 300, 800)), pane = boxAt(rect(300, 0, 900, 800)), filters = boxAt(rect(0, 100, 250, 200));
+  const read = (rows: unknown[], hit: (x: number, y: number) => unknown) => {
+    const main = { querySelectorAll: () => rows };
+    vi.stubGlobal('document', { elementFromPoint: hit, querySelector: () => main, body: main, visibilityState: 'hidden' });
+    return readList(true);
+  };
+  vi.stubGlobal('HTMLElement', class { static [Symbol.hasInstance](e: unknown) { return [list, pane, filters].includes(e as typeof list); } });
+  vi.stubGlobal('getComputedStyle', () => ({ overflowY: 'auto' }));
+  vi.stubGlobal('location', { origin, pathname: '/' });
+  vi.stubGlobal('innerWidth', 1200);
+  vi.stubGlobal('innerHeight', 800);
+  vi.stubGlobal('scrollY', 0);
+  // Mail: rows on the left, a reading pane with its own bar in the middle.
+  expect(read([row('Correo 1', list, rect(0, 0, 300, 80))], x => x < 300 ? list : pane)).toMatchObject({ x: 150, y: 400, by: 720 });
+  // Shop: more filters than products on screen, but the products fill the page.
+  const shop = [...Array(6)].map((_, i) => row(`Marca ${i}`, filters, rect(0, 100 + i * 30, 250, 30)));
+  expect(read([...shop, row('Producto', null, rect(300, 0, 800, 600))], (x, y) => x < 250 && y > 100 && y < 300 ? filters : null)).toMatchObject({ x: 600, y: 400, by: 720 });
+});
+
+// Found by the tester on 2026-12-23: three equal coffees came back as one, so sums of bank movements were short.
+it('keeps equal rows that have no id or link apart', async () => {
+  const { readList } = await import('../src/page/collect.js');
+  const row = (text: string) => ({
+    tagName: 'LI', innerText: text, textContent: text, contains: () => false, getBoundingClientRect: () => ({ width: 100, top: 10, bottom: 50 }),
+    closest: () => null, getAttribute: () => null, querySelector: () => null, querySelectorAll: () => [],
+  });
+  const main = { querySelectorAll: () => ['Cafe 1,50', 'Cafe 1,50', 'Pan 1,00', 'Cafe 1,50'].map(row) };
+  vi.stubGlobal('document', { elementFromPoint: () => null, querySelector: () => main, body: main, visibilityState: 'hidden' });
+  vi.stubGlobal('location', { origin, pathname: '/' });
+  vi.stubGlobal('innerWidth', 200);
+  vi.stubGlobal('innerHeight', 100);
+  vi.stubGlobal('scrollY', 0);
+  expect(readList(true).rows.map(r => r.key)).toEqual(['Cafe 1,50', 'Cafe 1,50 #2', 'Pan 1,00', 'Cafe 1,50 #3']);
+  expect(readList(true, 'Cafe 1,50 #3').gone).toBe(false);
 });

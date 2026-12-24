@@ -46,7 +46,7 @@ describe('RecipeStore', () => {
       ...saved, params: { report: { type: 'string', required: true, description: 'Report name' } },
     });
     expect(await store.list()).toEqual([{
-      id: 'example', description: 'Open a report',
+      id: 'example', description: 'Open a report', origin: 'https://example.test',
       params: [{ name: 'report', type: 'string', required: true, secret: false, description: 'Report name' }],
     }]);
     await store.save({ ...saved, description: 'Updated' });
@@ -68,7 +68,7 @@ describe('RecipeStore', () => {
       { id: 'Bad-id', error: expect.stringMatching(/^RECIPE_INVALID:/) },
       { id: 'bad-json', error: expect.stringMatching(/^RECIPE_INVALID:/) },
       { id: 'bad-schema', error: expect.stringMatching(/^RECIPE_INVALID:/) },
-      { id: 'example', description: undefined, params: [] },
+      { id: 'example', description: undefined, origin: 'https://example.test', params: [] },
       { id: 'mismatch', error: expect.stringMatching(/^RECIPE_INVALID:/) },
     ]);
   });
@@ -121,6 +121,13 @@ describe('RecipeStore', () => {
     expect(() => toStoredRecipe(draft, { url: recipe.url })).toThrow('reusable find target');
     expect(() => toStoredRecipe(draft, { ...options, url: 'https://other.test' })).toThrow('share the recipe URL origin');
     expect(() => toStoredRecipe({ ...draft, sha256: '0'.repeat(64) }, options)).toThrow('invalid recorded recipe draft');
+  });
+
+  it('takes a parameter named with accents, as the columns of a Spanish table are', async () => {
+    const accented = { ...recipe, id: 'accents', params: { 'Número': { type: 'string' as const } },
+      steps: [{ do: 'click', find: { role: 'button', name: '{{Número}}', exact: true } }] };
+    await store.save(accented as never);
+    expect(store.materialize(await store.load('accents'), { 'Número': 'F-11' })).toMatchObject({ steps: [{ find: { name: 'F-11' } }] });
   });
 
   it('rejects a step ref and points to find', async () => {

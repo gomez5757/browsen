@@ -1,9 +1,9 @@
 {
   "permissionSite24h": {
-    "message": "Permite pe acest site timp de 24 de ore"
+    "message": "Permite totul pe acest site timp de 24 de ore, inclusiv plăți"
   },
   "permissionSiteAlways": {
-    "message": "Permite întotdeauna pe acest site"
+    "message": "Permite întotdeauna totul pe acest site, inclusiv plăți"
   },
   "permissionSites": {
     "message": "Site-uri autorizate"
@@ -121,6 +121,15 @@
   "permissionAction_check": {
     "message": "modifice o casetă de bifare"
   },
+  "permissionAction_type": {
+    "message": "scrie"
+  },
+  "permissionAction_mouse": {
+    "message": "folosească mouse-ul"
+  },
+  "setShortcut": {
+    "message": "Setează o scurtătură"
+  },
   "permissionAction_press": {
     "message": "apese o tastă"
   },
@@ -129,6 +138,9 @@
   },
   "permissionAction_upload": {
     "message": "încarce un fișier"
+  },
+  "permissionAction_uploads": {
+    "message": "încarce mai multe fișiere"
   },
   "permissionAction_download": {
     "message": "descarce"
@@ -194,7 +206,7 @@
     "message": "După"
   },
   "logUnavailable": {
-    "message": "Jurnalul nu s-a putut deschide."
+    "message": "Jurnalul nu s-a putut deschide. Verifică în meniul Browsen dacă este conectat și actualizează."
   },
   "languageTag": {
     "message": "ro"
@@ -202,14 +214,17 @@
   "cmdPanicStop": {
     "message": "Oprește acum"
   },
+  "statusWaiting": {
+    "message": "Agentul îți așteaptă răspunsul"
+  },
+  "statusOwn": {
+    "message": "Agentul folosește această filă"
+  },
   "statusIdle": {
     "message": "Nicio sesiune în această filă"
   },
   "statusDisconnected": {
     "message": "Browsen este deconectat"
-  },
-  "shortcutUnassigned": {
-    "message": "Nicio comandă rapidă atribuită"
   },
   "statusUnavailable": {
     "message": "Starea nu a putut fi verificată"
@@ -321,15 +336,158 @@
     "message": "să restaureze o sesiune salvată"
   },
   "viewerAccessLabel": {
-    "message": "Live viewer"
+    "message": "Vizualizare live"
   },
   "viewerAccess_off": {
-    "message": "Off"
+    "message": "Oprită"
   },
   "viewerAccess_agent": {
-    "message": "Agent tabs only"
+    "message": "Doar filele agentului"
   },
   "viewerAccess_all": {
-    "message": "All tabs"
+    "message": "Toate filele"
+  },
+  "statusShared": {
+    "message": "Această filă este partajată cu agentul"
+  },
+  "statusActive": {
+    "message": "Conectat · lucrează în fundal"
+  },
+  "shareTab": {
+    "message": "Partajează această filă cu agentul"
+  },
+  "unshareTab": {
+    "message": "Oprește partajarea acestei file"
+  },
+  "permissionNoAskWarning": {
+    "message": "Atenție. Agentul poate acționa fără să te întrebe."
+  },
+  "logFailed": {
+    "message": "Nefinalizat"
+  },
+  "logDenied": {
+    "message": "Permisiune refuzată"
+  },
+  "pairTitle": {
+    "message": "Pair this profile with Browsen"
+  },
+  "pairChallenge": {
+    "message": "Code from browsen setup"
+  },
+  "pairConfirm": {
+    "message": "Confirm and show local code"
+  },
+  "pairInvalid": {
+    "message": "That code is not valid. Copy the whole code shown in the terminal."
+  },
+  "updatePending": {
+    "message": "Browsen a fost actualizat. Reîncarcă-l din pagina de extensii pentru a folosi versiunea nouă."
+  },
+  "logTimeout": {
+    "message": "Timpul a expirat"
+  },
+  "logStopped": {
+    "message": "Oprit"
+  },
+  "logDialog": {
+    "message": "Pagina afișa un dialog"
+  },
+  "logNotFound": {
+    "message": "Elementul nu a fost găsit"
+  },
+  "logRange": {
+    "message": "Se păstrează doar ultimele 90 de zile."
+  },
+  "logMissed": {
+    "message": "Nu s-a efectuat: Browsen nu rula la ora stabilită"
+  },
+  "logDisconnected": {
+    "message": "Browserul nu era conectat"
+  },
+  "logTabCut": {
+    "message": "Controlul filei a fost oprit din browser"
+  },
+  "logNotOwned": {
+    "message": "Fila nu mai aparținea agentului"
+  },
+  "permissionSiteUntil": {
+    "message": "până la $one$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "goToTab": {
+    "message": "Mergi la filă"
+  },
+  "permissionHelpRead": {
+    "message": "Citește filele pe care le partajezi. Nu deschide și nu schimbă nimic."
+  },
+  "permissionHelpAll": {
+    "message": "Întreabă înainte de fiecare modificare pe o pagină."
+  },
+  "permissionHelpSites": {
+    "message": "Pe site-urile permise întreabă doar înainte de ștergeri definitive și schimbări de acces."
+  },
+  "permissionHelp": {
+    "message": "Întreabă înainte de a trimite, plăti, șterge sau publica."
+  },
+  "viewerHelp": {
+    "message": "Îți permite să vezi și să folosești filele agentului din altă aplicație."
+  },
+  "viewerHelpAll": {
+    "message": "Îți permite să vezi și să folosești toate filele tale din altă aplicație, nu doar pe ale agentului."
+  },
+  "pairHelp": {
+    "message": "Lipește codul afișat de browsen setup în terminal. Este nevoie o singură dată."
+  },
+  "disconnectedHelp": {
+    "message": "Deschide aplicația ta de agenți, precum Claude sau Codex, și folosește Browsen de acolo."
+  },
+  "pairNext": {
+    "message": "Revino la terminal și repetă comanda browsen setup, adăugând: --resume --code"
+  },
+  "statusTaken": {
+    "message": "Agentul nu mai folosește această filă. Partajeaz-o pentru a i-o reda."
+  },
+  "logSearch": {
+    "message": "Caută după site sau acțiune"
+  },
+  "logOlder": {
+    "message": "Arată anterioarele"
+  },
+  "logFilterAll": {
+    "message": "Tot"
+  },
+  "logFilterDelicate": {
+    "message": "Delicat"
+  },
+  "logFilterFailed": {
+    "message": "Cu erori"
+  },
+  "logNoMatch": {
+    "message": "Nimic nu corespunde căutării."
+  },
+  "logByYou": {
+    "message": "Ai permis tu"
+  },
+  "logBySite": {
+    "message": "Prin permisiunea site-ului"
+  },
+  "logByLevel": {
+    "message": "Fără întrebare, după nivelul tău"
+  },
+  "logBySchedule": {
+    "message": "Sarcină programată aprobată de tine"
+  },
+  "moreSettings": {
+    "message": "Mai multe setări"
+  },
+  "copy": {
+    "message": "Copiază"
+  },
+  "copied": {
+    "message": "Copiat."
   }
 }

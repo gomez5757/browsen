@@ -1,7 +1,9 @@
 import { constants, realpath as portableRealpath } from 'node:fs';
 import type { BigIntStats } from 'node:fs';
-import { lstat, open, realpath } from 'node:fs/promises';
-import { basename, join, parse, relative, resolve, sep } from 'node:path';
+import { lstat, open, realpath, rename, unlink } from 'node:fs/promises';
+import { basename, dirname, join, parse, relative, resolve, sep } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
 const resolvePortablePath = promisify(portableRealpath);
@@ -24,7 +26,78 @@ function sameFile(a: BigIntStats, b: BigIntStats): boolean {
   return a.dev === b.dev && a.ino === b.ino;
 }
 
-async function inspectPath(path: string): Promise<BigIntStats[]> {
+function checkPath(path: string) {
+  const parts = path.slice(parse(path).root.length).split(sep);
+  if (parts.some(part => /^(?:\.ssh|\.aws|\.gnupg|\.azure|\.kube|\.docker|\.pki|\.config\/gcloud|\.git|\.password-store|\.mozilla|keychains|\.netrc|\.npmrc|\.env(?:\..*)?)$/i.test(part)) ||
+      /^\/(?:etc|proc|sys|dev|boot|root|private\/etc)(?:\/|$)/.test(path) ||
+      /(?:^|\/)(?:\.config\/(?:gcloud|google-chrome|chromium)|library\/application support\/google\/chrome|appdata\/local\/(?:google\/chrome|microsoft\/edge)\/user data)(?:\/|$)/i.test(path.replaceAll('\\', '/')) ||
+      (process.platform === 'win32' && (!/^[a-z]:\\/i.test(path) || /^[a-z]:\\(?:windows|programdata)(?:\\|$)/i.test(path) ||
+        parts.some(part => /[:. ]$|:|^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *(?:\.|$)/i.test(part))))) {
+    throw new VerifiedFileError('INVALID_PATH');
+  }
+}
+
+const script = `
+$ErrorActionPreference = 'Stop'
+$sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+$type = [System.Security.Principal.SecurityIdentifier]
+$files = $env:BR_FILE.Split([char]124)
+for ($i = 0; $i -lt $files.Count; $i++) { try {
+$file = $files[$i]
+if ($file -notmatch '^[A-Za-z]:' -or -not [IO.File]::Exists($file)) { throw 'file' }
+foreach ($p in @($file, [IO.Path]::GetDirectoryName($file))) {
+  if ($p -eq $file) { $acl = [IO.File]::GetAccessControl($p) }
+  else { $acl = [IO.Directory]::GetAccessControl($p) }
+  if ($acl.GetOwner($type).Value -notin @($sid.Value, 'S-1-5-32-544')) { throw 'owner' }
+  foreach ($ace in $acl.GetAccessRules($true,$true,$type)) {
+    if ($ace.AccessControlType -eq 'Allow' -and $ace.IdentityReference.Value -in @('S-1-1-0','S-1-5-11','S-1-5-32-545','S-1-5-32-546') -and ($ace.FileSystemRights -band 0xD0156)) { throw 'write' }
+  }
+  if ($env:BR_PRIVATE -eq '1' -and $p -eq $file) {
+    $acl.SetAccessRuleProtection($true,$false)
+    $acl.SetAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','Allow'))
+    [IO.File]::SetAccessControl($p, $acl)
+  }
+}
+[Console]::Out.WriteLine("ok $i") } catch { } }
+`;
+const runAccessCheck = promisify(execFile);
+
+/** Which of these files are safe. One PowerShell checks them all, without blocking the daemon. */
+async function accessResults(paths: string[], privateFile: boolean): Promise<Set<number>> {
+  try {
+    const { stdout } = await runAccessCheck(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe'),
+      ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
+      { windowsHide: true, timeout: 15000,
+        env: { ...process.env, BR_FILE: paths.join('|'), BR_PRIVATE: privateFile ? '1' : '0' } });
+    return new Set([...stdout.matchAll(/^ok (\d+)\r?$/gm)].map(match => Number(match[1])));
+  } catch { return new Set(); }
+}
+
+const queued: { path: string; done: (ok: boolean) => void }[] = [];
+let checking = false;
+async function checkQueued() {
+  if (checking) return;
+  checking = true;
+  while (queued.length) {
+    const batch = queued.splice(0, 50);
+    const safe = await accessResults(batch.map(item => item.path), false);
+    batch.forEach((item, index) => item.done(safe.has(index)));
+  }
+  checking = false;
+}
+
+async function checkWindowsAccess(path: string, privateFile = false): Promise<void> {
+  if (process.platform !== 'win32') return;
+  // Reads that arrive while a check runs, such as listing recipes, share the next one.
+  const ok = privateFile ? (await accessResults([path], true)).has(0) : await new Promise<boolean>(done => {
+    queued.push({ path, done });
+    void checkQueued();
+  });
+  if (!ok) throw new VerifiedFileError('INVALID_PATH');
+}
+
+async function inspectPath(path: string, directory = false): Promise<BigIntStats[]> {
+  checkPath(path);
   const root = parse(path).root;
   const entries = [root];
   for (const segment of path.slice(root.length).split(sep)) {
@@ -33,7 +106,12 @@ async function inspectPath(path: string): Promise<BigIntStats[]> {
   const stats: BigIntStats[] = [];
   for (const [index, entry] of entries.entries()) {
     const info = await lstat(entry, { bigint: true });
-    const leaf = index === entries.length - 1;
+    const leaf = !directory && index === entries.length - 1;
+    const uid = process.getuid?.();
+    if (uid !== undefined && ((info.uid !== BigInt(uid) && (leaf || info.uid !== 0n)) ||
+        ((info.mode & 0o022n) && (leaf || !(info.mode & 0o1000n) || info.uid !== 0n)))) {
+      throw new VerifiedFileError('INVALID_PATH');
+    }
     if (info.isSymbolicLink() || (leaf ? !info.isFile() : !info.isDirectory()) ||
         relative(entry, await resolveVerifiedPath(entry)) !== '') {
       throw new VerifiedFileError('INVALID_PATH');
@@ -61,12 +139,14 @@ async function openVerifiedFile(requested: string) {
   const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const info = await handle.stat({ bigint: true });
+    if (info.nlink !== 1n) throw new VerifiedFileError('INVALID_PATH');
+    await checkWindowsAccess(path);
     const after = await inspectPath(path);
     if (!info.isFile() || info.nlink !== 1n || !sameFile(info, before.at(-1)!) ||
         info.dev !== before.at(-2)!.dev || !before.every((entry, index) => sameFile(entry, after[index]!))) {
       throw new VerifiedFileError('INVALID_PATH');
     }
-    return { handle, info };
+    return { handle, info, before, path };
   } catch (error) {
     await handle.close();
     throw error;
@@ -79,7 +159,8 @@ export async function verifyRegularFile(path: string): Promise<void> {
 }
 
 export async function readVerifiedFile(path: string, maxBytes: number): Promise<Buffer> {
-  const { handle, info } = await openVerifiedFile(resolve(path));
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw new RangeError('Invalid size limit');
+  const { handle, info, before, path: canonical } = await openVerifiedFile(resolve(path));
   try {
     if (info.size > BigInt(maxBytes)) throw new VerifiedFileError('TOO_LARGE');
     const data = Buffer.alloc(Number(info.size));
@@ -90,6 +171,8 @@ export async function readVerifiedFile(path: string, maxBytes: number): Promise<
       offset += bytesRead;
     }
     const final = await handle.stat({ bigint: true });
+    const after = await inspectPath(canonical);
+    if (final.nlink !== 1n || !before.every((s, i) => sameFile(s, after[i]!))) throw new VerifiedFileError('INVALID_PATH');
     if (final.size > BigInt(maxBytes)) throw new VerifiedFileError('TOO_LARGE');
     if (final.size !== info.size || final.mtimeNs !== info.mtimeNs || final.ctimeNs !== info.ctimeNs) {
       throw new VerifiedFileError('FILE_UNAVAILABLE');
@@ -97,5 +180,55 @@ export async function readVerifiedFile(path: string, maxBytes: number): Promise<
     return data;
   } finally {
     await handle.close();
+  }
+}
+
+export async function writeVerifiedFile(path: string, data: Buffer, maxBytes: number): Promise<void> {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw new RangeError('Invalid size limit');
+  if (data.length > maxBytes) throw new VerifiedFileError('TOO_LARGE');
+  const parent = await expandShortNames(dirname(resolve(path)));
+  const target = join(parent, basename(resolve(path)));
+  checkPath(target);
+  const ancestors = await inspectPath(parent, true);
+  async function stable() {
+    const current = await inspectPath(parent, true);
+    if (!ancestors.every((s, i) => sameFile(s, current[i]!))) throw new VerifiedFileError('INVALID_PATH');
+  }
+  const existing = await lstat(target, { bigint: true }).catch((e: NodeJS.ErrnoException) => {
+    if (e.code !== 'ENOENT') throw e;
+    return undefined;
+  });
+  if (existing) await verifyRegularFile(target);
+  await stable();
+  const tmp = join(parent, '.' + randomUUID() + '.tmp');
+  const handle = await open(tmp, 'wx', 0o600);
+  let published = false;
+  const created = await handle.stat({ bigint: true });
+  async function verifyTemp() {
+    await stable();
+    const current = await lstat(tmp, { bigint: true });
+    if (!sameFile(created, current) || !current.isFile() || current.nlink !== 1n) throw new VerifiedFileError('INVALID_PATH');
+  }
+  try {
+    await verifyTemp();
+    await checkWindowsAccess(tmp, true);
+    await verifyTemp();
+    await handle.writeFile(data);
+    await handle.sync();
+    const current = await lstat(target, { bigint: true }).catch((e: NodeJS.ErrnoException) => {
+      if (e.code !== 'ENOENT') throw e;
+      return undefined;
+    });
+    if (current ? !existing || !sameFile(current, existing) || current.nlink !== 1n : existing) {
+      throw new VerifiedFileError('INVALID_PATH');
+    }
+    await verifyTemp();
+    await rename(tmp, target);
+    published = true;
+    await stable();
+    if (!sameFile(created, await lstat(target, { bigint: true }))) throw new VerifiedFileError('INVALID_PATH');
+  } finally {
+    await handle.close();
+    if (!published) await verifyTemp().then(() => unlink(tmp)).catch(() => {});
   }
 }

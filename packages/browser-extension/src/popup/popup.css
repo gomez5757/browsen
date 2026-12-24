@@ -1,7 +1,7 @@
 /* Same look as the DIANA+ popup: warm paper, white cards, thin lines, orange accent. */
 :root {
   color-scheme: light;
-  font: 14px/1.45 Inter, "Segoe UI", system-ui, sans-serif;
+  font: .875rem/1.45 Inter, "Segoe UI", system-ui, sans-serif;
   --page: #fbfbf9;
   --card: #ffffff;
   --soft: #f7f7f8;
@@ -21,8 +21,9 @@
 
 body {
   margin: 0;
-  /* A fixed width: the popup sizes itself to its content, so 100vw would shrink it. */
-  width: 340px;
+  inline-size: 26rem;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
   background: var(--page);
   color: var(--text);
   -webkit-font-smoothing: antialiased;
@@ -30,18 +31,19 @@ body {
 
 main {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   padding: 16px 14px 14px;
 }
 
-h1 { margin: 0; font: 700 19px/1 Bahnschrift, "Segoe UI", sans-serif; letter-spacing: 0; }
-h2 { margin: 0; font-size: 13px; font-weight: 650; }
+h1 { margin: 0; font: 700 1.1875rem/1 Bahnschrift, "Segoe UI", sans-serif; letter-spacing: 0; }
+h2 { margin: 0; font-size: .8125rem; font-weight: 650; }
 p { margin: 0; }
 a { color: var(--accent-dark); }
 
 button {
   font: inherit;
-  font-size: 13px;
+  font-size: .8125rem;
   font-weight: 600;
   min-inline-size: 0;
   max-inline-size: 100%;
@@ -56,6 +58,7 @@ button {
 }
 button:hover:not(:disabled) { background: var(--soft); border-color: #c6c9ce; }
 button:disabled { color: var(--muted); cursor: default; }
+.link, .link:hover:not(:disabled) { min-block-size: 0; padding: 0; border: 0; background: none; color: inherit; text-decoration: underline; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 .panic {
@@ -67,8 +70,11 @@ button:disabled { color: var(--muted); cursor: default; }
   font-weight: 700;
 }
 .panic:hover:not(:disabled) { background: #a42c25; border-color: #a42c25; }
+/* With no agent at work it stays at hand without shouting. */
+.panic.quiet { background: var(--card); border-color: var(--line); color: var(--panic); }
+.panic.quiet:hover:not(:disabled) { background: var(--soft); border-color: #c6c9ce; }
 
-#status { display: flex; align-items: center; color: var(--muted); font-size: 13px; }
+#status { display: flex; align-items: center; color: var(--muted); font-size: .8125rem; }
 #status::before {
   content: '';
   flex: 0 0 auto;
@@ -77,14 +83,41 @@ button:disabled { color: var(--muted); cursor: default; }
   margin-inline-end: 8px;
   border-radius: 50%;
 }
+#status[data-state="active"]::before { background: var(--active); }
 #status[data-state="panicked"]::before,
 #status[data-state="error"]::before { background: var(--error); }
 #status[data-state="idle"]::before,
 #status[data-state="disconnected"]::before { background: #a9adb4; }
 
-#activity { margin-block-start: -6px; color: var(--active); font-size: 12px; font-weight: 600; }
+/* Explains the row right above it. */
+.help { margin-block-start: -4px; padding-inline: 14px; color: var(--muted); font-size: .75rem; }
+.help[hidden], .panic[hidden] { display: none; }
+details { display: grid; gap: 8px; }
+details > :not(summary) { margin-block-start: 8px; }
+details output { display: block; font-size: .75rem; }
+#activity { margin-block-start: -6px; color: var(--active); font-size: .75rem; font-weight: 600; }
+#share-tab { inline-size: 100%; }
+#share-tab[hidden] { display: none; }
+#share-tab.shared { background: #edf7f1; border-color: #9dd4b5; color: var(--active); }
+#share-tab.shared:hover:not(:disabled) { background: #e0f2e7; border-color: var(--active); }
 
-#permissions {
+/* What is set up once stays out of the daily way. */
+#settings { display: block; padding: 0 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow); }
+#settings summary { padding-block: 10px; font-size: .8125rem; font-weight: 650; cursor: pointer; }
+#settings > :not(summary) { margin-block-start: 0; }
+#settings #viewer-access, #settings #profile { padding: 8px 0; border: 0; border-block-start: 1px solid var(--line); border-radius: 0; box-shadow: none; }
+#settings .help { margin-block: 0 10px; padding: 0; }
+#settings details { padding-block-end: 12px; }
+#settings details summary { padding-block: 10px 0; border-block-start: 1px solid var(--line); font-weight: 600; }
+#settings details p { margin-block: 8px; font-size: .75rem; color: var(--muted); }
+#settings details input { inline-size: 100%; min-block-size: 32px; padding-inline: 8px; border: 1px solid #85898f; border-radius: 6px; background: var(--soft); color: var(--text); font: 500 .75rem/1.4 ui-monospace, Consolas, monospace; }
+#settings details button { margin-block-start: 8px; }
+#settings code { display: block; padding: 8px; border-radius: 6px; background: var(--soft); font-size: .75rem; user-select: all; }
+#settings code:empty { display: none; }
+
+#permissions,
+#viewer-access,
+#profile {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -94,22 +127,49 @@ button:disabled { color: var(--muted); cursor: default; }
   border-radius: var(--radius);
   background: var(--card);
   box-shadow: var(--shadow);
-  font-size: 13px;
+  font-size: .8125rem;
   font-weight: 650;
 }
-#permissions[hidden] { display: none; }
+/* A long option moves below its label instead of being cut. */
+#permissions, #viewer-access { flex-wrap: wrap; }
+#permissions select, #viewer-access select { flex-shrink: 0; }
+#permissions[hidden],
+#viewer-access[hidden],
+#profile[hidden] { display: none; }
+#permission-warning {
+  padding: 8px 12px;
+  border: 1px solid #f4c7a3;
+  border-radius: var(--radius);
+  background: #fff4ec;
+  color: #a64000;
+  font-size: .75rem;
+}
+#permission-warning[hidden] { display: none; }
+#profile-name {
+  font: inherit;
+  font-size: .8125rem;
+  font-weight: 500;
+  min-block-size: 30px;
+  inline-size: 56%;
+  padding-inline: 8px;
+  border: 1px solid #85898f;
+  border-radius: 6px;
+  background: var(--soft);
+  color: var(--text);
+}
 #site-permissions-list, #approvals-list { list-style: none; padding: 0; margin: 0; }
 #site-permissions-list li, #approvals-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-block: 4px; }
 #site-permissions-list span, #approvals-list span { overflow-wrap: anywhere; min-width: 0; }
-#approvals-list li { flex-wrap: wrap; }
+#approvals-list li { flex-wrap: wrap; justify-content: flex-start; }
+#approvals-list span { flex-basis: 100%; font-size: .8125rem; white-space: pre-line; }
 select {
   font: inherit;
-  font-size: 13px;
+  font-size: .8125rem;
   font-weight: 500;
   min-block-size: 30px;
-  max-inline-size: 60%;
+  max-inline-size: 70%;
   padding-inline: 8px;
-  border: 1px solid var(--line);
+  border: 1px solid #85898f;
   border-radius: 6px;
   background: var(--soft);
   color: var(--text);
@@ -125,7 +185,7 @@ section {
   background: var(--card);
   box-shadow: var(--shadow);
 }
-section[hidden] { display: none; }
+section[hidden], #shortcuts[hidden] { display: none !important; }
 
 #spaces-list {
   display: grid;
@@ -141,23 +201,23 @@ section[hidden] { display: none; }
   gap: 10px;
   padding-block: 6px;
 }
-.space-name { flex: 1 1 auto; min-inline-size: 0; overflow-wrap: anywhere; font-size: 13px; font-weight: 600; }
+.space-name { flex: 1 1 auto; min-inline-size: 0; overflow-wrap: anywhere; font-size: .8125rem; font-weight: 600; }
 .space-count {
   padding: 1px 7px;
   border-radius: 10px;
   background: var(--soft);
   color: var(--muted);
-  font-size: 12px;
+  font-size: .75rem;
   font-variant-numeric: tabular-nums;
 }
-.space-row button { min-block-size: 28px; font-size: 12px; }
+.space-row button { min-block-size: 28px; font-size: .75rem; }
 
-#open-log { justify-self: start; }
+#open-log { inline-size: 100%; }
 
 dl { display: grid; grid-template-columns: 1fr auto; column-gap: 12px; row-gap: 6px; margin: 0; }
 dt { color: var(--muted); }
 dd { margin: 0; text-align: end; unicode-bidi: isolate; }
-#shortcuts { padding-block-start: 10px; border-block-start: 1px solid var(--line); font-size: 12px; }
+#shortcuts { padding-block-start: 10px; border-block-start: 1px solid var(--line); font-size: .75rem; }
 #shortcuts dd { color: var(--muted); }
 kbd {
   padding: 1px 5px;
@@ -166,15 +226,27 @@ kbd {
   background: var(--card);
   color: var(--text);
   font-family: inherit;
-  font-size: 11px;
+  font-size: .6875rem;
   font-weight: 600;
   unicode-bidi: isolate;
 }
 
 /* Kept in the page while empty so screen readers announce the text when it appears. */
-#feedback:empty { display: none; }
-#feedback { color: var(--muted); font-size: 12px; }
+#feedback:empty { margin-block-start: -10px; }
+.visually-hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+#feedback { color: var(--muted); font-size: .75rem; }
 #resume { inline-size: 100%; }
+
+.selection { display: none; }
+input, select, button { box-sizing: border-box; min-inline-size: 0; max-inline-size: 100%; }
+button { overflow-wrap: anywhere; }
+@media (max-width: 20rem) {
+  main, section, #permissions, #viewer-access, #profile { padding-inline: 8px; }
+  #permissions:not([hidden]), #viewer-access:not([hidden]), #profile:not([hidden]), #shortcuts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .space-row, #site-permissions-list li { flex-wrap: wrap; }
+  select, input, #profile-name { inline-size: 100%; }
+  .selection { display: block; font-weight: 400; }
+}
 
 dialog {
   box-sizing: border-box;
@@ -188,13 +260,13 @@ dialog {
   box-shadow: 0 24px 70px rgb(32 33 36 / 18%);
   overflow-wrap: anywhere;
 }
-dialog h2 { margin-block-end: 10px; font-size: 15px; }
+dialog h2 { margin-block-end: 10px; font-size: .9375rem; }
 dialog::backdrop { background: rgb(24 25 28 / 40%); }
 .buttons { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; margin-block: 14px 8px; }
 #confirm-close-space { background: var(--accent-dark); border-color: var(--accent-dark); color: #fff; }
 #confirm-close-space:hover { background: #a64000; border-color: #a64000; }
 dialog [role="alert"]:empty { display: none; }
-dialog [role="alert"] { color: var(--error); font-size: 12px; }
+dialog [role="alert"] { color: var(--error); font-size: .75rem; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

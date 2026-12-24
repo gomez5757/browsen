@@ -7,7 +7,7 @@ import { basename, dirname, join } from 'node:path';
 import ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HandshakeRequestSchema, negotiateCapabilities } from '@browsen/core-protocol';
-import { diagnoseInstallation, HOST_NAME, installNativeHost, uninstallNativeHost } from '../src/installer.js';
+import { diagnoseInstallation, HOST_NAME, installNativeHost, sameManifest, uninstallNativeHost } from '../src/installer.js';
 import { readFrames, writeFrame } from '../src/native-stdio.js';
 import { startBridge } from '../src/transport.js';
 import { windowsHelperPath } from '../src/windows.js';
@@ -179,6 +179,22 @@ describe('native host installer', () => {
     expect((await diagnoseInstallation(ids, { root })).every(item => !item.manifestExists && !item.binaryExists)).toBe(true);
   }, 45000);
 
+  it.skipIf(process.platform !== 'win32')('keeps the browsers it had when another one is added', async () => {
+    await installNativeHost({ chrome: 'a'.repeat(32) }, { root });
+    const added = await installNativeHost({ brave: 'b'.repeat(32) }, { root });
+    expect(added.map(item => item.browser)).toEqual(['brave']);
+    const both = await diagnoseInstallation({ chrome: 'a'.repeat(32), brave: 'b'.repeat(32) }, { root });
+    expect(both).toMatchObject([{ manifestExists: true, allowedIdsValid: true }, { manifestExists: true, allowedIdsValid: true }]);
+  }, 45_000);
+
+  // Found by the tester on 2026-12-24: every install left 9 MB behind.
+  it('keeps the active release and the one before, and drops the older ones', async () => {
+    const releases = async () => (await readdir(join(root, 'native-host'))).filter(name => /release-/.test(name));
+    for (const id of ['a', 'b', 'c', 'd']) await installNativeHost({ chrome: id.repeat(32) }, { root });
+    expect(await releases()).toHaveLength(2);
+    expect(await diagnoseInstallation({ chrome: 'd'.repeat(32) }, { root })).toMatchObject([{ manifestExists: true, allowedIdsValid: true }]);
+  }, 60_000);
+
   it.skipIf(process.platform !== 'win32')('preserves the prior manifests, IDs and helper if activation fails', async () => {
     const previous = await installNativeHost(ids, { root });
     const installDir = join(root, 'native-host');
@@ -214,4 +230,12 @@ describe('native host installer', () => {
     }
     await uninstallNativeHost({ root });
   }, 45000);
+});
+
+it('recognizes its own manifest whatever the spacing, and no other', () => {
+  const expected = { name: HOST_NAME, path: 'C:\\a.exe' };
+  expect(sameManifest(JSON.stringify(expected), expected)).toBe(true);
+  expect(sameManifest(JSON.stringify(expected, null, 2) + '\n', expected)).toBe(true);
+  expect(sameManifest(JSON.stringify({ ...expected, path: 'C:\\b.exe' }), expected)).toBe(false);
+  expect(sameManifest('{', expected)).toBe(false);
 });

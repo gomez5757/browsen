@@ -1,6 +1,8 @@
 import { all, dataEval, errStr, isolatedWorld, listTabFrames, pageCall, parseUrl, type TabSession } from './cdp-session.js';
 import { pageScript } from './page-scripts.js';
 
+export const performanceFields = 'vitals:b,metrics:b,traceMs:n,listenMs:n,heap:b,cssCoverage:b';
+
 function clean(raw: string): string {
   const u = parseUrl(raw);
   return !u ? '' : u.origin === 'null' ? u.protocol : u.protocol === 'blob:' ? 'blob:' + u.origin : u.origin + u.pathname.replace(/;[^/]*/g, '');

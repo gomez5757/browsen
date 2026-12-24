@@ -1,10 +1,12 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { extractTableToCsv } from './virtual-table.js';
-import { isSensitive, scrubCollectionText } from './scrub.js';
+import { secretColumns } from '../pii/patterns.js';
+import { hideLabelled, isSensitive, scrubCollectionText } from './scrub.js';
 import type { ExtractedRow } from './extract.js';
+import { checkField } from './field-values.js';
 
 type Row = ExtractedRow['values'];
 const collectionTtl = 2 * 60 * 60_000;
@@ -60,6 +62,7 @@ interface TableQuery {
   snapshotId: string;
   matched: number;
   rows: Row[];
+  totals?: Record<string, string>;
   cursor?: string;
 }
 
@@ -77,6 +80,8 @@ interface Reconciliation {
   missingInLeft: string[];
   differences: { key: string; field: string; left: string; right: string }[];
   duplicateKeys: string[];
+  /** Differences that are the same amount with the other sign, such as a charge in the bank against its invoice. */
+  oppositeSign?: number;
   truncated: boolean;
 }
 
@@ -84,7 +89,7 @@ interface Snapshot {
   description: TableDescription;
   rows: Row[];
   expiresAt: number;
-  collection?: { keys: Set<string>; raw: ExtractedRow[]; bytes: number };
+  collection?: { keys: Set<string>; raw: ExtractedRow[]; bytes: number; unfinished?: Set<string>; lost?: boolean };
 }
 
 interface Cursor {
@@ -94,6 +99,7 @@ interface Cursor {
   columns?: string[] | undefined;
 }
 
+export const collectionByteLimit = 32_000_000;
 const maxCursors = 100;
 const maxCursorRows = 10_000;
 
@@ -112,17 +118,85 @@ function columnNames(headers: string[]): string[] {
   });
 }
 
-function parseNumber(raw: string): number | undefined {
-  let value = raw.replace(/[\p{Sc}%]/gu, '').trim();
+// "REF100" is a reference, not a hundred of anything: before a number, only the code of a currency counts.
+const currencies = Intl.supportedValuesOf('currency').join('|');
+const currencyFirst = new RegExp(`^(?:${currencies})\\s*(?=[+-]?\\d)|(?<=\\d)\\s*[A-Z]{3}$`, 'g');
+const unitOf = new RegExp(`[\\p{Sc}%]|^(?:${currencies})(?=\\s*[+-]?\\d)|(?<=\\d\\s*)[A-Z]{3}$`, 'u');
+
+/** What the comma means in a column of amounts. "€1,234" beside "€2,500.50" is a thousand and something (tester, 2026-12-24). */
+type Comma = 'groups' | 'decimal' | 'unknown';
+function commaIn(cells: string[]): Comma {
+  const groups = cells.some(cell => /\d,\d{3}\.\d|(?:,\d{3}){2}|^[^.,]*\d\.\d{1,2}(?!\d)[^.,]*$/.test(cell));
+  const decimal = cells.some(cell => /\d\.\d{3},\d|(?:\.\d{3}){2}|\d,\d{1,2}(?!\d)/.test(cell));
+  if (groups !== decimal) return groups ? 'groups' : 'decimal';
+  const doubtful = cells.filter(cell => /^[^\d]*[1-9]\d{0,2},\d{3}(?!\d)/.test(cell));
+  if (groups || !doubtful.length) return 'unknown';
+  // English writes the sign first. After the number, three decimals in every row is a price per litre.
+  return doubtful.every(cell => /^[+\-\u2212\s]*(?:\p{Sc}|[A-Z]{3})/u.test(cell)) ? 'groups'
+    : doubtful.length === cells.filter(cell => /\d/.test(cell)).length ? 'decimal' : 'unknown';
+}
+
+export function parseNumber(raw: string, comma?: Comma): number | undefined {
+  let value = raw.replace(/\u2212/g, '-').replace(/[\p{Sc}%]/gu, '').trim().replace(currencyFirst, '').trim()
+    .replace(/^([+-])\s+/, '$1');
+  if (/^[+-]?\d{1,3}(?:\s\d{3})+(?:[.,]\d+)?$/.test(value)) value = value.replace(/\s/g, '');
+  if (/^[+-]?[1-9]\d{0,2}(?:(?:,\d{3})+\.\d+|(?:,\d{3}){2,})$/.test(value)) value = value.replace(/,/g, '');
+  // "1,234" is one thousand on an English page and one and a bit on a Spanish one. Only its currency tells.
+  if (/^[+-]?[1-9]\d{0,2},\d{3}$/.test(value)) {
+    const currency = unit(raw);
+    if (comma === 'groups' || /^(?:USD|GBP|JPY)$/.test(currency ?? '')) value = value.replace(',', '');
+    else if (currency !== 'EUR' || comma === 'unknown') return undefined;
+  }
   if (/^[+-]?(?:\d+|\d{1,3}(?:\.\d{3})+),\d+$/.test(value)) {
     value = value.replace(/\./g, '').replace(',', '.');
-  } else if (/^[+-]?\d{1,3}(?:\.\d{3})+$/.test(value)) {
+  } else if (/^[+-]?[1-9]\d{0,2}(?:\.\d{3})+$/.test(value)) {
+    // "$1.234" is a price with three decimals or a thousand and something written the Spanish way.
+    if (/^[^.]*\.[^.]*$/.test(value) && /^(?:USD|GBP)$/.test(unit(raw) ?? '')) return undefined;
     // Spanish tables: "1.234" is one thousand two hundred thirty-four.
     value = value.replace(/\./g, '');
   }
   if (!/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(value)) return undefined;
   const number = Number(value);
   return Number.isFinite(number) ? number : undefined;
+}
+
+/** What every matched row adds up to, for the columns that hold nothing but amounts of one currency. */
+function moneyTotals(rows: Row[], columns: string[]): Record<string, string> | undefined {
+  if (rows.length < 2) return;
+  const totals: Record<string, string> = {};
+  for (const column of columns) {
+    const cells = rows.map(row => String(row[column] ?? '').trim()).filter(cell => cell && !/^[—–-]$/.test(cell));
+    const currency = unit(cells[0] ?? '');
+    // Many banks and invoice lists write the amount without its currency.
+    if (cells.length < 2 || currency === '%' || (!currency && !/^\W*(?:importes?|total(?:es)?|subtotal|precios?|cargos?|abonos?|base imponible|iva|gastos?|amounts?|prices?|charges?)\b/i.test(column))) continue;
+    let sum = 0;
+    const comma = commaIn(cells);
+    if (cells.every(cell => { const value = unit(cell) === currency ? parseNumber(cell, comma) : undefined; sum += value ?? 0; return value !== undefined; })) {
+      totals[column] = `${sum.toFixed(2)} ${currency ?? ''}`.trim();
+    }
+  }
+  return Object.keys(totals).length ? totals : undefined;
+}
+
+/** Dates as pages write them: day first, as in Spain, ISO, or with an English month. Without a time zone they count as UTC, like the limits. */
+export function parseDate(raw: string): number {
+  const [, day, time] = /^(\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\d{1,2} de [a-z]+ de \d{4})(?:[ ,T]+(\d{1,2}:\d{2}(?::\d{2})?))?$/i.exec(raw.trim()) ?? [];
+  const checked = day ? checkField('date', day) : undefined;
+  return checked && 'value' in checked ? Date.parse(`${checked.value}${time ? `T${time.padStart(time.length + (time.indexOf(':') === 1 ? 1 : 0), '0')}Z` : ''}`) : englishOrIso(raw.trim());
+}
+const englishMonth = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+const englishDate = new RegExp(`^(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*,? )?(?:\\d{1,2}[ -])?${englishMonth}\\.?[ -](?:\\d{1,2},? +)?(?:[\\d:]+ (?:[A-Z]{3,4} )?)?\\d{4}\\b`, 'i');
+function englishOrIso(raw: string): number {
+  if (/^\d{4}-\d{2}$/.test(raw)) return Date.parse(raw);
+  const [, year, month, day, hour, rest = '', zone = 'Z'] =
+    /^(\d{4})-(\d{1,2})-(\d{1,2})(?:(?:,? +|T)(\d{1,2})(:\d{2}(?::\d{2}(?:\.\d+)?)?) ?(Z|UTC|GMT|[+-]\d{2}:?\d{2})?)?$/i.exec(raw) ?? [];
+  if (year) {
+    const date = [year, month!.padStart(2, '0'), day!.padStart(2, '0')].join('-');
+    return Date.parse(hour ? `${date}T${hour.padStart(2, '0')}${rest}${/^[A-Z]/i.test(zone) ? 'Z' : zone}` : date);
+  }
+  // The month must be a whole word beside its day or year: "Marta Garcia 2026" is a name.
+  if (!englishDate.test(raw) && !/^\d{4}\/\d{1,2}\/\d{1,2}\b/.test(raw)) return NaN;
+  return Date.parse(/\b(?:UTC|GMT|Z|[ECMP][SD]T)\b|:\d{2}(?:\.\d+)?(?: ?[AP]M)? ?[+-]\d{2}:?\d{2}\b|\dZ$/i.test(raw) ? raw : `${raw} UTC`);
 }
 
 function normalizeText(value: string): string {
@@ -133,8 +207,9 @@ function pageSize(limit: number): number {
   return Number.isNaN(limit) ? 50 : Math.min(500, Math.max(1, Math.trunc(limit)));
 }
 
-function indexRows(rows: Row[], fields: string[]) {
-  const index = new Map<string, { key: string; row: Row; duplicate: boolean }>();
+type RowIndex = Map<string, { key: string; row: Row; duplicate: boolean }>;
+function indexRows(rows: Row[], fields: string[]): RowIndex {
+  const index: RowIndex = new Map();
   for (const row of rows) {
     const parts = fields.map(field => String(row[field] ?? '').trim());
     const key = parts.join(' | ');
@@ -146,11 +221,53 @@ function indexRows(rows: Row[], fields: string[]) {
   return index;
 }
 
-function equalValues(left: string, right: string): boolean {
-  const leftNumber = parseNumber(left);
-  const rightNumber = parseNumber(right);
+/** Rows whose text holds a key of the other table, such as "Recibo F-2026-106 Luz". A row with two keys, or a key in two rows, counts as repeated. */
+function indexInside(rows: Row[], field: string, keys: RowIndex): RowIndex {
+  const index: RowIndex = new Map();
+  // Only the keys whose last word is in the text are looked at: comparing every key with every row froze the daemon on long tables.
+  const words = (text: string) => text.match(/[\p{L}\p{N}]+/gu) ?? [];
+  const known = new Map<string, { normalized: string; key: string; text: string }[]>();
+  for (const [normalized, { key }] of keys) {
+    const text = key.toLowerCase(), last = words(text).at(-1);
+    if (last) known.set(last, [...known.get(last) ?? [], { normalized, key, text }]);
+  }
+  // "F-1" is not in "F-10" nor in "F-1-2".
+  const holds = (text: string, key: string) => {
+    for (let at = text.indexOf(key); at >= 0; at = text.indexOf(key, at + 1)) {
+      if (!/[\p{L}\p{N}][-/.]?$/u.test(text.slice(Math.max(0, at - 4), at)) && !/^[-/.]?[\p{L}\p{N}]/u.test(text.slice(at + key.length, at + key.length + 4))) return true;
+    }
+    return false;
+  };
+  for (const row of rows) {
+    const cell = String(row[field] ?? '').trim(), text = cell.toLowerCase();
+    const found = [...new Set(words(text))].flatMap(word => known.get(word) ?? []).filter(({ text: key }) => holds(text, key));
+    for (const { normalized, key } of found.length ? found : [{ normalized: JSON.stringify([text]), key: cell }]) {
+      const entry = index.get(normalized);
+      if (entry) entry.duplicate = true;
+      else index.set(normalized, { key, row, duplicate: found.length > 1 });
+    }
+  }
+  return index;
+}
+
+const signs: Record<string, string> = { '€': 'EUR', $: 'USD', '£': 'GBP', '¥': 'JPY' };
+function unit(raw: string): string | undefined {
+  const found = unitOf.exec(raw.trim())?.[0];
+  return found && (signs[found] ?? found);
+}
+
+const asNumber = (cell: unknown, text: string) => typeof cell === 'number' ? cell : parseNumber(text);
+
+function equalValues(leftCell: unknown, rightCell: unknown): boolean {
+  const left = String(leftCell ?? ''), right = String(rightCell ?? '');
+  const leftUnit = unit(left), rightUnit = unit(right);
+  if (leftUnit && rightUnit && leftUnit !== rightUnit) return false;
+  const leftNumber = asNumber(leftCell, left);
+  const rightNumber = asNumber(rightCell, right);
+  // Account and tracking numbers do not fit in a number: equal once rounded is not equal.
+  const digits = (text: string) => text.replace(/\D/g, '');
   return leftNumber !== undefined && rightNumber !== undefined
-    ? leftNumber === rightNumber
+    ? leftNumber === rightNumber && (Math.abs(leftNumber) <= Number.MAX_SAFE_INTEGER || digits(left) === digits(right))
     : left.trim() === right.trim();
 }
 
@@ -173,7 +290,8 @@ export class TableStore {
     const { headers, rows, tabId, origin, frameUrl, caption, truncated, virtualized, totalRows } = table;
     const columns = columnNames(headers);
     const snapshotId = `t_${BigInt(`0x${randomBytes(16).toString('hex')}`).toString(36)}`;
-    const records = rows.map(row => Object.fromEntries(columns.map((column, index) => [column, row[index] ?? ''])));
+    const secret = new Set(secretColumns(headers));
+    const records = rows.map(hideLabelled).map(row => Object.fromEntries(columns.map((column, index) => [column, row[index] && secret.has(index) ? '[REDACTED]' : row[index] ?? ''])));
     const summary: TableSummary = {
       snapshotId, columns, rowCount: records.length,
       ...(truncated === undefined ? {} : { truncated }),
@@ -202,6 +320,15 @@ export class TableStore {
     return snapshotId;
   }
 
+  /** A collection still running, stopped or failed may lack rows the list has. */
+  setUnfinished(id: string, unfinished: boolean, list = ''): void {
+    const collection = this.snapshots.get(id)?.collection;
+    // A row too long to keep is still missing after collecting again into the same table.
+    // Each list collected into the same table has to end by itself: another one that ends says nothing of the first.
+    if (collection && unfinished) (collection.unfinished ??= new Set()).add(list);
+    else collection?.unfinished?.delete(list);
+  }
+
   collectionOrigin(id: string): string {
     const snapshot = this.getSnapshot(id);
     if (!snapshot.collection) throw new Error('COLLECT_UNKNOWN');
@@ -223,10 +350,10 @@ export class TableStore {
     return this.getSnapshot(id).collection?.raw[row - 1];
   }
 
-  selectCollection(id: string, filter: TableFilter) {
+  selectCollection(id: string, filter: TableFilter, skipped?: { unparsed: number }) {
     const snapshot = this.getSnapshot(id);
     if (!snapshot.collection) throw new Error('COLLECT_UNKNOWN');
-    return this.matching(snapshot, filter);
+    return this.matching(snapshot, filter, skipped);
   }
 
   putRecipeReport(snapshotId: string, origin: string, rows: Row[]) {
@@ -241,31 +368,41 @@ export class TableStore {
     return columns;
   }
 
-  append(id: string, incoming: ExtractedRow[], count = collectionRowLimit): { added: number; limited: boolean } {
+  append(id: string, incoming: ExtractedRow[], count = collectionRowLimit): { added: number; limited: boolean; tooLong: number } {
     const snapshot = this.getSnapshot(id);
     const collection = snapshot.collection;
     if (!collection) throw new Error('COLLECT_UNKNOWN');
     let added = 0;
-    let limited = false;
+    let limited = false, tooLong = 0;
     for (const row of incoming) {
-      if (collection.keys.has(row.key)) continue;
+      if (collection.keys.has(row.key)) {
+        if (!row.weak) continue;
+        const values = JSON.stringify(row.values);
+        if (collection.raw.some(old => old.key === row.key && JSON.stringify(old.values) === values)) continue;
+        row.key += `#${createHash('sha256').update(values).digest('hex').slice(0, 16)}`;
+        if (collection.keys.has(row.key)) continue;
+      }
       if (snapshot.rows.length >= collectionRowLimit) { limited = true; break; }
       if (snapshot.rows.length >= count) break;
       const bytes = Buffer.byteLength(JSON.stringify(row));
-      if (bytes > 8192) { limited = true; continue; }
+      if (bytes > 8192) { collection.keys.add(row.key); collection.lost = true; tooLong++; continue; }
       const { key } = row;
+      // Found by the tester on 2026-12-24: the "Id" column of a table on the page vanished without a word. The user sees that one.
+      const hiddenId = (name: string) => idField.test(name) && (!row.onScreen || name === '_row');
       // Keys hide ids (numbers, paths). A DOM row without an id uses its own text as key: that is content, not an id.
       // A key without digits is a public slug (crates.io "serde"), and a key that is the whole value of a shown field
       // (crates.io name "base64") is already visible: hiding it inside the other fields only broke their links.
-      const shown = Object.entries(row.values).some(([name, value]) => scrubCollectionText(String(value)) === key && !isSensitive(name) && !idField.test(name));
-      const redactKey = (text: string) => key && /\d/.test(key) && !shown && !/\s/.test(key) && key !== text ? text.replaceAll(key, (match, offset: number) => {
-        const neighbours = (text[offset - 1] ?? '') + (text[offset + key.length] ?? '');
-        return key.length < 8 && /[\p{L}\p{N}]/u.test(neighbours) ? match : '[REDACTED]';
+      const shown = Object.entries(row.values).some(([name, value]) => scrubCollectionText(String(value)) === key && !isSensitive(name) && !hiddenId(name));
+      // Found by the round 4 reviewer on 2026-12-23: a short number such as 12 is also part of prices and dates, and hiding it there broke them.
+      // Found by the tester on 2026-12-24: ids 1, 2, 3 emptied the text of 199 rows out of 200. So short a number identifies nobody.
+      const redactKey = (text: string) => key && /\d/.test(key) && !/^\d{1,4}$/.test(key) && !shown && !/\s/.test(key) && key !== text ? text.replaceAll(key, (match, offset: number) => {
+        const before = text.slice(0, offset), after = text.slice(offset + key.length);
+        return key.length < 8 && (/[\p{L}\p{N}]$|\d[.,:/-]$|\p{Sc}\s?$/u.test(before) || /^(?:[\p{L}\p{N}]|[.,:/-]\d|\s?[\p{Sc}%])/u.test(after)) ? match : '[REDACTED]';
       }) : text;
       const view: Row = { _row: snapshot.rows.length + 1 };
       const columns = [...snapshot.description.columns];
       for (const [name, value] of Object.entries(row.values)) {
-        if (isSensitive(name) || idField.test(name)) continue;
+        if (isSensitive(name) || hiddenId(name)) continue;
         const column = scrubCollectionText(redactKey(name));
         if (column !== name || column === '__proto__' || (!columns.includes(column) && columns.length >= 31)) continue;
         const text = String(value);
@@ -277,7 +414,7 @@ export class TableStore {
         if (!columns.includes(column)) columns.push(column);
       }
       const total = bytes + Buffer.byteLength(JSON.stringify(view));
-      if (collection.bytes + total > 32_000_000) { limited = true; break; }
+      if (collection.bytes + total > collectionByteLimit) { limited = true; break; }
       collection.keys.add(row.key);
       collection.raw.push(row);
       collection.bytes += total;
@@ -286,12 +423,26 @@ export class TableStore {
       added++;
     }
     snapshot.description.rowCount = snapshot.rows.length;
-    return { added, limited };
+    return { added, limited, tooLong };
   }
 
-  private matching(snapshot: Snapshot, filter: TableFilter): Row[] {
+  private matching(snapshot: Snapshot, filter: TableFilter, skipped = { unparsed: 0 }): Row[] {
     const { equals, contains, gt, lt, after, before } = filter;
     const field = filter.field ?? (after !== undefined || before !== undefined ? 'date' : undefined);
+    if (filter.field === undefined && field !== undefined && !snapshot.description.columns.includes(field)) throw new Error('FIELD_REQUIRED');
+    if (field === undefined && [equals, contains, gt, lt].some(limit => limit !== undefined)) throw new Error('FIELD_REQUIRED');
+    // "This author since that day": the limits of value read the field, and the dates read the date column.
+    // It is called "date" in what was read from the screen, and "Fecha" or anything else in a table: the only column that holds dates.
+    const holdsDates = (column: string) => {
+      const cells = snapshot.rows.slice(0, 50).map(row => String(row[column] ?? '').trim()).filter(Boolean);
+      return cells.filter(cell => !Number.isNaN(parseDate(cell))).length > cells.length / 2;
+    };
+    let dated = field;
+    if ((after !== undefined || before !== undefined) && [equals, contains, gt, lt].some(limit => limit !== undefined) && !holdsDates(field!)) {
+      const columns = snapshot.description.columns.filter(holdsDates);
+      if (columns.includes('date')) dated = 'date';
+      else if (columns.length === 1) dated = columns[0];
+    }
     let matches = snapshot.rows;
     if (filter.rows) {
       const selected = new Set(filter.rows);
@@ -300,16 +451,27 @@ export class TableStore {
     if (field !== undefined) {
       this.checkFields(snapshot, [field]);
       const needle = contains === undefined ? undefined : normalizeText(contains);
+      const comma = gt !== undefined || lt !== undefined || typeof equals === 'number' ? commaIn(snapshot.rows.map(row => String(row[field] ?? ''))) : undefined;
       matches = matches.filter(row => {
-        const value = String(row[field] ?? '');
-        if (after !== undefined && !(Date.parse(value) > Date.parse(after))) return false;
-        if (before !== undefined && !(Date.parse(value) < Date.parse(before))) return false;
+        const cell = row[field];
+        const value = String(cell ?? '');
+        if (after !== undefined || before !== undefined) {
+          const when = String(row[dated!] ?? '');
+          const date = parseDate(when);
+          if (Number.isNaN(date) && when.trim()) skipped.unparsed++;
+          // A bound without a time covers that whole day: "from the 1st to the 30th" counts both.
+          const day = (bound: string) => bound.length === 10;
+          if (after !== undefined && !(day(after) ? date >= Date.parse(after) : date > Date.parse(after))) return false;
+          if (before !== undefined && !(date < Date.parse(before) + (day(before) ? 86_400_000 : 0))) return false;
+        }
         if (typeof equals === 'string' && value !== equals) return false;
         if (needle !== undefined && !normalizeText(value).includes(needle)) return false;
         if (typeof equals !== 'number' && gt === undefined && lt === undefined) return true;
-        const number = parseNumber(value);
+        const number = typeof cell === 'number' ? cell : parseNumber(value, comma);
+        // A number this long arrives rounded: a cell that only matches once rounded is a doubt, not an answer.
+        if ((number === undefined && value.trim()) || (number === equals && !equalValues(equals, cell))) skipped.unparsed++;
         return number !== undefined &&
-          (typeof equals !== 'number' || number === equals) &&
+          (typeof equals !== 'number' || equalValues(equals, cell)) &&
           (gt === undefined || number > gt) && (lt === undefined || number < lt);
       });
     }
@@ -322,12 +484,18 @@ export class TableStore {
 
   query(snapshotId: string, filter: TableFilter, limit = 50): TableQuery {
     const snapshot = this.getSnapshot(snapshotId);
-    const matches = this.matching(snapshot, filter);
+    const skipped = { unparsed: 0 };
+    const matches = this.matching(snapshot, filter, skipped);
     if (filter.columns) this.checkFields(snapshot, filter.columns);
     const columns = filter.columns ?? (snapshot.collection ? [...snapshot.description.columns] : undefined);
     const size = pageSize(limit);
     const rows = this.project(matches.slice(0, size), columns);
-    const result = { snapshotId, matched: matches.length, rows };
+    const { equals, field } = filter;
+    const alike = !matches.length && typeof equals === 'string' && field ? snapshot.rows.filter(row => String(row[field] ?? '') !== equals && normalizeText(String(row[field] ?? '')) === normalizeText(equals)).length : 0;
+    const totals = moneyTotals(matches, columns ?? snapshot.description.columns);
+    // Rows whose value is not a number or date the filter understands are left out: say how many.
+    const result = { snapshotId, matched: matches.length, rows, ...(totals && { totals }), ...(skipped.unparsed && { unparsed: skipped.unparsed }),
+      ...(alike && { hint: `equals is exact: ${alike} rows differ only in capitals or accents. Use contains.` }) };
     if (matches.length <= size) return result;
 
     if (matches.length > (snapshot.collection ? collectionRowLimit : maxCursorRows)) throw new RangeError('Cursor row limit exceeded');
@@ -361,31 +529,34 @@ export class TableStore {
       { mode: 'spreadsheet_safe' });
   }
 
-  async export(id: string, format: 'jsonl' | 'csv', filter: TableFilter) {
+  async export(id: string, format: 'jsonl' | 'csv', filter: TableFilter, limit?: number) {
     const snapshot = this.getSnapshot(id);
     const columns = filter.columns ?? snapshot.description.columns;
     this.checkFields(snapshot, columns);
     const rawOrigin = snapshot.description.origin;
     const origin = URL.canParse(rawOrigin) ? new URL(rawOrigin).origin : '';
-    const rows = this.project(this.matching(snapshot, filter), columns);
-    const clean = rows.map(row => Object.fromEntries(Object.entries(row)
-      .map(([key, value]) => [scrubCollectionText(key),
+    const skipped = { unparsed: 0 };
+    const rows = this.project(this.matching(snapshot, filter, skipped).slice(0, limit), columns);
+    // Two hidden names are still two columns.
+    const names = columnNames(columns.map(scrubCollectionText));
+    const clean = rows.map(row => Object.fromEntries(columns.filter(key => Object.hasOwn(row, key)).map(key => [key, row[key]] as const)
+      .map(([key, value]) => [names[columns.indexOf(key)]!,
         isSensitive(key) ? '[REDACTED]' : typeof value === 'string' ? scrubCollectionText(value) : value])));
     const data = format === 'jsonl'
-      ? [JSON.stringify({ _meta: { untrusted: true, origin: scrubCollectionText(origin), columns: columns.map(scrubCollectionText) } }), ...clean.map(row => JSON.stringify(row))].join('\n') + '\n'
-      : extractTableToCsv([columns.map(scrubCollectionText), ...clean.map(row => columns.map(column => String(row[scrubCollectionText(column)] ?? '')))], { mode: 'spreadsheet_safe' });
+      ? [JSON.stringify({ _meta: { untrusted: true, origin: scrubCollectionText(origin), columns: names } }), ...clean.map(row => JSON.stringify(row))].join('\n') + '\n'
+      : extractTableToCsv([names, ...clean.map(row => names.map(name => String(row[name] ?? '')))], { mode: 'spreadsheet_safe' });
     const dir = resolve(process.env.BROWSEN_DATA_DIR || join(homedir(), 'Browsen', 'datos'));
     await mkdir(dir, { recursive: true });
     const host = origin && origin !== 'null' ? scrubCollectionText(new URL(origin).hostname) : 'page';
     const base = `${new Date(this.now()).toISOString().slice(0, 10)}-${host.replace(/[^\w.-]/g, '_')}-${id}`;
     let file = join(dir, `${base}.${format}`);
-    try { await writeFile(file, data, { flag: 'wx' }); }
+    try { await writeFile(file, data, { flag: 'wx', mode: 0o600 }); }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw new Error('EXPORT_FAILED');
       file = join(dir, `${base}-${randomUUID()}.${format}`);
-      await writeFile(file, data, { flag: 'wx' });
+      await writeFile(file, data, { flag: 'wx', mode: 0o600 });
     }
-    return { file, rows: rows.length, bytes: Buffer.byteLength(data) };
+    return { file, rows: rows.length, bytes: Buffer.byteLength(data), ...(skipped.unparsed && { unparsed: skipped.unparsed }) };
   }
 
   reconcile(leftId: string, rightId: string, keyFields: string[], compareFields: string[]): Reconciliation {
@@ -396,12 +567,17 @@ export class TableStore {
     const now = this.now();
     const left = this.getSnapshot(leftId, now);
     const right = this.getSnapshot(rightId, now);
-    const fields = [...keyFields, ...compareFields];
-    this.checkFields(left, fields);
-    this.checkFields(right, fields);
-    const leftIndex = indexRows(left.rows, keyFields);
-    const rightIndex = indexRows(right.rows, keyFields);
-    const partial = ({ description }: Snapshot) => description.truncated === true || description.virtualized === true ||
+    // Found by the tester on 2026-12-24: a bank and an invoice list never name their columns alike. "Número=Concepto" pairs them; "Número~Concepto" looks inside the text.
+    const pair = (field: string, inside = false) => {
+      const [, from = field, sign, to = field] = [left, right].every(({ description }) => description.columns.includes(field)) ? [] : /^(.+?)\s*([=~])\s*(.+)$/.exec(field) ?? [];
+      return sign === '~' && !inside ? { field, from: field, to: field } : { field, from, to, inside: sign === '~' };
+    };
+    const keys = keyFields.map(field => pair(field, keyFields.length === 1)), compared = compareFields.map(field => pair(field));
+    this.checkFields(left, [...keys, ...compared].map(({ from }) => from));
+    this.checkFields(right, [...keys, ...compared].map(({ to }) => to));
+    const leftIndex = indexRows(left.rows, keys.map(({ from }) => from));
+    const rightIndex = keys[0]?.inside ? indexInside(right.rows, keys[0].to, leftIndex) : indexRows(right.rows, keys.map(({ to }) => to));
+    const partial = ({ description, collection }: Snapshot) => !!collection?.unfinished?.size || collection?.lost === true || description.truncated === true || description.virtualized === true ||
       (description.totalRows !== undefined && description.totalRows > description.rowCount);
     const leftPartial = partial(left);
     const rightPartial = partial(right);
@@ -409,6 +585,7 @@ export class TableStore {
       status: 'all_matched', matched: 0, missingInRight: [], missingInLeft: [],
       differences: [], duplicateKeys: [], truncated: false,
     };
+    let hidden = false;
     function report<T>(list: T[], item: T): void {
       result.status = 'differences';
       if (list.length < 200) list.push(item);
@@ -425,12 +602,18 @@ export class TableStore {
       }
       if (leftEntry.duplicate || rightEntry.duplicate) continue;
 
-      let matched = true;
-      for (const field of compareFields) {
-        const leftValue = String(leftEntry.row[field] ?? '');
-        const rightValue = String(rightEntry.row[field] ?? '');
-        if (equalValues(leftValue, rightValue)) continue;
+      // Two hidden values look the same without being the same.
+      const isHidden = (value: string) => value.includes('[REDACTED]');
+      let matched = !isHidden(key);
+      if (!matched) hidden = true;
+      for (const { field, from, to } of compared) {
+        const leftValue = String(leftEntry.row[from] ?? '');
+        const rightValue = String(rightEntry.row[to] ?? '');
+        if (isHidden(leftValue) || isHidden(rightValue)) { hidden = true; matched = false; continue; }
+        if (equalValues(leftEntry.row[from], rightEntry.row[to])) continue;
         matched = false;
+        const [one, other] = [asNumber(leftEntry.row[from], leftValue), asNumber(rightEntry.row[to], rightValue)];
+        if (one && other === -one) result.oppositeSign = (result.oppositeSign ?? 0) + 1;
         report(result.differences, { key, field, left: leftValue, right: rightValue });
       }
       if (matched) result.matched++;
@@ -440,7 +623,7 @@ export class TableStore {
       if (!leftPartial) report(result.missingInLeft, rightEntry.key);
       if (rightEntry.duplicate) report(result.duplicateKeys, rightEntry.key);
     }
-    if (leftPartial || rightPartial) {
+    if (leftPartial || rightPartial || hidden) {
       return { ...result, status: 'incomplete_evidence', incompleteEvidence: true };
     }
     return result;
@@ -460,7 +643,9 @@ export class TableStore {
   }
 
   private checkFields(snapshot: Snapshot, fields: string[]): void {
-    if (fields.some(field => !snapshot.description.columns.includes(field))) throw new Error('FIELD_UNKNOWN');
+    const { columns } = snapshot.description, missing = fields.find(field => !columns.includes(field));
+    // Found by the tester on 2026-12-24: asking for "importe" did not say that the column is "Importe".
+    if (missing !== undefined) throw new Error(`FIELD_UNKNOWN: ${JSON.stringify(missing)}. Columns: ${columns.join(', ')}`.slice(0, 300));
   }
 
   private purgeExpired(now: number): void {

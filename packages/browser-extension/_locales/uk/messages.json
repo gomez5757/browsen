@@ -1,9 +1,9 @@
 {
   "permissionSite24h": {
-    "message": "Дозволити на цьому сайті на 24 години"
+    "message": "Дозволити все на цьому сайті на 24 години, зокрема платежі"
   },
   "permissionSiteAlways": {
-    "message": "Завжди дозволяти на цьому сайті"
+    "message": "Завжди дозволяти все на цьому сайті, зокрема платежі"
   },
   "permissionSites": {
     "message": "Сайти з дозволом"
@@ -121,6 +121,15 @@
   "permissionAction_check": {
     "message": "змінити прапорець"
   },
+  "permissionAction_type": {
+    "message": "ввести текст"
+  },
+  "permissionAction_mouse": {
+    "message": "використати мишу"
+  },
+  "setShortcut": {
+    "message": "Задати сполучення клавіш"
+  },
   "permissionAction_press": {
     "message": "натиснути клавішу"
   },
@@ -129,6 +138,9 @@
   },
   "permissionAction_upload": {
     "message": "надіслати файл"
+  },
+  "permissionAction_uploads": {
+    "message": "надіслати кілька файлів"
   },
   "permissionAction_download": {
     "message": "завантажити"
@@ -194,7 +206,7 @@
     "message": "Після"
   },
   "logUnavailable": {
-    "message": "Не вдалося відкрити журнал."
+    "message": "Не вдалося відкрити журнал. Перевірте підключення в меню Browsen і оновіть."
   },
   "languageTag": {
     "message": "uk"
@@ -202,14 +214,17 @@
   "cmdPanicStop": {
     "message": "Зупинити зараз"
   },
+  "statusWaiting": {
+    "message": "Агент чекає на вашу відповідь"
+  },
+  "statusOwn": {
+    "message": "Агент використовує цю вкладку"
+  },
   "statusIdle": {
     "message": "У цій вкладці немає сеансу"
   },
   "statusDisconnected": {
     "message": "Browsen від’єднано"
-  },
-  "shortcutUnassigned": {
-    "message": "Комбінацію клавіш не призначено"
   },
   "statusUnavailable": {
     "message": "Не вдалося перевірити стан"
@@ -321,15 +336,158 @@
     "message": "відновити збережений сеанс"
   },
   "viewerAccessLabel": {
-    "message": "Live viewer"
+    "message": "Перегляд наживо"
   },
   "viewerAccess_off": {
-    "message": "Off"
+    "message": "Вимкнено"
   },
   "viewerAccess_agent": {
-    "message": "Agent tabs only"
+    "message": "Лише вкладки агента"
   },
   "viewerAccess_all": {
-    "message": "All tabs"
+    "message": "Усі вкладки"
+  },
+  "statusShared": {
+    "message": "Ця вкладка доступна агенту"
+  },
+  "statusActive": {
+    "message": "Підключено · працює у фоні"
+  },
+  "shareTab": {
+    "message": "Надати агенту доступ до цієї вкладки"
+  },
+  "unshareTab": {
+    "message": "Закрити доступ до цієї вкладки"
+  },
+  "permissionNoAskWarning": {
+    "message": "Увага. Агент може діяти без вашого дозволу."
+  },
+  "logFailed": {
+    "message": "Не завершено"
+  },
+  "logDenied": {
+    "message": "Доступ заборонено"
+  },
+  "pairTitle": {
+    "message": "Pair this profile with Browsen"
+  },
+  "pairChallenge": {
+    "message": "Code from browsen setup"
+  },
+  "pairConfirm": {
+    "message": "Confirm and show local code"
+  },
+  "pairInvalid": {
+    "message": "That code is not valid. Copy the whole code shown in the terminal."
+  },
+  "updatePending": {
+    "message": "Browsen оновлено. Перезавантажте його на сторінці розширень, щоб використовувати нову версію."
+  },
+  "logTimeout": {
+    "message": "Час вичерпано"
+  },
+  "logStopped": {
+    "message": "Зупинено"
+  },
+  "logDialog": {
+    "message": "Сторінка показувала діалог"
+  },
+  "logNotFound": {
+    "message": "Елемент не знайдено"
+  },
+  "logRange": {
+    "message": "Зберігаються лише останні 90 днів."
+  },
+  "logMissed": {
+    "message": "Не виконано: Browsen не був запущений у призначений час"
+  },
+  "logDisconnected": {
+    "message": "Браузер не був підключений"
+  },
+  "logTabCut": {
+    "message": "Керування вкладкою перервано з браузера"
+  },
+  "logNotOwned": {
+    "message": "Вкладка більше не належала агенту"
+  },
+  "permissionSiteUntil": {
+    "message": "до $one$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "goToTab": {
+    "message": "Перейти на вкладку"
+  },
+  "permissionHelpRead": {
+    "message": "Читає вкладки, якими ви поділилися. Нічого не відкриває й не змінює."
+  },
+  "permissionHelpAll": {
+    "message": "Питає перед кожною зміною на сторінці."
+  },
+  "permissionHelpSites": {
+    "message": "На дозволених сайтах питає лише перед остаточним видаленням і зміною доступу."
+  },
+  "permissionHelp": {
+    "message": "Питає перед надсиланням, оплатою, видаленням або публікацією."
+  },
+  "viewerHelp": {
+    "message": "Дає змогу бачити вкладки агента й керувати ними з іншого застосунку."
+  },
+  "viewerHelpAll": {
+    "message": "Дає змогу бачити всі ваші вкладки й керувати ними з іншого застосунку, а не лише вкладками агента."
+  },
+  "pairHelp": {
+    "message": "Вставте код, який browsen setup показує в терміналі. Це потрібно зробити один раз."
+  },
+  "disconnectedHelp": {
+    "message": "Відкрийте застосунок з агентом, наприклад Claude або Codex, і користуйтеся Browsen з нього."
+  },
+  "pairNext": {
+    "message": "Поверніться до термінала й повторіть команду browsen setup, додавши: --resume --code"
+  },
+  "statusTaken": {
+    "message": "Агент більше не використовує цю вкладку. Поділіться нею, щоб повернути."
+  },
+  "logSearch": {
+    "message": "Пошук за сайтом або дією"
+  },
+  "logOlder": {
+    "message": "Показати раніші"
+  },
+  "logFilterAll": {
+    "message": "Усе"
+  },
+  "logFilterDelicate": {
+    "message": "Важливі"
+  },
+  "logFilterFailed": {
+    "message": "З помилками"
+  },
+  "logNoMatch": {
+    "message": "Нічого не знайдено."
+  },
+  "logByYou": {
+    "message": "Ви дозволили"
+  },
+  "logBySite": {
+    "message": "За дозволом для сайту"
+  },
+  "logByLevel": {
+    "message": "Без запитання, відповідно до вашого рівня"
+  },
+  "logBySchedule": {
+    "message": "Схвалене вами заплановане завдання"
+  },
+  "moreSettings": {
+    "message": "Інші налаштування"
+  },
+  "copy": {
+    "message": "Копіювати"
+  },
+  "copied": {
+    "message": "Скопійовано."
   }
 }

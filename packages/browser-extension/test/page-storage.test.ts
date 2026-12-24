@@ -12,7 +12,7 @@ vi.mock('../src/mv3/permissions.js', async importOriginal => ({
 const origin = 'https://shop.example.test';
 const session: TabSession = {
   tabId: 7, root: { tabId: 7 }, children: new Map(), target: () => ({ tabId: 7 }),
-  check: () => {}, remaining: () => Infinity, inflight: new Map(), networkTracked: false, loading: false,
+  check: () => {}, left: () => Infinity, reqs: new Map(), netOn: false, loading: false,
 };
 const cookie = {
   name: 'sid', value: 'sample-cookie-fixture', domain: 'shop.example.test', path: '/orders',

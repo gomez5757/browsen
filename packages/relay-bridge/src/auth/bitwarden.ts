@@ -1,8 +1,6 @@
 import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { delimiter, dirname, isAbsolute, join } from 'node:path';
-import { createDpapiCodec, type SecretCodec } from '../security/dpapi.js';
+import { existsSync } from 'node:fs';
+import { delimiter, isAbsolute, join } from 'node:path';
 
 /**
  * Finds Bitwarden on PATH without a shell, like the other password manager tools: bw.exe (winget, scoop,
@@ -20,66 +18,40 @@ export function bitwardenCommand(): { file: string; prefix: string[] } | undefin
   }
 }
 
-/** The Bitwarden session key from `browsen bitwarden`, kept DPAPI-protected so it survives restarts. */
+// Legacy callers used the same path to share a session. It is now only an
+// in-process namespace, never opened or written.
+const sessions = new Map<string, string>();
 export class BitwardenSession {
-  readonly #path: string;
-  readonly #codec: SecretCodec;
-  #cached: string | null | undefined;
+  #key: string | undefined;
 
-  constructor(path: string, codec: SecretCodec = createDpapiCodec()) {
-    this.#path = path;
-    this.#codec = codec;
+  constructor(private readonly legacyPath?: string, _legacyCodec?: unknown) {}
+
+  get() { return this.legacyPath ? sessions.get(this.legacyPath) : this.#key; }
+  set(key: string) {
+    if (this.legacyPath) sessions.set(this.legacyPath, key);
+    else this.#key = key;
   }
-
-  get(): string | undefined {
-    if (this.#cached === undefined) {
-      try {
-        this.#cached = existsSync(this.#path) ? this.#codec.unprotect(readFileSync(this.#path)).toString('utf8') || null : null;
-      } catch {
-        this.#cached = null;
-      }
-    }
-    return this.#cached ?? undefined;
-  }
-
-  set(key: string): void {
-    const encrypted = this.#codec.protect(Buffer.from(key, 'utf8'));
-    mkdirSync(dirname(this.#path), { recursive: true, mode: 0o700 });
-    const temporary = `${this.#path}.${randomUUID()}.tmp`;
-    try {
-      writeFileSync(temporary, encrypted, { flag: 'wx', mode: 0o600 });
-      renameSync(temporary, this.#path);
-    } finally {
-      rmSync(temporary, { force: true });
-    }
-    this.#cached = key;
-  }
-
-  forget(): void {
-    rmSync(this.#path, { force: true });
-    this.#cached = null;
+  forget() {
+    if (this.legacyPath) sessions.delete(this.legacyPath);
+    this.#key = undefined;
   }
 }
 
-let shared: BitwardenSession | null | undefined;
-export function defaultBitwardenSession(): BitwardenSession | null {
-  if (shared === undefined) {
-    shared = process.platform === 'win32' && process.env.LOCALAPPDATA
-      ? new BitwardenSession(join(process.env.LOCALAPPDATA, 'Browsen', 'bitwarden.session')) : null;
-  }
-  return shared;
-}
+const shared = new BitwardenSession();
+export function defaultBitwardenSession() { return shared; }
 
-/** Environment for every bw call: the stored session, never passed as an argument. */
-export function bitwardenEnv(session = defaultBitwardenSession()): NodeJS.ProcessEnv {
+export function bitwardenEnv(session: BitwardenSession | null = shared): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  delete env.BW_SESSION;
   const key = session?.get();
-  return key ? { ...process.env, BW_SESSION: key } : process.env;
+  if (key) env.BW_SESSION = key;
+  return env;
 }
 
 /** Runs bw with arguments that never hold secrets; secret input goes through stdin. */
 export type BitwardenRunner = (args: readonly string[], input?: string) => Promise<string>;
 
-export function bitwardenRunner(session = defaultBitwardenSession()): BitwardenRunner {
+export function bitwardenRunner(session: BitwardenSession | null = defaultBitwardenSession()): BitwardenRunner {
   return (args, input) => new Promise((resolve, reject) => {
     const command = bitwardenCommand();
     if (!command) {

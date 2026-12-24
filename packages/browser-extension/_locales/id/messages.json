@@ -1,9 +1,9 @@
 {
   "permissionSite24h": {
-    "message": "Izinkan di situs ini selama 24 jam"
+    "message": "Izinkan semuanya di situs ini selama 24 jam, termasuk pembayaran"
   },
   "permissionSiteAlways": {
-    "message": "Selalu izinkan di situs ini"
+    "message": "Selalu izinkan semuanya di situs ini, termasuk pembayaran"
   },
   "permissionSites": {
     "message": "Situs yang diizinkan"
@@ -121,6 +121,15 @@
   "permissionAction_check": {
     "message": "mengubah kotak centang"
   },
+  "permissionAction_type": {
+    "message": "mengetik"
+  },
+  "permissionAction_mouse": {
+    "message": "memakai mouse"
+  },
+  "setShortcut": {
+    "message": "Atur pintasan"
+  },
   "permissionAction_press": {
     "message": "menekan tombol"
   },
@@ -129,6 +138,9 @@
   },
   "permissionAction_upload": {
     "message": "mengunggah file"
+  },
+  "permissionAction_uploads": {
+    "message": "mengunggah beberapa file"
   },
   "permissionAction_download": {
     "message": "mengunduh"
@@ -194,7 +206,7 @@
     "message": "Sesudah"
   },
   "logUnavailable": {
-    "message": "Log tidak dapat dibuka."
+    "message": "Log tidak dapat dibuka. Periksa koneksi di menu Browsen, lalu muat ulang."
   },
   "languageTag": {
     "message": "id"
@@ -202,14 +214,17 @@
   "cmdPanicStop": {
     "message": "Hentikan sekarang"
   },
+  "statusWaiting": {
+    "message": "Agen menunggu jawaban Anda"
+  },
+  "statusOwn": {
+    "message": "Agen sedang memakai tab ini"
+  },
   "statusIdle": {
     "message": "Tidak ada sesi di tab ini"
   },
   "statusDisconnected": {
     "message": "Browsen terputus"
-  },
-  "shortcutUnassigned": {
-    "message": "Belum ada pintasan"
   },
   "statusUnavailable": {
     "message": "Tidak dapat memeriksa status"
@@ -321,15 +336,158 @@
     "message": "memulihkan sesi tersimpan"
   },
   "viewerAccessLabel": {
-    "message": "Live viewer"
+    "message": "Penampil langsung"
   },
   "viewerAccess_off": {
-    "message": "Off"
+    "message": "Nonaktif"
   },
   "viewerAccess_agent": {
-    "message": "Agent tabs only"
+    "message": "Hanya tab agen"
   },
   "viewerAccess_all": {
-    "message": "All tabs"
+    "message": "Semua tab"
+  },
+  "statusShared": {
+    "message": "Tab ini dibagikan kepada agen"
+  },
+  "statusActive": {
+    "message": "Terhubung · bekerja di latar belakang"
+  },
+  "shareTab": {
+    "message": "Bagikan tab ini kepada agen"
+  },
+  "unshareTab": {
+    "message": "Berhenti membagikan tab ini"
+  },
+  "permissionNoAskWarning": {
+    "message": "Peringatan. Agen dapat bertindak tanpa bertanya kepada Anda."
+  },
+  "logFailed": {
+    "message": "Tidak selesai"
+  },
+  "logDenied": {
+    "message": "Izin ditolak"
+  },
+  "pairTitle": {
+    "message": "Pair this profile with Browsen"
+  },
+  "pairChallenge": {
+    "message": "Code from browsen setup"
+  },
+  "pairConfirm": {
+    "message": "Confirm and show local code"
+  },
+  "pairInvalid": {
+    "message": "That code is not valid. Copy the whole code shown in the terminal."
+  },
+  "updatePending": {
+    "message": "Browsen telah diperbarui. Muat ulang di halaman ekstensi untuk memakai versi baru."
+  },
+  "logTimeout": {
+    "message": "Waktu habis"
+  },
+  "logStopped": {
+    "message": "Dihentikan"
+  },
+  "logDialog": {
+    "message": "Halaman menampilkan dialog"
+  },
+  "logNotFound": {
+    "message": "Elemen tidak ditemukan"
+  },
+  "logRange": {
+    "message": "Hanya 90 hari terakhir yang disimpan."
+  },
+  "logMissed": {
+    "message": "Tidak dijalankan: Browsen tidak aktif pada waktunya"
+  },
+  "logDisconnected": {
+    "message": "Browser tidak terhubung"
+  },
+  "logTabCut": {
+    "message": "Kontrol tab dihentikan dari browser"
+  },
+  "logNotOwned": {
+    "message": "Tab itu bukan lagi milik agen"
+  },
+  "permissionSiteUntil": {
+    "message": "hingga $one$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "goToTab": {
+    "message": "Buka tab"
+  },
+  "permissionHelpRead": {
+    "message": "Membaca tab yang Anda bagikan. Tidak membuka atau mengubah apa pun."
+  },
+  "permissionHelpAll": {
+    "message": "Bertanya sebelum setiap perubahan di halaman."
+  },
+  "permissionHelpSites": {
+    "message": "Di situs yang diizinkan, hanya bertanya sebelum menghapus permanen atau mengubah akses."
+  },
+  "permissionHelp": {
+    "message": "Bertanya sebelum mengirim, membayar, menghapus, atau memublikasikan."
+  },
+  "viewerHelp": {
+    "message": "Memungkinkan Anda melihat dan memakai tab agen dari aplikasi lain."
+  },
+  "viewerHelpAll": {
+    "message": "Memungkinkan Anda melihat dan memakai semua tab Anda dari aplikasi lain, bukan hanya milik agen."
+  },
+  "pairHelp": {
+    "message": "Tempel kode yang ditampilkan browsen setup di terminal. Ini hanya perlu sekali."
+  },
+  "disconnectedHelp": {
+    "message": "Buka aplikasi agen Anda, seperti Claude atau Codex, lalu gunakan Browsen dari sana."
+  },
+  "pairNext": {
+    "message": "Kembali ke terminal dan ulangi perintah browsen setup dengan menambahkan: --resume --code"
+  },
+  "statusTaken": {
+    "message": "Agen tidak lagi memakai tab ini. Bagikan untuk mengembalikannya."
+  },
+  "logSearch": {
+    "message": "Cari menurut situs atau tindakan"
+  },
+  "logOlder": {
+    "message": "Tampilkan sebelumnya"
+  },
+  "logFilterAll": {
+    "message": "Semua"
+  },
+  "logFilterDelicate": {
+    "message": "Sensitif"
+  },
+  "logFilterFailed": {
+    "message": "Gagal"
+  },
+  "logNoMatch": {
+    "message": "Tidak ada yang cocok dengan pencarian ini."
+  },
+  "logByYou": {
+    "message": "Anda mengizinkannya"
+  },
+  "logBySite": {
+    "message": "Berdasarkan izin situs"
+  },
+  "logByLevel": {
+    "message": "Tanpa bertanya, sesuai tingkat Anda"
+  },
+  "logBySchedule": {
+    "message": "Tugas terjadwal yang Anda setujui"
+  },
+  "moreSettings": {
+    "message": "Setelan lainnya"
+  },
+  "copy": {
+    "message": "Salin"
+  },
+  "copied": {
+    "message": "Disalin."
   }
 }

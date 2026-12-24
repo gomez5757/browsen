@@ -22,7 +22,7 @@ it('declares an MV3 module worker and only the requested permissions', () => {
 });
 
 it('uses supported suggested shortcuts and a local external popup script', () => {
-  expect(manifest.commands['panic-stop'].suggested_key.default).toBe('Alt+Shift+X');
+  expect(manifest.commands['panic-stop'].suggested_key.default).toBe('Alt+Shift+S');
   expect(manifest.commands).not.toHaveProperty('pin-to-prompt');
   expect(manifestSource).not.toMatch(/Ctrl\+Shift\+Esc/i);
   expect(manifest.content_security_policy.extension_pages).toBe("script-src 'self'; object-src 'none'");
@@ -34,7 +34,14 @@ it('uses supported suggested shortcuts and a local external popup script', () =>
 it('resolves every manifest entry point locally when the extension has been built', () => {
   const root = new URL('../dist/chrome/', import.meta.url);
   const outputManifest = new URL('manifest.json', root);
-  expect(readFileSync(outputManifest, 'utf8')).toBe(manifestSource);
+  // The version and the loader's name change with the content, or Chrome keeps running the stored worker.
+  const { version, version_name, background, ...built } = JSON.parse(readFileSync(outputManifest, 'utf8'));
+  const { version: base, background: worker, ...source } = JSON.parse(manifestSource);
+  expect(built).toEqual(source);
+  expect(version_name).toBe(base);
+  expect(background).toEqual({ ...worker, service_worker: expect.stringMatching(/^mv3\/service-worker-[0-9a-f]{8}\.js$/) });
+  expect(readFileSync(new URL(background.service_worker, root), 'utf8')).toBe("import './service-worker.js';\n");
+  expect(version.startsWith(`${base}.`) && Number(version.split('.')[3]) > 0 && Number(version.split('.')[3]) < 65_536).toBe(true);
   for (const file of [manifest.background.service_worker, manifest.action.default_popup, 'popup/popup.js', 'popup/popup.css', ...notices]) {
     expect(existsSync(new URL(file, root)), file).toBe(true);
   }

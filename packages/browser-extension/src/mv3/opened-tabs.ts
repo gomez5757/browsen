@@ -1,80 +1,81 @@
-import { all, entries, fromEntries, getTab, mp, nop, now, res, tabUrl } from './cdp-session.js';
+import { all, mp, nop, now, res, tabUrl, timer } from './cdp-session.js';
 import { addOpenedTab, ownedTabGroup } from './spaces.js';
+import { matches, ownership, register, revoke, sharedOrigin, showPrevious } from './ownership.js';
 import { redactUrl } from './urls.js';
 
 type OpenedTab = { id: number; url: string };
-type Opening = OpenedTab & { s: number; d: Promise<boolean> };
-const runs = mp<number, Map<number, Opening>>(), runEnded = mp<number, number>();
-const openedByAgent = (src: number) => runs.has(src) || now() - (runEnded.get(src) ?? -Infinity) < 10_000;
+type Opening = { id: number; s: number; d: Promise<boolean> };
+const runs = mp<number, Map<number, Opening>>();
+// Links with target=_blank report the user's tab as opener; the navigation event names the real one.
+const fresh = mp<number, chrome.tabs.Tab>();
+const kids: Record<number, number> = {};
+export const pressedAt: Record<number, number> = {};
+export const clickedAt: Record<number, number> = {};
+// window.open with the name of a tab it already opened creates nothing: it only puts that tab in front.
+// One click of the agent explains one such jump. The next one is the user picking the tab.
+export function reopened(id: number): boolean {
+  const from = kids[id]!, hit = now() - clickedAt[from]! < 2000;
+  if (hit) delete clickedAt[from];
+  return hit;
+}
 
 export function trackOpenedTabs(tabId: number) {
   const opened = mp<number, Opening>();
   runs.set(tabId, opened);
-  const stop = () => { if (runs.get(tabId) === opened) { runs.delete(tabId); runEnded.set(tabId, now()); } };
+  // A page may open its window a few seconds after the action that asked for it.
+  // In a tab the user shared, a later one may be theirs.
+  const stop = () => { timer(() => { if (runs.get(tabId) === opened) { runs.delete(tabId); if (!runs.size) fresh.clear(); } }, sharedOrigin(tabId) ? 500 : 10_000); };
   return {
     stop,
     async finish(): Promise<OpenedTab[]> {
-      stop();
-      return (await all([...opened.values()].map(async t => await t.d && t.s === tabId ? { id: t.id, url: t.url } : undefined))).flatMap(t => t ?? []);
+      return (await all([...opened.values()].map(async t => await t.d && ownership(t.id) && t.s === tabId ? { id: t.id, url: redactUrl(tabUrl(await chrome.tabs.get(t.id))) } : undefined))).flatMap(t => t ?? []);
     },
   };
 }
 
-const ACTIVE_KEY = 'browsenActiveTabs';
+// The page put its new tab in front of the user: give them back the one they had, unless they moved on.
+async function sendBack(id: number, windowId: number) {
+  const tab = await chrome.tabs.get(id);
+  if (tab.windowId !== windowId) {
+    await chrome.tabs.move(id, { windowId, index: -1 });
+    // Chrome stops drawing a moved window, and a page that is not drawn loses every click, until its tab has been in front once.
+    const [front] = await chrome.tabs.query({ windowId, active: true });
+    await chrome.tabs.update(id, { active: true });
+    if (front) await chrome.tabs.update(front.id!, { active: true });
+  } else if (tab.active) await showPrevious(id, windowId);
+}
 
+// Only a fresh creation during a live action, or in the ten seconds after it, is evidence. A late navigation
+// or a saved opener must never bring a released tab back into the space.
 export function watchOpenedTabs(): void {
-  const { tabs, webNavigation, windows, storage } = chrome;
-  if (!tabs.onCreated && !webNavigation?.onCreatedNavigationTarget) return;
-  const active = mp<number, [number, number | undefined]>(), opening = mp<number, Opening>();
-  const save = () => storage.session?.set({ [ACTIVE_KEY]: fromEntries([...active].map(([w, [id]]) => [w, id])) });
-  const ready = (async () => {
-    const saved = (await storage.session?.get(ACTIVE_KEY))?.[ACTIVE_KEY] as Record<number, number> | undefined;
-    for (const [k, id] of entries(saved ?? {})) {
-      const w = +k, cur = active.get(w);
-      if (!cur) active.set(w, [id, undefined]); else if (cur[0] !== id) cur[1] ??= id;
-    }
-    for (const { id, windowId } of await tabs.query({ active: true })) {
-      if (id !== undefined && !active.has(windowId)) active.set(windowId, [id, undefined]);
-    }
-    await save();
-  })().catch(nop);
-  const remember = () => void ready.then(save).catch(nop);
-
-  tabs.onActivated.addListener(({ tabId, windowId }) => {
-    const cur = active.get(windowId);
-    if (cur?.[0] !== tabId) { active.set(windowId, [tabId, cur?.[0]]); remember(); }
+  chrome.webNavigation?.onCreatedNavigationTarget?.addListener(({ sourceTabId, tabId }) => {
+    const tab = fresh.get(tabId);
+    fresh.delete(tabId);
+    if (tab) adopt(tab, sourceTabId);
   });
-  windows?.onRemoved?.addListener(w => { active.delete(w); remember(); });
+  chrome.tabs.onCreated?.addListener(tab => {
+    if (runs.has(tab.openerTabId!)) adopt(tab, tab.openerTabId!);
+    else if (runs.size && tab.id !== undefined) fresh.set(tab.id, tab);
+  });
+}
 
-  const restore = async (tab: chrome.tabs.Tab) => {
-    const cur = active.get(tab.windowId), prev = cur?.[0] === tab.id ? cur?.[1] : cur?.[0];
-    if (prev === undefined || (await getTab(prev))?.windowId !== tab.windowId) return;
-    if ((await tabs.query({ windowId: tab.windowId, active: true }))[0]?.id === tab.id) await tabs.update(prev, { active: true });
-  };
-
-  const adopt = async (e: Opening): Promise<boolean> => {
-    const tab = await tabs.get(e.id);
-    if (await ownedTabGroup(e.id) !== undefined) return false;
-    await opening.get(e.s)?.d;
-    const gid = await ownedTabGroup(e.s);
-    if (gid === undefined) return false;
-    const [win] = await all([windows.get(tab.windowId), ready]), popup = win.type === 'popup';
-    if (!popup) await restore(tab).catch(nop);
-    e.url ||= redactUrl(tabUrl(tab));
-    return addOpenedTab(tab, gid, popup);
-  };
-
-  const observe = (id: number, src: number, rawUrl: string, nav: boolean) => {
-    if (id === src || src < 0) return;
-    const run = runs.get(src), ex = opening.get(id) ?? run?.get(id);
-    if (ex) { if (nav) { ex.s = src; ex.url = redactUrl(rawUrl) || ex.url; run?.set(id, ex); } return; }
-    if (!openedByAgent(src)) return;
-    const e: Opening = { id, s: src, url: redactUrl(rawUrl), d: res(false) };
-    opening.set(id, e);
-    e.d = adopt(e).catch(() => false).finally(() => opening.delete(id));
-    run?.set(id, e);
-  };
-
-  tabs.onCreated?.addListener(t => { if (t.id !== undefined && t.openerTabId !== undefined) observe(t.id, t.openerTabId, tabUrl(t), false); });
-  webNavigation?.onCreatedNavigationTarget?.addListener(({ tabId, sourceTabId, url }) => observe(tabId, sourceTabId, url, true));
+function adopt(tab: chrome.tabs.Tab, src: number) {
+  const { id, windowId } = tab;
+  if (id === undefined || src === id) return;
+  const run = runs.get(src), parent = ownership(src);
+  if (run) kids[id] = src;
+  // What a shared tab opens stays the user's, but behind the tab they were looking at.
+  if (run && sharedOrigin(src)) void chrome.tabs.get(src).then(t => sendBack(id, t.windowId)).catch(nop);
+  if (!run || !parent || parent.groupId === undefined ||
+      (tab.groupId >= 0 && tab.groupId !== parent.groupId)) return;
+  const front = tab.active || parent.windowId !== windowId, claim = () => register(id, parent.windowId, parent.ownerId, parent.space);
+  if (!front) try { claim(); } catch { return; }
+  const e: Opening = { id, s: src, d: res(false) };
+  run.set(id, e);
+  e.d = (async () => {
+    const gid = await ownedTabGroup(src);
+    if (front) { await sendBack(id, parent.windowId); claim(); tab = await chrome.tabs.get(id); }
+    if (gid === undefined || !ownership(id) || ownership(src) !== parent) return false;
+    return await addOpenedTab(tab, gid, false) && matches(await chrome.tabs.get(id), parent.ownerId);
+  })().catch(() => false).then(ok => { if (!ok) revoke(id); return ok; });
 }

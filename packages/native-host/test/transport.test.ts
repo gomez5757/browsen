@@ -182,13 +182,43 @@ describe('local authenticated bridge', () => {
     const stale = await readFile(path, 'utf8');
     await first.close();
     // Same content as before the reboot; the pid is this test process, which is alive.
-    await writeFile(path, JSON.stringify({ ...JSON.parse(stale), pid: process.pid }));
+    await writeFile(path, JSON.stringify({ ...JSON.parse(stale), pid: process.pid }), { mode: 0o600 });
     const beforeBoot = new Date(Date.now() - uptime() * 1000 - 60_000);
     await utimes(path, beforeBoot, beforeBoot);
     const second = await startBridge(echo, options);
     try {
       expect(second.lock.instanceId).not.toBe(JSON.parse(stale).instanceId);
     } finally { await second.close(); }
+  }, 15000);
+
+  it('replaces a lock whose endpoint is dead even if the pid was recycled in the same boot', async () => {
+    const root = join(sandbox, 'pid-reuse');
+    const options = { root, transport: 'tcp' as const, helperPath };
+    const first = await startBridge(echo, options);
+    const path = join(root, 'bridge.lock');
+    const stale = await readFile(path, 'utf8');
+    await first.close();
+    // Fresh mtime (same boot) and live pid (this test process), but the endpoint is closed.
+    await writeFile(path, JSON.stringify({ ...JSON.parse(stale), pid: process.pid }), { mode: 0o600 });
+    const second = await startBridge(echo, options);
+    try {
+      expect(second.lock.instanceId).not.toBe(JSON.parse(stale).instanceId);
+    } finally { await second.close(); }
+  }, 15000);
+
+  // Measured on 2026-12-23: waiting for the pipe of a killed process took three of the seven seconds of every reconnection.
+  it.runIf(process.platform === 'win32')('does not wait for the pipe of a process that ended', async () => {
+    const options = { root: join(sandbox, 'dead-owner'), helperPath, namespace: `dead-${process.pid}` };
+    const bridge = await startBridge(echo, options);
+    const path = join(options.root, 'bridge.lock');
+    const contents = await readFile(path, 'utf8');
+    try {
+      await writeFile(path, JSON.stringify({ ...JSON.parse(contents), pid: 2 ** 22 + 1 }));
+      await expect(connectBridge({ ...options, role: 'cli', mode: 'interactive' })).rejects.toThrow('Bridge process ended');
+    } finally {
+      await writeFile(path, contents);
+      await bridge.close();
+    }
   }, 15000);
 
   it.each(['host', 'origin'])('rejects a mismatched loopback %s before sending proof', async field => {
@@ -338,4 +368,38 @@ describe('local authenticated bridge', () => {
       expect(accepted).toBe(1);
     } finally { await bridge.close(); }
   }, 12000);
+});
+
+import { createServer } from 'node:net';
+describe('lock', () => {
+  let box = '';
+  beforeAll(async () => { box = await mkdtemp(join(tmpdir(), 'browsen-r2-')); if (process.platform === 'win32') await compileWindowsHelper(join(box, 'bridge.exe')); });
+  afterAll(() => rm(box, { recursive: true, force: true }));
+  it('replaces a pre-boot lock even if something now answers on its endpoint', async () => {
+    const root = join(box, 'reboot'), options = { root, transport: 'tcp' as const, helperPath: join(box, 'bridge.exe') };
+    const first = await startBridge(echo, options);
+    const path = join(root, 'bridge.lock'), stale = JSON.parse(await readFile(path, 'utf8'));
+    await first.close();
+    const other = createServer().listen(0, '127.0.0.1');
+    await new Promise(resolve => other.once('listening', resolve));
+    await writeFile(path, JSON.stringify({ ...stale, pid: process.pid, endpoint: { kind: 'tcp', port: (other.address() as { port: number }).port } }), { mode: 0o600 });
+    const old = new Date(Date.now() - uptime() * 1000 - 60_000);
+    await utimes(path, old, old);
+    try { await (await startBridge(echo, options)).close(); } finally { other.close(); }
+  }, 15000);
+  it('rejects a hello with an expiry that was never published', async () => {
+    const options = { root: join(box, 'expiry'), transport: 'tcp' as const, helperPath: join(box, 'bridge.exe') };
+    const bridge = await startBridge(() => {}, options);
+    try {
+      const { port } = bridge.lock.endpoint as { port: number }, host = `127.0.0.1:${port}`;
+      const socket = createConnection({ host: '127.0.0.1', port });
+      const received: Buffer[] = [];
+      socket.on('data', chunk => { received.push(chunk); socket.destroy(); });
+      const closed = new Promise<void>(resolve => socket.once('close', () => resolve()));
+      await writeFrame(socket, { kind: 'hello', instanceId: bridge.lock.instanceId, expiry: Date.now() - 1000,
+        role: 'cli', maxMode: 'strict_read', challenge: '0'.repeat(64), host, origin: `http://${host}` });
+      await closed;
+      expect(received).toEqual([]);
+    } finally { await bridge.close(); }
+  }, 15000);
 });

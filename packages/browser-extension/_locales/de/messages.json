@@ -1,9 +1,9 @@
 {
   "permissionSite24h": {
-    "message": "Auf dieser Website 24 Stunden erlauben"
+    "message": "Auf dieser Website 24 Stunden alles erlauben, auch Zahlungen"
   },
   "permissionSiteAlways": {
-    "message": "Auf dieser Website immer erlauben"
+    "message": "Auf dieser Website immer alles erlauben, auch Zahlungen"
   },
   "permissionSites": {
     "message": "Websites mit Berechtigung"
@@ -121,6 +121,15 @@
   "permissionAction_check": {
     "message": "ein Kontrollkästchen ändern"
   },
+  "permissionAction_type": {
+    "message": "tippen"
+  },
+  "permissionAction_mouse": {
+    "message": "die Maus benutzen"
+  },
+  "setShortcut": {
+    "message": "Tastenkürzel festlegen"
+  },
   "permissionAction_press": {
     "message": "eine Taste drücken"
   },
@@ -129,6 +138,9 @@
   },
   "permissionAction_upload": {
     "message": "eine Datei hochladen"
+  },
+  "permissionAction_uploads": {
+    "message": "mehrere Dateien hochladen"
   },
   "permissionAction_download": {
     "message": "herunterladen"
@@ -194,7 +206,7 @@
     "message": "Nachher"
   },
   "logUnavailable": {
-    "message": "Das Protokoll konnte nicht geöffnet werden."
+    "message": "Das Protokoll konnte nicht geöffnet werden. Prüfe im Browsen-Menü die Verbindung und aktualisiere."
   },
   "languageTag": {
     "message": "de"
@@ -202,14 +214,17 @@
   "cmdPanicStop": {
     "message": "Jetzt stoppen"
   },
+  "statusWaiting": {
+    "message": "Der Agent wartet auf dich"
+  },
+  "statusOwn": {
+    "message": "Der Agent verwendet diesen Tab"
+  },
   "statusIdle": {
     "message": "Keine Sitzung in diesem Tab"
   },
   "statusDisconnected": {
     "message": "Browsen ist nicht verbunden"
-  },
-  "shortcutUnassigned": {
-    "message": "Kein Tastenkürzel festgelegt"
   },
   "statusUnavailable": {
     "message": "Status konnte nicht abgerufen werden"
@@ -321,15 +336,158 @@
     "message": "eine gespeicherte Sitzung wiederherstellen"
   },
   "viewerAccessLabel": {
-    "message": "Live viewer"
+    "message": "Live-Ansicht"
   },
   "viewerAccess_off": {
-    "message": "Off"
+    "message": "Aus"
   },
   "viewerAccess_agent": {
-    "message": "Agent tabs only"
+    "message": "Nur Tabs des Agenten"
   },
   "viewerAccess_all": {
-    "message": "All tabs"
+    "message": "Alle Tabs"
+  },
+  "statusShared": {
+    "message": "Dieser Tab ist für den Agenten freigegeben"
+  },
+  "statusActive": {
+    "message": "Verbunden · arbeitet im Hintergrund"
+  },
+  "shareTab": {
+    "message": "Diesen Tab für den Agenten freigeben"
+  },
+  "unshareTab": {
+    "message": "Freigabe dieses Tabs beenden"
+  },
+  "permissionNoAskWarning": {
+    "message": "Achtung. Der Agent kann ohne Rückfrage handeln."
+  },
+  "logFailed": {
+    "message": "Nicht abgeschlossen"
+  },
+  "logDenied": {
+    "message": "Berechtigung verweigert"
+  },
+  "pairTitle": {
+    "message": "Pair this profile with Browsen"
+  },
+  "pairChallenge": {
+    "message": "Code from browsen setup"
+  },
+  "pairConfirm": {
+    "message": "Confirm and show local code"
+  },
+  "pairInvalid": {
+    "message": "That code is not valid. Copy the whole code shown in the terminal."
+  },
+  "updatePending": {
+    "message": "Browsen wurde aktualisiert. Lade es auf der Erweiterungsseite neu, um die neue Version zu nutzen."
+  },
+  "logTimeout": {
+    "message": "Zeit abgelaufen"
+  },
+  "logStopped": {
+    "message": "Angehalten"
+  },
+  "logDialog": {
+    "message": "Die Seite zeigte einen Dialog"
+  },
+  "logNotFound": {
+    "message": "Element nicht gefunden"
+  },
+  "logRange": {
+    "message": "Nur die letzten 90 Tage werden gespeichert."
+  },
+  "logMissed": {
+    "message": "Nicht ausgeführt: Browsen lief zur geplanten Zeit nicht"
+  },
+  "logDisconnected": {
+    "message": "Browser nicht verbunden"
+  },
+  "logTabCut": {
+    "message": "Die Steuerung des Tabs wurde im Browser beendet"
+  },
+  "logNotOwned": {
+    "message": "Der Tab gehörte dem Agenten nicht mehr"
+  },
+  "permissionSiteUntil": {
+    "message": "bis $one$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "goToTab": {
+    "message": "Zum Tab"
+  },
+  "permissionHelpRead": {
+    "message": "Liest die Tabs, die du freigibst. Öffnet und ändert nichts."
+  },
+  "permissionHelpAll": {
+    "message": "Fragt vor jeder Änderung auf einer Seite."
+  },
+  "permissionHelpSites": {
+    "message": "Auf erlaubten Websites fragt er nur vor endgültigem Löschen und vor Zugriffsänderungen."
+  },
+  "permissionHelp": {
+    "message": "Fragt vor dem Senden, Bezahlen, Löschen oder Veröffentlichen."
+  },
+  "viewerHelp": {
+    "message": "Du kannst die Tabs des Agenten in einer anderen App sehen und bedienen."
+  },
+  "viewerHelpAll": {
+    "message": "Du kannst alle deine Tabs in einer anderen App sehen und bedienen, nicht nur die des Agenten."
+  },
+  "pairHelp": {
+    "message": "Füge den Code ein, den browsen setup im Terminal anzeigt. Das ist nur einmal nötig."
+  },
+  "disconnectedHelp": {
+    "message": "Öffne deine Agenten-App, etwa Claude oder Codex, und verwende Browsen von dort."
+  },
+  "pairNext": {
+    "message": "Geh zurück zum Terminal und wiederhole den Befehl browsen setup mit dem Zusatz: --resume --code"
+  },
+  "statusTaken": {
+    "message": "Der Agent nutzt diesen Tab nicht mehr. Teile ihn, um ihn zurückzugeben."
+  },
+  "logSearch": {
+    "message": "Nach Website oder Aktion suchen"
+  },
+  "logOlder": {
+    "message": "Frühere anzeigen"
+  },
+  "logFilterAll": {
+    "message": "Alle"
+  },
+  "logFilterDelicate": {
+    "message": "Heikel"
+  },
+  "logFilterFailed": {
+    "message": "Fehlgeschlagen"
+  },
+  "logNoMatch": {
+    "message": "Keine Treffer für diese Suche."
+  },
+  "logByYou": {
+    "message": "Von dir erlaubt"
+  },
+  "logBySite": {
+    "message": "Durch die Website-Erlaubnis"
+  },
+  "logByLevel": {
+    "message": "Ohne Nachfrage, wegen deiner Stufe"
+  },
+  "logBySchedule": {
+    "message": "Von dir genehmigte geplante Aufgabe"
+  },
+  "moreSettings": {
+    "message": "Weitere Einstellungen"
+  },
+  "copy": {
+    "message": "Kopieren"
+  },
+  "copied": {
+    "message": "Kopiert."
   }
 }

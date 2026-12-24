@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { bitwardenCommand } from '@browsen/relay-bridge';
+import { bitwardenCommand, bitwardenEnv } from '@browsen/relay-bridge';
 import { requestBridge } from './bridge.js';
 
 /** Runs bw without a shell. Interactive runs share the user's terminal for the master password prompt. */
@@ -12,6 +12,7 @@ const runBitwarden: BitwardenCli = (args, interactive = false) => new Promise((r
     return;
   }
   const child = spawn(command.file, [...command.prefix, ...args], {
+    env: bitwardenEnv(null),
     stdio: [interactive ? 'inherit' : 'ignore', 'pipe', interactive ? 'inherit' : 'ignore'], windowsHide: !interactive, shell: false,
   });
   let output = '';

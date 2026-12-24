@@ -1,18 +1,57 @@
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { lstat, readFile } from 'node:fs/promises';
 import { uptime } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { HandshakeResponseSchema, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION } from '@browsen/core-protocol/handshake';
+import { HandshakeResponseSchema, MIN_PROTOCOL_VERSION } from '@browsen/core-protocol/handshake';
+import { ownershipHandshake } from './agent-space.js';
 import { z } from 'zod';
 import type { AuthorityMode } from '@browsen/core-protocol';
 import type { ToolName } from './tools.js';
-import { registerBridgeClose } from './bridge-lifecycle.js';
+import { bridgeRoot, registerBridgeClose } from './bridge-lifecycle.js';
 
 export const browsers = ['chrome', 'brave', 'edge', 'firefox'] as const;
 export type Browser = typeof browsers[number];
+
+const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+async function challengeAt(file: string) {
+  try {
+    return z.string().regex(/^[a-f0-9]{32}$/).parse(await readFile(file, 'utf8'));
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+// Local user confirmation only. Native transport still authenticates independently.
+export async function pairProfile(root: string, browser: Browser, folder: string, extensionId: string,
+  dryRun: boolean, code?: string) {
+  const key = digest(JSON.stringify([browser, folder, extensionId]));
+  const pending = join(root, key + '.pending');
+  const paired = join(root, key + '.paired');
+  if (await challengeAt(paired)) {
+    if (code !== undefined) throw new Error('Ese código ya se usó. Repite browsen setup sin --resume --code.');
+    return { status: 'unchanged' } as const;
+  }
+  let challenge = await challengeAt(pending);
+  if (code !== undefined) {
+    if (!challenge || digest(challenge + ':' + extensionId).slice(0, 16) !== code) {
+      throw new Error('El código no corresponde a este perfil. Copia el que muestra el menú de Browsen de ese navegador.');
+    }
+    // Only one concurrent consumer can move the pending file.
+    if (!dryRun) await rename(pending, paired);
+    return { status: dryRun ? 'preview' : 'changed' } as const;
+  }
+  if (!challenge && !dryRun) {
+    await mkdir(root, { recursive: true, mode: 0o700 });
+    challenge = randomBytes(16).toString('hex');
+    await writeFile(pending, challenge, { flag: 'wx', mode: 0o600 });
+  }
+  return { status: 'confirm', challenge } as const;
+}
 type ExtensionIds = Record<Browser, string>;
 interface NativePeer {
   messages: AsyncGenerator<unknown>;
@@ -20,6 +59,10 @@ interface NativePeer {
   close(): void;
 }
 interface NativeHost {
+  withLockOperation?<T>(path: string, operation: () => Promise<T>): Promise<T>;
+  manifestLocation?(browser: Browser): string;
+  detectConfinement?(browser: Browser): string | undefined;
+  isEndpointAlive?(endpoint: unknown): Promise<boolean>;
   connectBridge(options?: { role?: 'cli' | 'extension'; mode?: BridgeMode }): Promise<NativePeer>;
   diagnoseInstallation(ids: ExtensionIds): Promise<Array<{
     browser: Browser;
@@ -35,10 +78,7 @@ type Installation = { host: NativeHost; releaseDir: string };
 let cachedInstallation: Promise<Installation> | undefined;
 
 async function loadInstalledHost(): Promise<Installation> {
-  if (process.platform !== 'win32' || !process.env.LOCALAPPDATA) {
-    throw new Error('The Windows native host is required.');
-  }
-  const root = join(process.env.LOCALAPPDATA, 'Browsen', 'native-host');
+  const root = join(bridgeRoot(), 'native-host');
   const active = activeRelease.parse(JSON.parse(await readFile(join(root, 'active.json'), 'utf8')));
   const releaseDir = join(root, active.release);
   // The native installer supplies this runtime and the authenticated transport.
@@ -69,22 +109,24 @@ export async function exchange(peer: NativePeer, message: unknown, timeoutMs = 5
 }
 
 export async function handshake(peer: NativePeer) {
-  const capabilities = { features: [], security: [] };
+  // Status and emergency stop remain available on older daemons. Browser
+  // commands check the negotiated guarantee on this exact pool before sending.
+  const { maxVersion, capabilities } = ownershipHandshake;
   const raw = await exchange(peer, {
-    minVersion: MIN_PROTOCOL_VERSION, maxVersion: PROTOCOL_VERSION, capabilities,
+    minVersion: MIN_PROTOCOL_VERSION, maxVersion, capabilities,
   });
   const parsed = HandshakeResponseSchema.safeParse(raw);
   if (!parsed.success) throw new Error('The bridge did not return a valid version handshake.');
   const reply = parsed.data;
   if (!reply.ok) throw new Error(`Handshake rejected (${reply.code}).`);
-  if (reply.version < MIN_PROTOCOL_VERSION || reply.version > PROTOCOL_VERSION ||
-      reply.capabilities.features.length !== 0 || reply.capabilities.security.length !== 0) {
+  if (reply.version < MIN_PROTOCOL_VERSION || reply.version > maxVersion ||
+      reply.capabilities.features.some(feature => !capabilities.features.includes(feature)) || reply.capabilities.security.length !== 0) {
     throw new Error('The bridge negotiated an unsupported version or capability set.');
   }
   return reply;
 }
 
-const lockMeta = z.object({ pid: z.int().positive(), expiry: z.number() });
+const lockMeta = z.object({ pid: z.int().positive(), expiry: z.number(), endpoint: z.unknown() });
 
 function isPidAlive(pid: number): boolean {
   try { process.kill(pid, 0); return true; }
@@ -93,20 +135,33 @@ function isPidAlive(pid: number): boolean {
 
 type BridgeMode = 'strict_read' | 'interactive';
 
-async function ensureDaemonStarted(host: NativeHost, mode: BridgeMode): Promise<NativePeer | undefined> {
-  if (process.env.BROWSEN_NO_AUTOSTART === '1' || !process.env.LOCALAPPDATA) return;
-  const lockPath = join(process.env.LOCALAPPDATA, 'Browsen', 'bridge.lock');
+type StartupHost = Pick<NativeHost, 'withLockOperation' | 'connectBridge' | 'isEndpointAlive'>;
+
+export async function ensureDaemonStarted(host: StartupHost, mode: BridgeMode): Promise<NativePeer | undefined> {
+  if (process.env.BROWSEN_NO_AUTOSTART === '1' || !host.withLockOperation) return;
+  const root = bridgeRoot();
+  return host.withLockOperation(join(root, 'daemon-start.lock'), () => startLocked(host, mode, join(root, 'bridge.lock')));
+}
+
+async function startLocked(host: StartupHost, mode: BridgeMode, lockPath: string): Promise<NativePeer | undefined> {
   try {
     await lstat(lockPath);
     const meta = lockMeta.safeParse(JSON.parse(await readFile(lockPath, 'utf8')));
     // A lock older than the last boot is stale even if Windows gave its pid to another process.
     const bootedAfter = (await lstat(lockPath)).mtimeMs < Date.now() - uptime() * 1000;
     if (!meta.success || (meta.data.expiry > Date.now() && isPidAlive(meta.data.pid) && !bootedAfter)) {
-      // A published endpoint can fail authentication. Leave its lock and process alone.
-      return host.connectBridge({ role: 'cli', mode }).catch(() => undefined);
+      // A published endpoint can fail authentication. Leave its lock and process alone,
+      // unless the endpoint itself is gone (e.g. Windows reused the dead daemon's pid).
+      try {
+        return await host.connectBridge({ role: 'cli', mode });
+      } catch {
+        // Authentication hides the socket error, so probe the endpoint itself.
+        if (!meta.success || !host.isEndpointAlive || await host.isEndpointAlive(meta.data.endpoint)) return undefined;
+      }
     }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return;
+    // An empty or cut lock is damage from a power cut. The daemon replaces it, unless another one still holds the endpoint.
+    if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== 'ENOENT') return;
   }
   const child = spawn(process.execPath, [fileURLToPath(new URL('./bin.js', import.meta.url)), 'daemon'], {
     detached: true, stdio: 'ignore', windowsHide: true,
@@ -189,6 +244,7 @@ interface PendingRequest {
 }
 
 interface BridgePool {
+  negotiated?: Awaited<ReturnType<typeof handshake>>;
   mode: BridgeMode;
   ready: Promise<NativePeer>;
   rejectReady(error: Error): void;
@@ -279,7 +335,7 @@ function bridgePool(mode: BridgeMode, panic: boolean): BridgePool {
         return;
       }
       pool.peer = peer;
-      await handshake(peer);
+      pool.negotiated = await handshake(peer);
       if (pool.closed) return;
       expireWhenIdle(pool);
       resolveReady(peer);
@@ -310,6 +366,14 @@ async function requestPooled(pool: BridgePool, message: Command & { requestId: s
   const peer = await readyPeer(pool, signal);
   if (signal?.aborted) throw new Error('CANCELLED');
   if (pool.closed) throw pool.closed;
+  if (message.type === 'cli:exec' || message.type === 'cli:tool') {
+    if (pool.negotiated?.version !== ownershipHandshake.minVersion) {
+      throw new Error('VERSION_INCOMPATIBLE. Update the local bridge to protocol v3.');
+    }
+    if (!pool.negotiated.capabilities.features.includes('ownership-v1')) {
+      throw new Error('CAPABILITY_INCOMPATIBLE. Update the local bridge to support ownership-v1.');
+    }
+  }
   clearTimeout(pool.idleTimer);
   pool.idleTimer = undefined;
   const { requestId } = message;

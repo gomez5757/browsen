@@ -96,13 +96,13 @@ for (const [id, command, ready] of providers) {
   });
 }
 
-it('detecta y utiliza la bóveda DPAPI sin saltarse el permiso de acceso', async () => {
+it.skipIf(process.platform !== 'win32')('detecta y utiliza la bóveda DPAPI sin saltarse el permiso de acceso', async () => {
   const folder = mkdtempSync(join(tmpdir(), 'browsen-providers-'));
   try {
     const vault = new CredentialVault(join(folder, 'credentials.dpapi'));
     const runner: CommandRunner = async () => { throw missing; };
     expect((await detectPasswordManagers(runner, { vault }))[0]?.status).toBe('ready');
-    const lockedVault = { listEntries() { throw new Error('locked'); }, issueBlindTokens: vault.issueBlindTokens.bind(vault) };
+    const lockedVault = { listEntries() { throw new Error('locked'); }, issueBlindTokens: vault.issueBlindTokens.bind(vault), isUsername: vault.isUsername.bind(vault) };
     expect((await detectPasswordManagers(runner, { vault: lockedVault }))[0]?.status).toBe('locked');
     expect((await detectPasswordManagers(runner, { vault: null }))[0]?.status).toBe('not_installed');
     const scrubber = new PiiScrubber();
@@ -120,6 +120,13 @@ it('detecta y utiliza la bóveda DPAPI sin saltarse el permiso de acceso', async
     rmSync(folder, { recursive: true, force: true });
   }
 }, 30_000);
+
+it('no usa la única cuenta guardada si se pidió otra', async () => {
+  const hub = new PasswordManagerHub({ runner: vi.fn(fixture('bitwarden', [bw('beta', origin, 'Beta', 'beta@example.test')])) });
+  const pide = (accountHint: string) => hub.resolve({ origin, sessionId, scrubber: new PiiScrubber(), accountHint });
+  expect(await pide('otra@example.test')).toMatchObject({ status: 'account_selection_required' });
+  expect(await pide('beta@example.test')).toMatchObject({ status: 'ready' });
+});
 
 const accounts = [bw('acme'), bw('beta', origin, 'Beta', 'beta@example.test')];
 it.each([undefined, 'acm'])('pide elegir la cuenta si la pista es %s', async accountHint => {
@@ -194,4 +201,18 @@ it('aborta los sondeos de estado y no lanza más comandos tras cancelar', async 
   await rejected;
   expect(runner.mock.calls).toHaveLength(5);
   expect(runner.mock.calls.every(([, args, { signal }]) => args[0] === '--version' && signal.aborted)).toBe(true);
+});
+
+it('entra con la cuenta de la bóveda si la pista es su nombre entero, y con ninguna otra', async () => {
+  const usernames: Record<string, string> = { a: 'David@example.test', b: 'diana@example.test' };
+  const list = (...ids: string[]) => ({
+    listEntries: () => ids.map(id => ({ id, origin, usernameHint: 'd…', hasTotp: false, allowBackgroundLogin: true, updatedAt: '2026-12-23T00:00:00Z' })),
+    isUsername: (id: string, name: string) => usernames[id]!.toLowerCase() === name,
+    issueBlindTokens: (_o: string, _s: string, _p: PiiScrubber, id?: string) => ({ username: id!, password: 'ref' }),
+  });
+  const pide = (vault: ReturnType<typeof list>, accountHint: string) =>
+    new PasswordManagerHub({ vault, runner: async () => { throw missing; } }).resolve({ origin, sessionId, scrubber: new PiiScrubber(), accountHint });
+  expect(await pide(list('a'), 'david@example.test')).toMatchObject({ status: 'ready' });
+  expect(await pide(list('a', 'b'), 'diana@example.test')).toMatchObject({ status: 'ready', tokens: { username: 'b' } });
+  expect(await pide(list('a'), 'diana@example.test')).toMatchObject({ status: 'account_selection_required' });
 });

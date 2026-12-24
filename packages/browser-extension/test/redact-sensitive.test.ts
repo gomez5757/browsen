@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { screenshotMatcher } from '../src/page/text.js';
 import {
   extractUrlSecrets, isSecretName, isSensitiveValue, luhnValid, mayBeSensitive, REDACTED, redactSensitiveText, screenshotValueSource,
 } from '../src/mv3/redact-sensitive.js';
@@ -40,7 +41,7 @@ it('redacts secrets and strips invisible chars while optionally preserving newli
 });
 
 it('keeps plain text and catches sensitive values in both text and screenshot matching', () => {
-  const screenshot = new Function('return ' + screenshotValueSource())() as (value: string) => boolean;
+  const screenshot = new Function('return ' + screenshotValueSource(screenshotMatcher.toString()))() as (value: string) => boolean;
   for (const safe of ['Discard', 'Arabic', 'Field cVcaAa00aaAaA', '+34 612 345 678', '4111111111111112', 'Envío preparado']) {
     expect(redactSensitiveText(safe)).toBe(safe);
     expect(screenshot(safe)).toBe(false);
@@ -128,3 +129,36 @@ it('redacts every provider prefix beside punctuation and Unicode text', () => {
   }
   expect(redactSensitiveText(tokens.join('~'))).toBe(tokens.map(() => REDACTED).join('~'));
 });
+
+// Found on 2026-12-23: one UUID in six has a stretch that reads like an IBAN, so links to orders came back broken.
+it.each(['ad36d230-3530-484d-8f23-1ab0a19673e3', 'c0a1b2c3-ab12-4abc-8def-0123456789ab', '00000000-0000-4000-ab12-0123456789ab'])(
+  'keeps the id %s and still hides an account number', id => {
+    const text = `Pedido ${id} de hoy, https://a.test/pedidos/${id}/ver`;
+    expect(redactSensitiveText(text)).toBe(text);
+    expect(isSensitiveValue(id)).toBe(false);
+    for (const iban of ['ES91 2100 0418 4502 0005 1332', 'ES91-2100-0418-4502-0005-1332', 'cuenta-ES9121000418450200051332', '20261223-ES9121000418450200051332', 'Recibo-2026-ES9121000418450200051332', '12345678-DE89370400440532013000', 'GB82WEST12345698765432']) {
+      expect(redactSensitiveText(`Pedido ${id}: ${iban}`)).not.toContain(iban.slice(-8));
+      expect((0, eval)(screenshotValueSource(screenshotMatcher.toString()))(iban)).toBe(true);
+    }
+    expect((0, eval)(screenshotValueSource(screenshotMatcher.toString()))(id)).toBe(false);
+    expect(redactSensitiveText('Ingresos de 12.345.678 y gastos, 12.345.678-Z')).toBe('Ingresos de 12.345.678 y gastos, [REDACTED]');
+  });
+
+it('leaves the rules of a password and a count of tokens alone, found by the tester on 2026-12-24', () => {
+  for (const text of ['Contraseña: mínimo 8 caracteres', 'Token: 3 fichas por jugador']) {
+    expect(redactSensitiveText(text)).toBe(text);
+    expect((0, eval)(screenshotValueSource(screenshotMatcher.toString()))(text)).toBe(false);
+  }
+  expect(redactSensitiveText('Token: 3f9a81')).toBe('Token: [REDACTED]');
+  expect(redactSensitiveText('password:   hunter2')).not.toContain('hunter2');
+});
+
+// Found by the tester on 2026-12-24: the account took the words after it, and what was left of the password showed.
+it.each([
+  ['ES9121000418450200051332 pass Tr0mb0n!Azul77', '[REDACTED] pass Tr0mb0n!Azul77'],
+  ['ES9121000418450200051332 clave Tr0mb0n', '[REDACTED] clave Tr0mb0n'],
+  ['ES91 2100 0418 4502 0005 1332 Gómez 45 euros', '[REDACTED] Gómez 45 euros'],
+  ['GB29 NWBK 6016 1331 9268 19 pass x', '[REDACTED] pass x'],
+  ['gb29nwbk60161331926819 clave', '[REDACTED] clave'],
+  ['goto localhost:8303/perfil?email=a.b@example.org&ver=2', 'goto localhost:8303/perfil?email=[REDACTED]&ver=2'],
+])('hides only the private part of %j', (text, clean) => { expect(redactSensitiveText(text)).toBe(clean); });

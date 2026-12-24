@@ -1,9 +1,9 @@
 {
   "permissionSite24h": {
-    "message": "Zezwól w tej witrynie przez 24 godziny"
+    "message": "Zezwól na wszystko w tej witrynie przez 24 godziny, także na płatności"
   },
   "permissionSiteAlways": {
-    "message": "Zawsze zezwalaj w tej witrynie"
+    "message": "Zawsze zezwalaj na wszystko w tej witrynie, także na płatności"
   },
   "permissionSites": {
     "message": "Witryny z uprawnieniami"
@@ -121,6 +121,15 @@
   "permissionAction_check": {
     "message": "zmienić pole wyboru"
   },
+  "permissionAction_type": {
+    "message": "pisać"
+  },
+  "permissionAction_mouse": {
+    "message": "użyć myszy"
+  },
+  "setShortcut": {
+    "message": "Ustaw skrót"
+  },
   "permissionAction_press": {
     "message": "nacisnąć klawisz"
   },
@@ -129,6 +138,9 @@
   },
   "permissionAction_upload": {
     "message": "przesłać plik"
+  },
+  "permissionAction_uploads": {
+    "message": "przesłać kilka plików"
   },
   "permissionAction_download": {
     "message": "pobrać"
@@ -194,7 +206,7 @@
     "message": "Po"
   },
   "logUnavailable": {
-    "message": "Nie udało się otworzyć dziennika."
+    "message": "Nie udało się otworzyć dziennika. Sprawdź połączenie w menu Browsen i odśwież."
   },
   "languageTag": {
     "message": "pl"
@@ -202,14 +214,17 @@
   "cmdPanicStop": {
     "message": "Zatrzymaj teraz"
   },
+  "statusWaiting": {
+    "message": "Agent czeka na Twoją odpowiedź"
+  },
+  "statusOwn": {
+    "message": "Agent używa tej karty"
+  },
   "statusIdle": {
     "message": "Brak sesji na tej karcie"
   },
   "statusDisconnected": {
     "message": "Browsen jest rozłączony"
-  },
-  "shortcutUnassigned": {
-    "message": "Nie przypisano skrótu"
   },
   "statusUnavailable": {
     "message": "Nie udało się sprawdzić stanu"
@@ -321,15 +336,158 @@
     "message": "przywrócić zapisaną sesję"
   },
   "viewerAccessLabel": {
-    "message": "Live viewer"
+    "message": "Podgląd na żywo"
   },
   "viewerAccess_off": {
-    "message": "Off"
+    "message": "Wyłączony"
   },
   "viewerAccess_agent": {
-    "message": "Agent tabs only"
+    "message": "Tylko karty agenta"
   },
   "viewerAccess_all": {
-    "message": "All tabs"
+    "message": "Wszystkie karty"
+  },
+  "statusShared": {
+    "message": "Ta karta jest udostępniona agentowi"
+  },
+  "statusActive": {
+    "message": "Połączono · praca w tle"
+  },
+  "shareTab": {
+    "message": "Udostępnij tę kartę agentowi"
+  },
+  "unshareTab": {
+    "message": "Przestań udostępniać tę kartę"
+  },
+  "permissionNoAskWarning": {
+    "message": "Uwaga. Agent może działać bez pytania."
+  },
+  "logFailed": {
+    "message": "Nie ukończono"
+  },
+  "logDenied": {
+    "message": "Odmowa uprawnień"
+  },
+  "pairTitle": {
+    "message": "Pair this profile with Browsen"
+  },
+  "pairChallenge": {
+    "message": "Code from browsen setup"
+  },
+  "pairConfirm": {
+    "message": "Confirm and show local code"
+  },
+  "pairInvalid": {
+    "message": "That code is not valid. Copy the whole code shown in the terminal."
+  },
+  "updatePending": {
+    "message": "Browsen został zaktualizowany. Załaduj go ponownie na stronie rozszerzeń, aby użyć nowej wersji."
+  },
+  "logTimeout": {
+    "message": "Upłynął limit czasu"
+  },
+  "logStopped": {
+    "message": "Zatrzymano"
+  },
+  "logDialog": {
+    "message": "Strona wyświetlała okno dialogowe"
+  },
+  "logNotFound": {
+    "message": "Nie znaleziono elementu"
+  },
+  "logRange": {
+    "message": "Przechowywane jest tylko ostatnie 90 dni."
+  },
+  "logMissed": {
+    "message": "Nie wykonano: Browsen nie działał o zaplanowanej porze"
+  },
+  "logDisconnected": {
+    "message": "Przeglądarka nie była połączona"
+  },
+  "logTabCut": {
+    "message": "Sterowanie kartą przerwano w przeglądarce"
+  },
+  "logNotOwned": {
+    "message": "Karta nie należała już do agenta"
+  },
+  "permissionSiteUntil": {
+    "message": "do $one$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "goToTab": {
+    "message": "Przejdź do karty"
+  },
+  "permissionHelpRead": {
+    "message": "Czyta udostępnione karty. Niczego nie otwiera ani nie zmienia."
+  },
+  "permissionHelpAll": {
+    "message": "Pyta przed każdą zmianą na stronie."
+  },
+  "permissionHelpSites": {
+    "message": "Na dozwolonych stronach pyta tylko przed trwałym usunięciem i zmianą dostępu."
+  },
+  "permissionHelp": {
+    "message": "Pyta przed wysłaniem, płatnością, usunięciem lub publikacją."
+  },
+  "viewerHelp": {
+    "message": "Pozwala oglądać i obsługiwać karty agenta z innej aplikacji."
+  },
+  "viewerHelpAll": {
+    "message": "Pozwala oglądać i obsługiwać wszystkie Twoje karty z innej aplikacji, nie tylko karty agenta."
+  },
+  "pairHelp": {
+    "message": "Wklej kod pokazany przez browsen setup w terminalu. Wystarczy zrobić to raz."
+  },
+  "disconnectedHelp": {
+    "message": "Otwórz aplikację agenta, na przykład Claude lub Codex, i używaj w niej Browsen."
+  },
+  "pairNext": {
+    "message": "Wróć do terminala i powtórz polecenie browsen setup, dodając: --resume --code"
+  },
+  "statusTaken": {
+    "message": "Agent już nie używa tej karty. Udostępnij ją, aby mu ją oddać."
+  },
+  "logSearch": {
+    "message": "Szukaj po stronie lub czynności"
+  },
+  "logOlder": {
+    "message": "Pokaż wcześniejsze"
+  },
+  "logFilterAll": {
+    "message": "Wszystko"
+  },
+  "logFilterDelicate": {
+    "message": "Wrażliwe"
+  },
+  "logFilterFailed": {
+    "message": "Nieudane"
+  },
+  "logNoMatch": {
+    "message": "Nic nie pasuje do wyszukiwania."
+  },
+  "logByYou": {
+    "message": "Twoja zgoda"
+  },
+  "logBySite": {
+    "message": "Na podstawie zgody dla strony"
+  },
+  "logByLevel": {
+    "message": "Bez pytania, zgodnie z Twoim poziomem"
+  },
+  "logBySchedule": {
+    "message": "Zaplanowane zadanie, które zatwierdzono"
+  },
+  "moreSettings": {
+    "message": "Więcej ustawień"
+  },
+  "copy": {
+    "message": "Kopiuj"
+  },
+  "copied": {
+    "message": "Skopiowano."
   }
 }

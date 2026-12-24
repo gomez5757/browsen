@@ -17,7 +17,8 @@
  *   node scripts/bench/bucle-eval.mjs --restore
  */
 
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { measureProcess, measureStatus, minOf2Legacy, percentileUpperRank, summarizeSamples } from './runtime-matrix.mjs';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, cpSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { connect as netConnect, createServer as netCreateServer } from 'node:net';
@@ -79,7 +80,7 @@ const REGLAS = {
   'io.native_framing_500_small_ms': { dir: 'min', rel: 0.25, abs: 2.5 },
 
   // Puente / CLI / MCP (latencias reales de punta a punta)
-  'bridge.cli_status_wall_ms': { dir: 'min', rel: 0.25, abs: 80 },
+  'bridge.cli_status_p50_ms': { dir: 'min', rel: 0.25, abs: 80 },
   'bridge.mcp_cold_start_ms': { dir: 'min', rel: 0.25, abs: 40 },
   'bridge.mcp_dispatch_p50_ms': { dir: 'min', rel: 0.25, abs: 0.5 },
   'bridge.mcp_dispatch_p95_ms': { dir: 'min', rel: 0.30, abs: 1.5 },
@@ -94,8 +95,8 @@ const REGLAS = {
   // Memoria / higiene de fugas
   'memoria.watch_requests_leak': { dir: 'min', rel: 0.0, abs: 0 },
   'memoria.viewer_backpressure_leak': { dir: 'eq_zero' },
-  'memoria.cli_mcp_rss_mb': { dir: 'min', rel: 0.12, abs: 5.0 },
-  'memoria.native_host_rss_mb': { dir: 'min', rel: 0.12, abs: 5.0 },
+  'memoria.cli_mcp_active_rss_mb': { dir: 'min', rel: 0.12, abs: 5.0 },
+  'memoria.native_host_active_rss_mb': { dir: 'min', rel: 0.12, abs: 5.0 },
 
   // Integridad (perfil rapido y completo)
   'integridad.build_chrome_ok': { dir: 'bool_true' },
@@ -166,9 +167,7 @@ function p25(values) {
 
 function pct(values, p) {
   if (!values.length) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  const idx = Math.min(sorted.length - 1, Math.max(0, Math.round((p / 100) * (sorted.length - 1))));
-  return round(sorted[idx], 3);
+  return round(percentileUpperRank(values, p / 100), 3);
 }
 
 function measureMedianMs(fn, { warmup = 3, runs = 9 } = {}) {
@@ -579,9 +578,9 @@ export { runSteps } from '${mv3('run-steps.ts')}';
         tabId,
         root: { tabId },
         children: new Map(),
-        inflight: new Map(),
+        reqs: new Map(),
         signal: new AbortController().signal,
-        navSeq: 1,
+        navs: 1,
         check: () => {},
         remaining: () => 15_000,
       });
@@ -823,91 +822,16 @@ export { runSteps } from '${mv3('run-steps.ts')}';
 // ---------------------------------------------------------------------------
 // Suite 2B: Monorepo completo (CLI/Bridge, MCP, Tokens, Native Host, ViewerHub)
 // ---------------------------------------------------------------------------
-function measureChildRssMb(importSpec) {
-  const code = `import(${JSON.stringify(importSpec)}).then(() => {
-    console.log(JSON.stringify({ rss: process.memoryUsage().rss / 1048576 }));
-  });`;
-  const res = runCmd(process.execPath, ['--input-type=module', '-e', code], REPO_ROOT, 30_000);
-  if (!res.ok) return 0;
-  const line = res.stdout.trim().split('\n').pop() || '';
-  try {
-    return round(JSON.parse(line).rss || 0, 1);
-  } catch {
-    return 0;
-  }
-}
-
-async function measureMcpColdStartAndRss() {
-  const binPath = path.join(REPO_ROOT, 'packages/cli-mcp/dist/bin.js');
-  return new Promise((resolve) => {
-    const t0 = performance.now();
-    const child = spawn(process.execPath, [binPath, 'mcp', '--mode', 'interactive'], {
-      cwd: REPO_ROOT,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      windowsHide: true,
-    });
-    let buf = '';
-    let gotInit = false;
-    let done = false;
-    const finish = (coldMs) => {
-      if (done) return;
-      done = true;
-      try { child.stdin.end(); } catch {}
-      try { child.kill(); } catch {}
-      resolve({ mcp_cold_start_ms: round(coldMs, 1) });
-    };
-    const timer = setTimeout(() => finish(performance.now() - t0), 15_000);
-    child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (chunk) => {
-      buf += chunk;
-      let nl;
-      while ((nl = buf.indexOf('\n')) !== -1) {
-        const line = buf.slice(0, nl).trim();
-        buf = buf.slice(nl + 1);
-        if (!line) continue;
-        try {
-          const msg = JSON.parse(line);
-          if (msg.id === 1 && !gotInit) {
-            gotInit = true;
-            child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
-            child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }) + '\n');
-          } else if (msg.id === 2) {
-            clearTimeout(timer);
-            finish(performance.now() - t0);
-          }
-        } catch {}
-      }
-    });
-    child.on('error', () => { clearTimeout(timer); finish(performance.now() - t0); });
-    child.stdin.write(JSON.stringify({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'initialize',
-      params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'bucle-eval', version: '1.0.0' } },
-    }) + '\n');
-  });
-}
-
 async function measureMonorepoAndBridge() {
-  // 1) Arranque real de `browsen status` (mediana de 2 ejecuciones)
-  const binPath = path.join(REPO_ROOT, 'packages/cli-mcp/dist/bin.js');
-  const statusTimes = [];
-  for (let i = 0; i < 2; i++) {
-    const t0 = performance.now();
-    runCmd(process.execPath, [binPath, 'status'], REPO_ROOT, 20_000);
-    statusTimes.push(performance.now() - t0);
-  }
-  const cli_status_wall_ms = round(statusTimes.sort((a, b) => a - b)[0], 1);
-
-  // 2) Cold start MCP real + RSS de procesos cli-mcp y native-host
-  const { mcp_cold_start_ms } = await measureMcpColdStartAndRss();
+  const statusSamples = Array.from({ length: 5 }, () => measureStatus());
+  const status = summarizeSamples(statusSamples);
+  const mcp = await measureProcess();
+  const nativeHost = await measureProcess('native-host');
+  const firstFailure = status.firstFailure ?? [mcp, nativeHost].find(s => s.error) ?? null;
+  const mb = bytes => bytes == null ? null : round(bytes / 1048576, 1);
   const mcpModUrl = pathToFileURL(path.join(REPO_ROOT, 'packages/cli-mcp/dist/mcp-server.js')).href;
   const nativeStdioUrl = pathToFileURL(path.join(REPO_ROOT, 'packages/native-host/dist/native-stdio.js')).href;
-  const nativeTransportUrl = pathToFileURL(path.join(REPO_ROOT, 'packages/native-host/dist/transport.js')).href;
   const viewerHubUrl = pathToFileURL(path.join(REPO_ROOT, 'packages/relay-bridge/dist/viewer-hub.js')).href;
-
-  const cli_mcp_rss_mb = measureChildRssMb(mcpModUrl);
-  const native_host_rss_mb = measureChildRssMb(nativeTransportUrl);
 
   // 3) Catalogos MCP (tokens BPE) + overhead puro de despacho JSON-RPC (50 llamadas)
   const { createMcpServer } = await import(mcpModUrl);
@@ -1059,8 +983,11 @@ async function measureMonorepoAndBridge() {
 
   return {
     bridge: {
-      cli_status_wall_ms,
-      mcp_cold_start_ms,
+      cli_status_p50_ms: status.p50,
+      cli_status_p95_ms: status.p95,
+      minOf2Legacy: minOf2Legacy(statusSamples),
+      runtime: { firstFailure, status, statusSamples, mcp, nativeHost },
+      mcp_cold_start_ms: mcp.error ? null : round(mcp.readyMs, 1),
       mcp_dispatch_p50_ms,
       mcp_dispatch_p95_ms,
       ipc_roundtrip_p50_ms,
@@ -1079,8 +1006,10 @@ async function measureMonorepoAndBridge() {
     },
     memExtra: {
       viewer_backpressure_leak,
-      cli_mcp_rss_mb,
-      native_host_rss_mb,
+      cli_mcp_import_rss_mb: mb(mcp.importRssBytes),
+      native_host_import_rss_mb: mb(nativeHost.importRssBytes),
+      cli_mcp_active_rss_mb: mb(mcp.rssBytes),
+      native_host_active_rss_mb: mb(nativeHost.rssBytes),
     },
   };
 }
@@ -1302,12 +1231,15 @@ function printHumanSummary(report) {
     ['io.wait_load_complete_ms', `${report.io.wait_load_complete_ms} ms`],
     ['io.native_framing_1mb / 500_small', `${report.io.native_framing_1mb_ms} ms / ${report.io.native_framing_500_small_ms} ms`],
     ['cpu.viewer_hub_60frames_ms', `${report.cpu.viewer_hub_60frames_ms} ms`],
-    ['bridge.cli_status / mcp_cold_start', `${report.bridge.cli_status_wall_ms} ms / ${report.bridge.mcp_cold_start_ms} ms`],
+    ['bridge.cli_status p50 / p95', `${report.bridge.cli_status_p50_ms} ms / ${report.bridge.cli_status_p95_ms} ms`],
+    ['bridge.cli_status minOf2Legacy / mcp_cold_start', `${report.bridge.minOf2Legacy} ms / ${report.bridge.mcp_cold_start_ms} ms`],
+    ['bridge.firstFailure', report.bridge.runtime.firstFailure?.error ?? 'none'],
     ['bridge.mcp_dispatch p50 / p95', `${report.bridge.mcp_dispatch_p50_ms} ms / ${report.bridge.mcp_dispatch_p95_ms} ms`],
     ['bridge.ipc_roundtrip p50 / p95', `${report.bridge.ipc_roundtrip_p50_ms} ms / ${report.bridge.ipc_roundtrip_p95_ms} ms`],
     ['tokens.interactive / strict_read / tree', `${report.tokens.catalog_interactive_bpe} / ${report.tokens.catalog_strict_read_bpe} / ${report.tokens.tree_heavy_page_bpe} BPE`],
     ['memoria.watch_leak / viewer_leak', `${report.memoria.watch_requests_leak} / ${report.memoria.viewer_backpressure_leak}`],
-    ['memoria.cli_mcp_rss / native_host_rss', `${report.memoria.cli_mcp_rss_mb} MB / ${report.memoria.native_host_rss_mb} MB`],
+    ['memoria.import RSS MCP / native', `${report.memoria.cli_mcp_import_rss_mb} MB / ${report.memoria.native_host_import_rss_mb} MB`],
+    ['memoria.active RSS MCP / native', `${report.memoria.cli_mcp_active_rss_mb} MB / ${report.memoria.native_host_active_rss_mb} MB`],
   ];
   if (report.integridad) {
     rows.push(['integridad.build_chrome / audit_stores', `${report.integridad.build_chrome_ok} / ${report.integridad.audit_stores_ok}`]);
