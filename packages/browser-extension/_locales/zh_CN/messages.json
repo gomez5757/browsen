@@ -11,6 +11,9 @@
   "permissionPending": {
     "message": "待处理的权限"
   },
+  "permissionQuotes": {
+    "message": "«»"
+  },
   "permissionSiteNoExpiry": {
     "message": "永不过期"
   },
@@ -40,6 +43,9 @@
   },
   "recipeDone": {
     "message": "计划的配方已完成"
+  },
+  "recordNow": {
+    "message": "正在录制任务：点击此处并操作一次"
   },
   "recipeFailed": {
     "message": "计划的配方未完成"
@@ -175,15 +181,6 @@
   "logTime": {
     "message": "时间"
   },
-  "logSite": {
-    "message": "网站"
-  },
-  "logSummary": {
-    "message": "执行内容"
-  },
-  "logOutcome": {
-    "message": "结果"
-  },
   "logPrevious": {
     "message": "上一页"
   },
@@ -196,9 +193,6 @@
   "logEmpty": {
     "message": "这一天没有活动。"
   },
-  "logSuccess": {
-    "message": "成功"
-  },
   "logBefore": {
     "message": "操作前"
   },
@@ -207,6 +201,9 @@
   },
   "logUnavailable": {
     "message": "无法打开日志。请在 Browsen 菜单中检查是否已连接，然后刷新。"
+  },
+  "logRecipesUnavailable": {
+    "message": "无法加载流程与任务。请在 Browsen 菜单中检查是否已连接，然后刷新。"
   },
   "languageTag": {
     "message": "zh-CN"
@@ -294,6 +291,9 @@
   },
   "spacesHeading": {
     "message": "代理空间"
+  },
+  "defaultSpace": {
+    "message": "代理"
   },
   "closeSpace": {
     "message": "关闭"
@@ -469,6 +469,9 @@
   "logNoMatch": {
     "message": "没有匹配的记录。"
   },
+  "logNoneOfKind": {
+    "message": "当天没有此类操作。"
+  },
   "logByYou": {
     "message": "由你允许"
   },
@@ -489,5 +492,102 @@
   },
   "copied": {
     "message": "已复制。"
+  },
+  "profileCleared": {
+    "message": "名称已清除。"
+  },
+  "logSiteBlocked": {
+    "message": "网站已屏蔽"
+  },
+  "logInterrupted": {
+    "message": "中途中断；请在网站上查看是否已完成"
+  },
+  "sharedTabsHeading": {
+    "message": "你正在共享的标签页"
+  },
+  "unshareTabShort": {
+    "message": "停止共享"
+  },
+  "unshareAllTabs": {
+    "message": "全部停止共享"
+  },
+  "logClearFilters": {
+    "message": "清除筛选"
+  },
+  "permissionAllow24h": {
+    "message": "允许 24 小时（含付款）"
+  },
+  "recordingActive": {
+    "message": "Recording recipe on $one$ · $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "recordingStepOne": {
+    "message": "1 step"
+  },
+  "recordingStepsMany": {
+    "message": "$one$ steps",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "recordingStop": {
+    "message": "Stop"
+  },
+  "logTabActivity": {
+    "message": "活动"
+  },
+  "logTabRecipes": {
+    "message": "流程与任务"
+  },
+  "logSchedulesHeading": {
+    "message": "定时任务"
+  },
+  "logRecipesHeading": {
+    "message": "已保存流程"
+  },
+  "logRecipesAllEmpty": {
+    "message": "还没有保存的流程或定时任务。请让助手录制一个重复任务。"
+  },
+  "logSchedulesEmpty": {
+    "message": "暂无定时任务。"
+  },
+  "logRecipesEmpty": {
+    "message": "暂无已保存流程。"
+  },
+  "logRecipeDelete": {
+    "message": "删除"
+  },
+  "logScheduleRemove": {
+    "message": "移除"
+  },
+  "logRecipeConfirmDelete": {
+    "message": "删除此流程及其定时任务？"
+  },
+  "logScheduleConfirmRemove": {
+    "message": "移除此定时任务？"
+  },
+  "logScheduleNext": {
+    "message": "下次运行："
+  },
+  "logScheduleNoNext": {
+    "message": "无下次运行"
+  },
+  "logScheduleLastOk": {
+    "message": "正常"
+  },
+  "logScheduleLastFail": {
+    "message": "失败"
+  },
+  "logRecipeInvalid": {
+    "message": "文件无效"
   }
 }

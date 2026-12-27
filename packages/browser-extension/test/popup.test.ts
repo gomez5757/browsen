@@ -49,6 +49,14 @@ class ElementStub extends EventTarget {
     this.append(...nodes);
   }
 
+  after(...nodes: ElementStub[]): void {
+    for (const node of nodes) node.remove();
+    if (!this.parent) return;
+    const at = this.parent.nodes.indexOf(this) + 1;
+    for (const node of nodes) node.parent = this.parent;
+    this.parent.nodes.splice(at, 0, ...nodes);
+  }
+
   remove(): void {
     if (!this.parent) return;
     this.clearFocus();
@@ -128,7 +136,7 @@ const spaces = [firstSpace, { space: 'Review', count: 1 }];
 const flush = () => new Promise<void>(resolve => setImmediate(resolve));
 
 async function openPopup(initial = status(), messages: Record<string, string> = {}, storage?: object,
-  grants: { host: string; expiresAt: number | null }[] = [], approvals: { id: string; text: string; origin: string }[] = []) {
+  grants: { host: string; expiresAt: number | null }[] = [], approvals: { id: string; text: string; origin: string; tab?: number }[] = []) {
   vi.resetModules();
   const document = new DocumentStub();
   let state: StatusResponse = initial;
@@ -219,6 +227,8 @@ it('shows the saved profile name and sends a new one to the worker on a user cha
   const storage = { local: { get: vi.fn(async () => ({ profileName: 'Browser 2' })) }, onChanged: { addListener: vi.fn() } };
   const { node, sendMessage } = await openPopup(status(), {}, storage);
   const input = node('profile-name') as unknown as ElementStub & { value: string };
+  const settings = new ElementStub('details');
+  settings.append(node('profile'));
   expect(node('profile').hidden).toBe(false);
   expect(input.value).toBe('Browser 2');
   input.value = 'Expertis';
@@ -231,6 +241,8 @@ it('shows the saved profile name and sends a new one to the worker on a user cha
   await flush();
   expect(sendMessage).toHaveBeenCalledWith({ type: 'browsen:profile', name: 'Expertis' });
   expect(node('feedback').textContent).toBe('Perfil guardado.');
+  // Found by the tester on 2026-12-25: it came out at the end of the menu, out of sight.
+  expect(settings.children).toEqual([node('profile'), node('feedback')]);
   // Found by the tester on 2026-12-24: closing the menu while typing lost the name.
   input.value = 'Trabajo';
   const typed = new Event('input');
@@ -435,7 +447,7 @@ it('stops sessions from the stop button and resumes Browsen', async () => {
   setStatus(status({ panicked: true }));
   node('panic').click();
   await flush();
-  expect(node('feedback').textContent).toBe('Sessions stopped');
+  expect(node('feedback').textContent).toBe('');
   expect(sendMessage.mock.calls.filter(([message]) => message.type === 'browsen:panic')).toHaveLength(1);
   expect(node('status').dataset.state).toBe('panicked');
   setStatus(status());
@@ -496,6 +508,33 @@ it('shares and unshares the current web tab only on a trusted click', async () =
   expect(node('status').textContent).toBe('This tab is shared with the agent');
 });
 
+it('says which agent asks when two do, and leads to the tab, found by the tester on 2026-12-25', async () => {
+  const ask = (id: string, tab: number) => ({ id: id.repeat(16), text: 'El agente quiere borrar.', origin: '', tab });
+  const pending = [ask('a', 1), ask('b', 2)];
+  const { node, notify } = await openPopup(status(), {}, undefined, [], pending);
+  const update = vi.fn(async () => ({ windowId: 7 })), focus = vi.fn(async () => ({}));
+  Object.assign(chrome, {
+    tabs: { get: async (id: number) => ({ groupId: id * 10 }), update }, windows: { update: focus },
+    tabGroups: { get: async (id: number) => ({ title: id === 10 ? 'Browsen · agente' : 'Browsen · agente 2' }) },
+  });
+  pending.splice(0, 2, ask('c', 1));
+  notify();
+  await flush();
+  const list = node('approvals-list'), who = (row: number) => list.children[row]!.children[0]!.children[0]!;
+  expect([who(0).textContent, who(0).hidden]).toEqual(['agent', true]);
+  pending.push(ask('d', 2));
+  notify();
+  await flush();
+  expect(node('approvals-list').children[0]!.children.filter(({ tag }) => tag === 'button').map(({ className }) => className).slice(0, 2)).toEqual(['done', 'cancelled']);
+  expect([who(0), who(1)].map(({ textContent, hidden }) => [textContent, hidden])).toEqual([['agent', false], ['agent 2', false]]);
+  const go = list.children[1]!.children[3]!;
+  expect(go.textContent).toBe('Ir a la pestaña');
+  go.dispatchEvent(new Event('click'));
+  await flush();
+  expect(update).toHaveBeenCalledWith(2, { active: true });
+  expect(focus).toHaveBeenCalledWith(7, { focused: true });
+});
+
 it('keeps pending rows in place and ignores a click on one that just moved', async () => {
   const pending = ['aaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbb'].map(id => ({ id, text: id, origin: '' }));
   const { node, notify, sendMessage } = await openPopup(status(), {}, undefined, [], pending);
@@ -518,9 +557,36 @@ it('keeps pending rows in place and ignores a click on one that just moved', asy
   const answer = { type: 'browsen:approval-answer', id: 'bbbbbbbbbbbbbbbb', answer: 'done' };
   await press(second.children[1]!);
   expect(sendMessage).not.toHaveBeenCalledWith(answer);
+  expect(second.children[1]!.attributes.get('aria-disabled')).toBe('true');
   time += 501;
   await press(second.children[1]!);
+  expect(sendMessage).not.toHaveBeenCalledWith(answer);
+  time += 600;
+  await press(second.children[1]!);
   expect(sendMessage).toHaveBeenCalledWith(answer);
+  now.mockRestore();
+});
+
+it('does not share the tab with a click aimed at the row that was there, found by the tester on 2026-12-25', async () => {
+  const pending = [{ id: 'aaaaaaaaaaaaaaaa', text: 'a', origin: '' }];
+  const { node, sendMessage } = await openPopup(status({ currentTab: { id: 4, shared: false, shareable: true } }), {}, undefined, [], pending);
+  let time = performance.now() + 2000;
+  const now = vi.spyOn(performance, 'now').mockImplementation(() => time);
+  const press = async (target: { dispatchEvent(event: Event): unknown }) => {
+    const click = new Event('click');
+    Object.defineProperty(click, 'isTrusted', { value: true });
+    target.dispatchEvent(click);
+    await flush();
+  };
+  await press(node('approvals-list').children[0]!.children[1]!);
+  expect(node('approvals').hidden).toBe(true);
+  const share = expect.objectContaining({ type: 'browsen:share-tab' });
+  time += 1000;
+  await press(node('share-tab'));
+  expect(sendMessage).not.toHaveBeenCalledWith(share);
+  time += 200;
+  await press(node('share-tab'));
+  expect(sendMessage).toHaveBeenCalledWith(share);
   now.mockRestore();
 });
 
@@ -528,6 +594,49 @@ it.each([['0.13.0.2', true], ['0.13.0.1', false]])('says that another build wait
   vi.stubGlobal('fetch', async () => ({ json: async () => ({ version }) }));
   const { node } = await openPopup();
   expect(node('status').textContent.includes('Browsen was updated')).toBe(waits);
+});
+
+it('does not disable approval buttons on first open, shows count when >1, and hides runningCount while waiting', async () => {
+  const pending = [
+    { id: 'aaaaaaaaaaaaaaaa', text: 'Ask 1', origin: '' },
+    { id: 'bbbbbbbbbbbbbbbb', text: 'Ask 2', origin: '' },
+  ];
+  const { node } = await openPopup(status({ runningCount: 1 }), {}, undefined, [], pending);
+  expect(node('approvals-heading').textContent).toBe('Permisos pendientes (2)');
+  const firstAllow = node('approvals-list').children[0]!.children[1]!;
+  expect(firstAllow.attributes.get('aria-disabled')).toBeUndefined();
+  expect(node('activity').hidden).toBe(true);
+});
+
+it('shows sharedTabs list with per-row unshare, unshare-all, and red panic button', async () => {
+  const sharedTabs = [
+    { id: 10, title: 'Mail', origin: 'https://mail.test' },
+    { id: 11, title: 'Docs', origin: 'https://docs.test' },
+  ];
+  const { node, sendMessage } = await openPopup(status({ sharedTabs }));
+  expect(node('shared-tabs').hidden).toBe(false);
+  expect(node('panic').className).toBe('panic');
+  const rows = node('shared-tabs-list').children;
+  expect(rows).toHaveLength(2);
+  expect(rows[0]!.children[0]!.textContent).toBe('Mail · mail.test');
+  const click = new Event('click');
+  Object.defineProperty(click, 'isTrusted', { value: true });
+  rows[0]!.children[1]!.dispatchEvent(click);
+  await flush();
+  expect(sendMessage).toHaveBeenCalledWith({ type: 'browsen:unshare-tab', tabId: 10 });
+  const clickAll = new Event('click');
+  Object.defineProperty(clickAll, 'isTrusted', { value: true });
+  node('unshare-all').dispatchEvent(clickAll);
+  await flush();
+  expect(sendMessage).toHaveBeenCalledWith({ type: 'browsen:unshare-all' });
+});
+
+it('groups initial storage.local.get into a single call', async () => {
+  const get = vi.fn(async () => ({ permissionLevel: 'ask_all', viewerAccess: 'agent', profileName: 'Work' }));
+  const storage = { local: { get }, onChanged: { addListener: vi.fn() } };
+  await openPopup(status(), {}, storage);
+  expect(get).toHaveBeenCalledTimes(1);
+  expect(get).toHaveBeenCalledWith(['permissionLevel', 'viewerAccess', 'profileName']);
 });
 
 it('says that it got no answer instead of staying blank', async () => {

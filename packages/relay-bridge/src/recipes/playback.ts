@@ -16,9 +16,9 @@ const navActions = new Set(['click', 'press', 'upload', 'choose', 'check', 'sele
 export const couldChangeData = (steps: Recipe['steps']) => steps.some(step =>
   navActions.has(step.do) || step.do === 'drag' || step.do === 'fill' || step.dialog !== undefined);
 const transient = /^(?:(?:NO_EXTENSION_CONNECTED|EXTENSION_DISCONNECTED|TAB_DISCONNECTED|RUN_DEADLINE|WAIT_TIMEOUT|HTTP_5XX)(?:$|:)|net::ERR_[A-Z_]+)/;
-const interrupted = /^(?:CANCELLED|PANIC_ACTIVE|NO_EXTENSION_CONNECTED|EXTENSION_DISCONNECTED|BROWSER_NOT_CONNECTED|PROFILE_NOT_CONNECTED|ACTION_NOT_ALLOWED)(?:$|:)/;
+const interrupted = /^(?:CANCELLED|PANIC_ACTIVE|NO_EXTENSION_CONNECTED|EXTENSION_DISCONNECTED|BROWSER_NOT_CONNECTED|PROFILE_NOT_CONNECTED|ACTION_NOT_ALLOWED|MODE_REVOKED|MODE_EPOCH_STALE)(?:$|:)/;
 export const originFailure = /^(?:ORIGIN_CHANGED|SITE_BLOCKED)(?:$|:)/;
-const lostExecution = /^(?:EXTENSION_DISCONNECTED|EXEC_TIMEOUT|CANCELLED|PANIC_ACTIVE|TAB_DISCONNECTED|RUN_DEADLINE)(?:$|:)/;
+const lostExecution = /^(?:EXTENSION_DISCONNECTED|EXEC_TIMEOUT|CANCELLED|PANIC_ACTIVE|TAB_DISCONNECTED|RUN_DEADLINE|MODE_EPOCH_STALE)(?:$|:)/;
 const findFailure = /^(?:FIND_NO_MATCH|FIND_NOT_FOUND|ELEMENT_NOT_FOUND|REF_[A-Z_]+)(?:$|:)/;
 
 /** Match the forms an extension reply may use for a bound secret. */
@@ -51,6 +51,8 @@ export type Playback = {
   error?: string;
   stop?: boolean;
   uncertain?: boolean;
+  /** Stopped at an approval the user never gave, with nothing changed before it. */
+  untouched?: boolean;
   reply?: Fields;
   rateLimit?: { reset: number; retryAfter: number; status?: number };
 };
@@ -75,6 +77,8 @@ type Options = {
   signal?: AbortSignal | undefined;
   tabId?: number | undefined;
   batch?: boolean | undefined;
+  /** Which element of how many, for the text of an approval. */
+  item?: string;
   beforeDispatch?: (() => void) | undefined;
   daemon?: Fields;
   saveRepairs?: boolean;
@@ -133,7 +137,7 @@ async function play(options: Options): Promise<Playback> {
     if (signal?.aborted) return finish({ ok: false, error: 'CANCELLED', attempts });
     if (canChangeData) options.beforeDispatch?.();
     const run = await call('tab.run', json({ tabId, steps: steps.map(step => step.do === 'wait' && step.idle ? { ...step, __daemon: true } : step), expectedOrigin: origin, snapshot,
-      __daemon: { recipe: true, folder: recipe.id, ...options.daemon } }), 118_000);
+      __daemon: { recipe: true, folder: recipe.id, ...(options.item && { item: options.item }), ...options.daemon } }), 118_000);
     const contents = run.ok ? asRecord(run.result) : {};
     if (options.daemon?.probe === true && contents.probe === 'stopped_before_delicate')
       return finish({ ok: true, attempts, reply: { stoppedBefore: contents.stoppedBefore } });
@@ -151,7 +155,9 @@ async function play(options: Options): Promise<Playback> {
         (!!options.daemon?.planId && step.do === 'fill'))));
     // Lost replies can hide actions that ran before the connection or debugger went away.
     const lostReply = (!run.ok || options.daemon?.planId !== undefined) && lostExecution.test(error ?? '');
-    const uncertain = changed || (lostReply && canChangeData);
+    const before = !run.ok && run.asked !== undefined ? steps.slice(0, run.asked) : undefined;
+    const untouched = before !== undefined && !before.some(step => navActions.has(step.do) || step.do === 'drag' || step.do === 'goto' || step.dialog !== undefined);
+    const uncertain = changed || (lostReply && canChangeData && !untouched);
     const { reset, retryAfter, status } = asRecord(contents.rateLimit);
     const rateLimit = options.daemon?.planId && (error === 'RATE_LIMIT' || typeof status === 'number') ? {
       reset: typeof reset === 'number' && Number.isFinite(reset) ? reset : 0,
@@ -182,7 +188,7 @@ async function play(options: Options): Promise<Playback> {
       if (find?.success && findFailure.test(error) && !signal?.aborted && !options.batch) {
         Object.assign(reply, { failedStep, find: find.data, hint: await hint(call, tabId, find.data.name).catch(() => '') });
       }
-      return finish({ ok: false, error, attempts, ...(failedStep !== undefined && { step: failedStep }), uncertain, reply });
+      return finish({ ok: false, error, attempts, ...(failedStep !== undefined && { step: failedStep }), uncertain, ...(untouched && { untouched }), reply });
     }
     if (expect && options.daemon?.probe !== true) {
       const check = await call('tab.wait', json({
@@ -196,7 +202,7 @@ async function play(options: Options): Promise<Playback> {
       const verified = check.ok ? asRecord(check.result) : {};
       if (verified.ok !== true) {
         const code = check.ok ? asRecord(Array.isArray(verified.results) ? verified.results[0] : undefined).error : check.error;
-        const error = typeof code === 'string' && originFailure.test(code) ? code : 'RECIPE_UNVERIFIED';
+        const error = typeof code === 'string' && (originFailure.test(code) || code === 'HANDOVER_REQUIRED') ? code : 'RECIPE_UNVERIFIED';
         return finish({ ok: false, error, attempts, uncertain: changed, reply });
       }
     }

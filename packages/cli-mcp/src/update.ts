@@ -43,6 +43,8 @@ async function exists(path: string) {
   }
 }
 
+/** The browser points at a copy of Browsen this update knows nothing about. */
+export const foreign = 'foreign-registration';
 const vendor = { chrome: 'Google\\Chrome', brave: 'BraveSoftware\\Brave-Browser', edge: 'Microsoft\\Edge', firefox: 'Mozilla' };
 // Compare before replacing so recovery never overwrites a registration changed by the user.
 const registerWindows: Registration = async (browser, from, to) => {
@@ -60,9 +62,9 @@ const registerWindows: Registration = async (browser, from, to) => {
   await promisify(execFile)(exe, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
     { windowsHide: true, env: { ...process.env, BROWSEN_FROM: from, BROWSEN_TO: to } })
     // The raw error is the whole script in base64 and a PowerShell trace.
-    .catch(error => { throw new Error(/Unexpected native host/.test(String(error.stderr))
-      ? `El registro de ${browser} apunta a otra copia de Browsen, así que no se ha tocado. Vuelve a registrar el puente y repite la actualización.`
-      : `Windows no ha dejado cambiar el registro de ${browser}.`); });
+    .catch(error => { throw /Unexpected native host/.test(String(error.stderr))
+      ? new Error(`El registro de ${browser} apunta a otra copia de Browsen, así que no se ha tocado. Vuelve a registrar el puente y repite la actualización.`, { cause: foreign })
+      : new Error(`Windows no ha dejado cambiar el registro de ${browser}.`); });
 };
 
 async function atomic(path: string, data: unknown) {
@@ -153,28 +155,38 @@ export async function update(options: Options) {
   const { root, offline, sha256, resume, dryRun, register = registerWindows } = options;
   if (resume && (offline || dryRun || sha256)) throw new Error('Usa update --resume sin kit ni simulación.');
   if (!resume && (!offline || !sha256)) throw new Error('Usa update --offline <kit.zip o directorio> --sha256 <SHA-256 verificado del ZIP o de kit.json>.');
-  const source = offline ? await stat(offline) : undefined;
+  // Windows writes the sum in capitals.
+  const pin = sha256?.trim().toLowerCase();
+  if (pin && !digest.safeParse(pin).success) throw new Error('La suma SHA-256 no es válida: son 64 cifras y letras de la A a la F.');
+  const source = offline ? await stat(offline).catch(() => { throw new Error(`No se encuentra el kit: ${offline}`); }) : undefined;
   if (source && !source.isDirectory() && !source.isFile()) throw new Error('El kit debe ser un ZIP o un directorio.');
   const zip = source?.isFile();
-  const stage = zip ? await prepareZip(offline!, digest.parse(sha256)) :
-    (target?: string, extension?: string) => stageDirectory(offline!, sha256!, target, extension);
+  const stage = zip ? await prepareZip(offline!, pin!) :
+    (target?: string, extension?: string) => stageDirectory(offline!, pin!, target, extension);
   if (dryRun) return { state: 'dry-run', version: await stage() };
   const host = join(root, 'native-host');
   const active = join(host, 'active.json');
   const journal = join(host, 'update.json');
   const stable = join(root, 'extension');
-  const installedVersion = async () => String(JSON.parse(await readFile(active, 'utf8')).version ?? '');
-  const current = async () => release.parse(JSON.parse(await readFile(active, 'utf8')).release);
+  const readJson = async (path: string, advice: string) => {
+    try { return JSON.parse(await readFile(path, 'utf8')); }
+    catch { throw new Error(`No se puede leer ${path}. ${advice}`); }
+  };
+  const readActive = () => readJson(active, 'Vuelve a instalar el programa local, como en el paso 3 del README.');
+  const installedVersion = async () => String((await readActive()).version ?? '');
+  const current = async () => release.parse((await readActive()).release);
   const lock: Lock = options.lock ?? (await import(pathToFileURL(join(host, await current(), 'dist', 'transport.js')).href)).withLockOperation;
   return lock(join(host, 'install.lock'), async () => {
     const previous = await current();
     const pending = await exists(journal);
     if (pending && !resume) throw new Error('Recupera primero con browsen update --resume.');
     if (!pending && resume) return { state: 'idle' };
-    const j: Journal = pending ? journalSchema.parse(JSON.parse(await readFile(journal, 'utf8'))) : {
+    const j: Journal = pending ? journalSchema.parse(await readJson(journal, 'Es el apunte de una actualización a medias: bórralo y repite la actualización.')) : {
       previous, next: 'release-' + randomBytes(16).toString('hex'), registered: [], step: 'prepare',
     };
-    if (j.previous.toLowerCase() === j.next.toLowerCase() || ![j.previous, j.next].includes(previous)) throw new Error('El host activo ha cambiado.');
+    if (j.previous.toLowerCase() === j.next.toLowerCase()) throw new Error('El host activo ha cambiado.');
+    // The bridge was installed again after the failed update: only the leftovers go, the new one stays.
+    const replaced = ![j.previous, j.next].includes(previous);
     const old = join(host, j.previous);
     const next = join(host, j.next);
     const backup = join(root, j.next + '.previous');
@@ -190,8 +202,9 @@ export async function update(options: Options) {
         if (await exists(stable)) await rename(stable, staged);
         await rename(backup, stable);
       } else if (j.first && await exists(stable)) await rename(stable, staged);
-      if (steps.indexOf(j.step) >= steps.indexOf('manifests')) {
-        for (const browser of j.registered) await swap(browser, true);
+      if (!replaced && steps.indexOf(j.step) >= steps.indexOf('manifests')) {
+        // Found by the tester on 2026-12-25: a browser that points at another copy was never ours to put back, and stopping here blocked every later update.
+        for (const browser of j.registered) await swap(browser, true).catch(error => { if (!(error instanceof Error && error.cause === foreign)) throw error; });
       }
       await rm(pointer, { force: true });
       await rm(staged, { recursive: true, force: true });

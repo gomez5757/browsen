@@ -1,4 +1,4 @@
-import { ActivityLog, localLogDay, shownOutcome } from '@browsen/relay-bridge';
+import { ActivityLog, localLogDay, shownOutcome } from '@browsen/relay-bridge/activity-log';
 
 export function main(args: string[]): void {
   if (args.length > 1) throw new Error('Uso: browsen registro [AAAA-MM-DD]');

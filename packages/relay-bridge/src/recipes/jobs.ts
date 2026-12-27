@@ -34,6 +34,8 @@ const jobSchema = z.strictObject({
   inFlight: z.boolean().optional(), dispatchId: z.uuid().optional(),
   recipe: persistedRecipeSchema.optional(), batch: batchOptions.optional(),
   outcomes: z.array(outcomeSchema).max(5000).optional(),
+  // What each element takes, measured as it goes.
+  eachMs: z.number().nonnegative().optional(),
   resumeAt: z.int().optional(), limits: z.int().optional(), reason: z.string().optional(),
   // Grows with every save, so lines older than the whole file are never applied over it.
   seq: z.int().optional(),
@@ -42,24 +44,30 @@ type Job = z.infer<typeof jobSchema>;
 type JobOptions = Pick<Job, 'space' | 'browser' | 'snapshot' | 'onError' | 'recipe' | 'batch'>;
 type Run = ((job: Job, values: Items[number], tabId: number | undefined, beforeDispatch: () => void) => Promise<Playback>)
   // Closes the tabs a finished batch showed private rows in, so their addresses never reach the agent.
-  & { closeTabs?: (tabIds: number[]) => Promise<void> };
+  & { asking?: () => boolean; closeTabs?: (tabIds: number[]) => Promise<void> };
 const jobFile = /^\.job-([0-9a-f-]{36})\.json$/i;
 const maxRetainedJobs = 64;
 const jobRetentionMs = 7 * 86400_000;
 
-const publicStatus = ({ status, done, total, ok, failed, attempts, batch, resumeAt, reason }: Job) => ({
-  status, done, total, ok, failed, attempts, ...(batch && { etaMin: Math.ceil((total - done) * batch.paceMs / 60_000) }),
+export const usualElementMs = 600;
+const publicStatus = ({ status, done, total, ok, failed, attempts, batch, resumeAt, eachMs = usualElementMs, reason: noted }: Job, asking = false) => {
+  // Found by the tester on 2026-12-25: a batch cut while it waited for the user still asked for an approval nobody could give.
+  const reason = noted === 'WAITING_FOR_USER_APPROVAL' && status !== 'running' ? undefined : noted;
+  return {
+  status, done, total, ok, failed, attempts, ...(batch && { etaMin: Math.ceil((total - done) * (batch.paceMs + eachMs) / 60_000) }),
+  ...((asking || reason === 'WAITING_FOR_USER_APPROVAL') && { waitingFor: 'approval' }),
   ...(resumeAt && { resumeAt: new Date(resumeAt).toISOString() }), ...(reason && { reason }),
   ...(batch && status === 'stopped' && { next: reason === 'APPROVAL_DENIED'
     ? 'The user refused this batch in the browser. Do not repeat it unless they ask for it.'
     : 'Resolve the interruption and call browsen_recipe_run with jobId and resume: true.' }),
   ...(reason === 'WAITING_FOR_USER_APPROVAL' && { next: 'The user must approve the batch in the browser notification or tab card; call again with jobId and wait.' }),
-});
+  };
+};
 const errorCode = (error?: string) => /^(?:[A-Z][A-Z0-9_]{1,63}|net::ERR_[A-Z_]{1,48})(?::|$)/.exec(error ?? '')?.[0]
   .replace(/:$/, '') ?? 'RECIPE_RUN_FAILED';
 
 export class RecipeJobs {
-  readonly #active = new Map<string, { job: Job; settled: Promise<void>; notify: Set<() => void> }>();
+  readonly #active = new Map<string, { job: Job; asking?: (() => boolean) | undefined; settled: Promise<void>; notify: Set<() => void> }>();
 
   readonly #journal: ReceiptJournal;
 
@@ -157,7 +165,7 @@ export class RecipeJobs {
     return job;
   }
 
-  status(id: string) { return publicStatus(this.#load(id)); }
+  status(id: string) { return publicStatus(this.#load(id), this.#active.get(id)?.asking?.()); }
   details(id: string) {
     const { batch, browser } = this.#load(id);
     return { planned: batch !== undefined, browser };
@@ -269,15 +277,15 @@ export class RecipeJobs {
       throw new Error('RECIPE_JOB_LIMIT');
     this.#save(id, job);
     const notify = new Set<() => void>();
-    let tabId: number | undefined;
+    let tabId: number | undefined, playing: Promise<Playback> | undefined;
     const used = new Set<number>();
     let paceUntil = 0;
     const execute = async ({ check }: Reservation) => {
       delete job.resumeAt;
       delete job.reason;
       job.status = 'running';
-      let action: ReturnType<ReceiptJournal['prepare']> | undefined;
-      const result = await run(job, items[job.done]!, tabId, () => {
+      let action: ReturnType<ReceiptJournal['prepare']> | undefined, sentAt = 0;
+      const result = await (playing = run(job, items[job.done]!, tabId, () => {
         check();
         if (job.inFlight) return;
         const dispatchId = randomUUID();
@@ -289,8 +297,11 @@ export class RecipeJobs {
         job.inFlight = true;
         this.#note(id, job);
         action.append('dispatched');
-      });
+        sentAt = Date.now();
+      }));
       check();
+      // The wait for the user's approval does not count.
+      if (sentAt) job.eachMs = Math.round(((job.eachMs ?? Date.now() - sentAt) * 4 + Date.now() - sentAt) / 5);
       if (action?.fresh) {
         if (result.uncertain) action.append('effect_unknown');
         else if (result.ok) action.append('dispatched', true);
@@ -309,7 +320,7 @@ export class RecipeJobs {
       } else if (result.stop || signal?.aborted) {
         const originError = originFailure.test(result.error ?? '') ? errorCode(result.error) : undefined;
         if (originError) job.reason = originError;
-        else if (/^APPROVAL_(?:DENIED|TIMEOUT)$/.test(result.error ?? '')) job.reason = result.error;
+        else if (/^(?:APPROVAL_(?:DENIED|TIMEOUT)|MODE_REVOKED|MODE_EPOCH_STALE)$/.test(result.error ?? '')) job.reason = result.error;
         if (result.uncertain && !job.batch?.idempotent) this.#failure(job, originError ?? 'RECIPE_ITEM_UNCERTAIN', result.step ?? null, result.attempts);
         job.status = 'stopped';
       } else {
@@ -352,7 +363,9 @@ export class RecipeJobs {
     }, {});
     const settled = this.runner.wait(ctx, submitted.jobId, {
       afterVersion: Number.MAX_SAFE_INTEGER, waitMs: 2_147_483_647,
-    }).then(snapshot => {
+    }).then(async snapshot => {
+      // Stopped with the approval still open: the browser says in a moment whether the step ran. If it did not, the element is still to do.
+      if (snapshot.status !== 'done' && job.inFlight && (await playing?.catch(() => undefined))?.untouched) delete job.inFlight;
       if (snapshot.status !== 'done') return this.#interrupt(id, job);
       if (job.status === 'stopped') return;
       job.status = job.done === job.total ? 'done' : 'stopped';
@@ -370,7 +383,7 @@ export class RecipeJobs {
     });
     // Callers of detached jobs have already received their ID.
     void settled.catch(() => undefined);
-    this.#active.set(id, { job, settled, notify });
+    this.#active.set(id, { job, settled, notify, asking: run.asking });
     this.#prune();
   }
 }

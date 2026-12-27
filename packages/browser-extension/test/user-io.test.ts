@@ -50,6 +50,7 @@ function setUp() {
     }),
     remove: vi.fn(async () => {}),
     onRemoved: event<[number]>(),
+    onUpdated: event<[number, { status?: string }]>(),
   };
   const windows = { update: vi.fn(async () => {}) };
   type Nav = [{ tabId: number; frameId: number; url: string }];
@@ -89,30 +90,32 @@ describe('handover', () => {
     await expect(prompt).resolves.toBe('user');
     const day = 86_400_000;
     await expect(listSitePermissions()).resolves.toEqual([
-      { host: 'example.test:8443', expiresAt: choice === 'site24h' ? Date.now() + day : null },
+      { host: 'https://example.test:8443', expiresAt: choice === 'site24h' ? Date.now() + day : null },
     ]);
-    for (const level of ['ask_all', 'ask_sensitive'] as const) {
-      await expect(approveAction(level, 'click', info, tab)).resolves.toBe('site');
-    }
+    await expect(approveAction('ask_sensitive', 'click', info, tab)).resolves.toBe('site');
+    const askAll = expect(approveAction('ask_all', 'click', info, tab)).rejects.toThrow('APPROVAL_DENIED');
+    await vi.advanceTimersByTimeAsync(0);
+    cardAction('cancel');
+    await askAll;
     await expect(approveAction('read_only', 'click', info, tab)).rejects.toThrow('ACTION_NOT_ALLOWED');
     await expect(approveAction('no_ask', 'click', info, tab)).resolves.toBe('level');
-    for (const other of [{ ...info, force: true }, { ...info, url: 'https://example.test/path' }]) {
-      const forced = expect(approveAction('ask_all', 'click', other, tab)).rejects.toThrow('APPROVAL_DENIED');
+    for (const other of [{ ...info, force: true }, { ...info, url: 'https://example.test/path' }, { ...info, url: 'http://example.test:8443/path' }]) {
+      const forced = expect(approveAction('ask_sensitive', 'click', other, tab)).rejects.toThrow('APPROVAL_DENIED');
       await vi.advanceTimersByTimeAsync(0);
       if ('force' in other) expect(vi.mocked(showHandoverCard).mock.lastCall?.[1]).not.toHaveProperty('siteAlways');
       cardAction('cancel');
       await forced;
     }
     vi.setSystemTime(Date.now() + day);
-    if (choice === 'siteAlways') await expect(approveAction('ask_all', 'click', info, tab)).resolves.toBe('site');
+    if (choice === 'siteAlways') await expect(approveAction('ask_sensitive', 'click', info, tab)).resolves.toBe('site');
     else {
       await expect(listSitePermissions()).resolves.toEqual([]);
-      const expired = expect(approveAction('ask_all', 'click', info, tab)).rejects.toThrow('APPROVAL_DENIED');
+      const expired = expect(approveAction('ask_sensitive', 'click', info, tab)).rejects.toThrow('APPROVAL_DENIED');
       await vi.advanceTimersByTimeAsync(0);
       cardAction('cancel');
       await expired;
     }
-    await removeSitePermission('example.test:8443');
+    await removeSitePermission('https://example.test:8443');
     expect(values).toEqual({});
   });
   it.each(['APPROVAL_TIMEOUT', 'APPROVAL_DENIED'] as const)('closes the confirmation on %s', async code => {
@@ -150,7 +153,7 @@ describe('handover', () => {
       expect(action.setBadgeText).toHaveBeenLastCalledWith({ text: '!' });
       expect(showHandoverCard).toHaveBeenCalledExactlyOnceWith(7, {
         title: 'Browsen necesita tu ayuda', text: 'Inicia sesión y pulsa Hecho.', agent: expect.stringMatching(/^Agente: x+$/),
-        origin: 'https://example.test', done: 'Hecho', cancel: 'Cancelar', blocked: 'Responde en la notificación de Browsen.',
+        origin: 'example.test', done: 'Hecho', cancel: 'Cancelar', blocked: 'Responde en la notificación de Browsen.',
       }, expect.any(Function), undefined, undefined);
       // Closing the notice is not an answer (tester, 2026-12-24): the card and the menu still ask.
       await notifications.onClosed.emit(id, true);
@@ -285,6 +288,22 @@ describe('handover', () => {
     const manual = await handover({ tabId: 7, reason: 'manual_step', timeoutMs: 0 });
     expect(webNavigation.onCommitted.listeners.size).toBe(0);
     await handover({ handoverId: manual.handoverId!, end: true });
+  });
+
+  it('re-injects the floating handover card after navigation completes and removes the listener on close', async () => {
+    const { tabs } = setUp();
+    const waiting = await handover({ tabId: 7, reason: 'sign_in', timeoutMs: 0 });
+    expect(showHandoverCard).toHaveBeenCalledTimes(1);
+    expect(tabs.onUpdated.listeners.size).toBe(1);
+    await tabs.onUpdated.emit(7, { status: 'loading' });
+    await tabs.onUpdated.emit(8, { status: 'complete' });
+    expect(showHandoverCard).toHaveBeenCalledTimes(1);
+    await tabs.onUpdated.emit(7, { status: 'complete' });
+    await vi.waitFor(() => expect(showHandoverCard).toHaveBeenCalledTimes(2));
+    expect(cardClose).toHaveBeenCalledTimes(1);
+    await handover({ handoverId: waiting.handoverId!, end: true });
+    expect(tabs.onUpdated.listeners.size).toBe(0);
+    expect(cardClose).toHaveBeenCalledTimes(2);
   });
 
   it('lets the agent end its own handover but never a permission prompt', async () => {
@@ -661,14 +680,14 @@ it('asks for every webmcp call even with a saved site grant', async () => {
   vi.useFakeTimers();
   const { sendCommand } = setUp();
   sendCommand.mockResolvedValue({ frameTree: { frame: { id: 'main', url: 'https://example.test/', loaderId: 'one' } } });
-  const values: Record<string, unknown> = { 'permissionSite:example.test': null };
+  const values: Record<string, unknown> = { 'permissionSite:https://example.test': null };
   vi.stubGlobal('chrome', { ...chrome, storage: { local: {
     get: async (key: string | null) => key === null ? { ...values } : { [key]: values[key] }, set: async () => {}, remove: async () => {},
   } } });
   const tab = { tabId: 7, root: { tabId: 7 }, left: () => 10_000, check() {} } as TabSession;
   const info = { url: 'https://example.test/', delicate: true };
-  await expect(approveAction('ask_all', 'click', info, tab)).resolves.toBe('site');
-  const asked = expect(approveAction('ask_all', 'webmcp', info, tab)).rejects.toThrow('APPROVAL_DENIED');
+  await expect(approveAction('ask_sensitive', 'click', info, tab)).resolves.toBe('site');
+  const asked = expect(approveAction('ask_sensitive', 'webmcp', info, tab)).rejects.toThrow('APPROVAL_DENIED');
   await vi.advanceTimersByTimeAsync(0);
   cardAction('cancel');
   await asked;

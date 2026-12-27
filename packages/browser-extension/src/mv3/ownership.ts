@@ -1,4 +1,4 @@
-import { E_STALE, E_AUTH, fail, mp, quiet, st, tabSession, urlOrigin, type TabAuthorizationTarget } from './cdp-session.js';
+import { E_STALE, E_AUTH, fail, fromEntries, mp, quiet, S_ACT, st, tabSession, urlOrigin, type TabAuthorizationTarget } from './cdp-session.js';
 
 type Frame = { documentId: string; generation: number };
 const registry = mp<number, {
@@ -6,11 +6,12 @@ const registry = mp<number, {
   guest?: boolean; frames: Map<number, Frame>; readonly cdpSession: ReturnType<typeof tabSession>;
 }>();
 const revoked = st<number>();
+const groupOwners = mp<number, string>();
 const shared = mp<number, { origin: string; frames: Map<number, Frame> }>();
 export const ownership = (id: number) => registry.get(id);
 export const isSharedTab = (id: number) => shared.has(id);
 export const sharedOrigin = (id: number) => shared.get(id)?.origin;
-export const sharedTabsSnapshot = (): Record<number, string> => Object.fromEntries([...shared].map(([id, s]) => [id, s.origin]));
+export const sharedTabsSnapshot = (): Record<number, string> => fromEntries([...shared].map(([id, s]) => [id, s.origin]));
 export function shareTab(id: number, origin = '') { revoked.delete(id); shared.set(id, { origin, frames: mp() }); }
 export function unshareTab(id: number): boolean { if (shared.delete(id)) { cancel?.(id); return true; } return false; }
 export function clearSharedTabs() { for (const id of [...shared.keys()]) unshareTab(id); }
@@ -19,8 +20,10 @@ export const owns = (id: number, ownerId?: string) => {
   const r = ownership(id);
   return !!r && (ownerId === undefined || r.ownerId === ownerId);
 };
+export const ownGroup = (groupId: number, ownerId: string) => { groupOwners.set(groupId, ownerId); };
 export const ownsGroup = (groupId: number, ownerId?: string, space?: string) =>
-  [...registry.values()].some(r => r.groupId === groupId && (ownerId === undefined || r.ownerId === ownerId) && (!space || space === r.space));
+  [...registry.values()].some(r => r.groupId === groupId && (ownerId === undefined || r.ownerId === ownerId) && (!space || space === r.space))
+  || (!space && ownerId !== undefined && groupOwners.get(groupId) === ownerId);
 
 export function register(id: number, windowId: number, ownerId: string, space: string) {
   if (revoked.has(id) || registry.has(id)) fail(E_AUTH);
@@ -31,11 +34,16 @@ let cancel: ((id: number) => void) | undefined;
 export const enforceOwnership = (fn: typeof cancel) => { cancel = fn; };
 export const enforcing = () => !!cancel;
 
+if (typeof chrome !== 'undefined' && chrome.tabs?.onRemoved) {
+  chrome.tabs.onRemoved.addListener(removed => { revoked.delete(removed); });
+}
+
 export function revoke(id: number) {
   if (registry.delete(id)) { revoked.add(id); cancel?.(id); }
 }
 export function revokeAll(groupId?: number) {
   for (const [id, r] of registry) if (groupId === undefined || r.groupId === groupId) revoke(id);
+  if (groupId === undefined) groupOwners.clear(); else groupOwners.delete(groupId);
 }
 
 export function matches(tab: chrome.tabs.Tab, ownerId?: string) {
@@ -73,7 +81,7 @@ export async function checkDocument(tabId: number, target?: TabAuthorizationTarg
   const { frameId = 0, origin, documentId, generation } = target;
   const cur = await quiet(chrome.webNavigation.getFrame?.({ tabId, frameId }));
   const frames = tabFrames(tabId);
-  if (!cur?.documentId || !frames || (cur.documentLifecycle && cur.documentLifecycle !== 'active') ||
+  if (!cur?.documentId || !frames || (cur.documentLifecycle && cur.documentLifecycle !== S_ACT) ||
       (origin && urlOrigin(cur.url) !== origin)) fail(E_STALE);
   const frame = frames.get(frameId);
   if (!frame) committed(tabId, frameId, cur.documentId);

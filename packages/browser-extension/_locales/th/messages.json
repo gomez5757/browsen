@@ -11,6 +11,9 @@
   "permissionPending": {
     "message": "สิทธิ์ที่รอดำเนินการ"
   },
+  "permissionQuotes": {
+    "message": "«»"
+  },
   "permissionSiteNoExpiry": {
     "message": "ไม่มีวันหมดอายุ"
   },
@@ -40,6 +43,9 @@
   },
   "recipeDone": {
     "message": "สูตรที่ตั้งเวลาไว้เสร็จแล้ว"
+  },
+  "recordNow": {
+    "message": "กำลังบันทึกงาน: คลิกที่นี่แล้วทำหนึ่งครั้ง"
   },
   "recipeFailed": {
     "message": "สูตรที่ตั้งเวลาไว้ไม่เสร็จ"
@@ -175,15 +181,6 @@
   "logTime": {
     "message": "เวลา"
   },
-  "logSite": {
-    "message": "เว็บไซต์"
-  },
-  "logSummary": {
-    "message": "สิ่งที่ทำ"
-  },
-  "logOutcome": {
-    "message": "ผลลัพธ์"
-  },
   "logPrevious": {
     "message": "ก่อนหน้า"
   },
@@ -196,9 +193,6 @@
   "logEmpty": {
     "message": "ไม่มีกิจกรรมในวันนั้น"
   },
-  "logSuccess": {
-    "message": "สำเร็จ"
-  },
   "logBefore": {
     "message": "ก่อนทำ"
   },
@@ -207,6 +201,9 @@
   },
   "logUnavailable": {
     "message": "เปิดบันทึกไม่ได้ ตรวจสอบการเชื่อมต่อในเมนู Browsen แล้วรีเฟรช"
+  },
+  "logRecipesUnavailable": {
+    "message": "โหลดสูตรและงานไม่ได้ ตรวจสอบการเชื่อมต่อในเมนู Browsen แล้วรีเฟรช"
   },
   "languageTag": {
     "message": "th"
@@ -294,6 +291,9 @@
   },
   "spacesHeading": {
     "message": "พื้นที่ของเอเจนต์"
+  },
+  "defaultSpace": {
+    "message": "เอเจนต์"
   },
   "closeSpace": {
     "message": "ปิด"
@@ -469,6 +469,9 @@
   "logNoMatch": {
     "message": "ไม่พบรายการที่ตรงกัน"
   },
+  "logNoneOfKind": {
+    "message": "วันนั้นไม่มีการดำเนินการประเภทนี้"
+  },
   "logByYou": {
     "message": "คุณอนุญาต"
   },
@@ -489,5 +492,102 @@
   },
   "copied": {
     "message": "คัดลอกแล้ว"
+  },
+  "profileCleared": {
+    "message": "ลบชื่อแล้ว"
+  },
+  "logSiteBlocked": {
+    "message": "เว็บไซต์ถูกบล็อก"
+  },
+  "logInterrupted": {
+    "message": "ถูกขัดจังหวะกลางคัน โปรดตรวจสอบบนเว็บไซต์ว่าดำเนินการสำเร็จหรือไม่"
+  },
+  "sharedTabsHeading": {
+    "message": "แท็บที่คุณกำลังแชร์"
+  },
+  "unshareTabShort": {
+    "message": "หยุดแชร์"
+  },
+  "unshareAllTabs": {
+    "message": "หยุดแชร์ทั้งหมด"
+  },
+  "logClearFilters": {
+    "message": "ล้างตัวกรอง"
+  },
+  "permissionAllow24h": {
+    "message": "อนุญาต 24 ชม. (รวมการชำระเงิน)"
+  },
+  "recordingActive": {
+    "message": "Recording recipe on $one$ · $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "recordingStepOne": {
+    "message": "1 step"
+  },
+  "recordingStepsMany": {
+    "message": "$one$ steps",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "recordingStop": {
+    "message": "Stop"
+  },
+  "logTabActivity": {
+    "message": "กิจกรรม"
+  },
+  "logTabRecipes": {
+    "message": "สูตรและงาน"
+  },
+  "logSchedulesHeading": {
+    "message": "งานที่ตั้งเวลาไว้"
+  },
+  "logRecipesHeading": {
+    "message": "สูตรที่บันทึกไว้"
+  },
+  "logRecipesAllEmpty": {
+    "message": "ยังไม่มีสูตรหรืองานที่ตั้งเวลาไว้ ขอให้ผู้ช่วยของคุณบันทึกงานที่ทำซ้ำได้"
+  },
+  "logSchedulesEmpty": {
+    "message": "ไม่มีงานที่ตั้งเวลาไว้"
+  },
+  "logRecipesEmpty": {
+    "message": "ไม่มีสูตรที่บันทึกไว้"
+  },
+  "logRecipeDelete": {
+    "message": "ลบ"
+  },
+  "logScheduleRemove": {
+    "message": "เอาออก"
+  },
+  "logRecipeConfirmDelete": {
+    "message": "ลบสูตรนี้และงานที่ตั้งเวลาไว้ทั้งหมดหรือไม่?"
+  },
+  "logScheduleConfirmRemove": {
+    "message": "เอางานที่ตั้งเวลาไว้นี้ออกหรือไม่?"
+  },
+  "logScheduleNext": {
+    "message": "ครั้งถัดไป:"
+  },
+  "logScheduleNoNext": {
+    "message": "ไม่มีรอบถัดไป"
+  },
+  "logScheduleLastOk": {
+    "message": "สำเร็จ"
+  },
+  "logScheduleLastFail": {
+    "message": "ล้มเหลว"
+  },
+  "logRecipeInvalid": {
+    "message": "ไฟล์ไม่ถูกต้อง"
   }
 }

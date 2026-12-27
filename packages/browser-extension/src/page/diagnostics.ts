@@ -1,10 +1,22 @@
-export function resourceSnapshot() {
-  return {
-    url: location.href,
-    resources: (performance.getEntriesByType('resource') as PerformanceResourceTiming[]).map(
-      ({ name, startTime, duration, initiatorType, responseStatus, transferSize }) => ({ name, duration, initiatorType, responseStatus, transferSize, ...(startTime && { at: performance.timeOrigin + startTime + duration }) }),
-    ),
-  };
+export function resourceSnapshot(since?: number, slowMs?: number, limit?: number, wantReq?: boolean) {
+  const entries = (performance.getEntriesByType('resource') as PerformanceResourceTiming[]).map(
+    ({ name, startTime, duration, initiatorType, responseStatus, transferSize }) => ({ name, duration, initiatorType, responseStatus, transferSize, ...(startTime && { at: performance.timeOrigin + startTime + duration }) }),
+  );
+  if (since === undefined) return { url: location.href, resources: entries };
+  const slow: { url: string; durationMs: number; resourceType?: string; transferSize: number | null }[] = [];
+  const failed: { url: string; status: number; resourceType?: string }[] = [];
+  let newest = since;
+  for (const { name, at = 0, duration, initiatorType, responseStatus, transferSize } of entries) {
+    if (since && at && at <= since) continue;
+    if (at > newest) newest = at;
+    const type = initiatorType ? { resourceType: initiatorType } : {};
+    if (duration >= slowMs!) slow.push({ url: name, durationMs: duration, ...type, transferSize: transferSize ?? null });
+    if (responseStatus !== undefined && responseStatus >= 400) failed.push({ url: name, status: responseStatus, ...type });
+  }
+  const reqList = wantReq ? entries.filter(({ initiatorType: t }) => t === 'fetch' || t === 'xmlhttprequest')
+    .map(({ name, duration, responseStatus: s, transferSize: z }) => ({ url: name, durationMs: Math.round(duration), ...(s && { status: s }), ...(z && { transferSize: z }) }))
+    .slice(-limit!) : undefined;
+  return { url: location.href, newest, slow, failed, ...(reqList && { reqList }) };
 }
 
 export function readTimings(limit: number) {

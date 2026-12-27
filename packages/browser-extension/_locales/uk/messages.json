@@ -11,6 +11,9 @@
   "permissionPending": {
     "message": "Дозволи, що очікують"
   },
+  "permissionQuotes": {
+    "message": "«»"
+  },
   "permissionSiteNoExpiry": {
     "message": "Безстроково"
   },
@@ -40,6 +43,9 @@
   },
   "recipeDone": {
     "message": "Запланований рецепт виконано"
+  },
+  "recordNow": {
+    "message": "Запис завдання: натисніть тут і виконайте його один раз"
   },
   "recipeFailed": {
     "message": "Запланований рецепт не виконано"
@@ -175,15 +181,6 @@
   "logTime": {
     "message": "Час"
   },
-  "logSite": {
-    "message": "Сайт"
-  },
-  "logSummary": {
-    "message": "Що зробив"
-  },
-  "logOutcome": {
-    "message": "Результат"
-  },
   "logPrevious": {
     "message": "Попередня"
   },
@@ -196,9 +193,6 @@
   "logEmpty": {
     "message": "За цей день активності немає."
   },
-  "logSuccess": {
-    "message": "Успішно"
-  },
   "logBefore": {
     "message": "До"
   },
@@ -207,6 +201,9 @@
   },
   "logUnavailable": {
     "message": "Не вдалося відкрити журнал. Перевірте підключення в меню Browsen і оновіть."
+  },
+  "logRecipesUnavailable": {
+    "message": "Не вдалося завантажити рецепти й завдання. Перевірте підключення в меню Browsen і оновіть."
   },
   "languageTag": {
     "message": "uk"
@@ -294,6 +291,9 @@
   },
   "spacesHeading": {
     "message": "Простори агента"
+  },
+  "defaultSpace": {
+    "message": "агент"
   },
   "closeSpace": {
     "message": "Закрити"
@@ -469,6 +469,9 @@
   "logNoMatch": {
     "message": "Нічого не знайдено."
   },
+  "logNoneOfKind": {
+    "message": "Того дня не було дій такого типу."
+  },
   "logByYou": {
     "message": "Ви дозволили"
   },
@@ -489,5 +492,102 @@
   },
   "copied": {
     "message": "Скопійовано."
+  },
+  "profileCleared": {
+    "message": "Ім'я видалено."
+  },
+  "logSiteBlocked": {
+    "message": "Сайт заблоковано"
+  },
+  "logInterrupted": {
+    "message": "Перервано на півдорозі; перевірте на сайті, чи дія виконалась"
+  },
+  "sharedTabsHeading": {
+    "message": "Вкладки, якими ви ділитеся"
+  },
+  "unshareTabShort": {
+    "message": "Припинити доступ"
+  },
+  "unshareAllTabs": {
+    "message": "Припинити для всіх"
+  },
+  "logClearFilters": {
+    "message": "Скинути фільтри"
+  },
+  "permissionAllow24h": {
+    "message": "Дозволити на 24 год (вкл. оплату)"
+  },
+  "recordingActive": {
+    "message": "Recording recipe on $one$ · $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "recordingStepOne": {
+    "message": "1 step"
+  },
+  "recordingStepsMany": {
+    "message": "$one$ steps",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "recordingStop": {
+    "message": "Stop"
+  },
+  "logTabActivity": {
+    "message": "Активність"
+  },
+  "logTabRecipes": {
+    "message": "Рецепти і завдання"
+  },
+  "logSchedulesHeading": {
+    "message": "Заплановані завдання"
+  },
+  "logRecipesHeading": {
+    "message": "Збережені рецепти"
+  },
+  "logRecipesAllEmpty": {
+    "message": "Поки немає рецептів і запланованих завдань. Попросіть асистента записати повторюване завдання."
+  },
+  "logSchedulesEmpty": {
+    "message": "Немає запланованих завдань."
+  },
+  "logRecipesEmpty": {
+    "message": "Немає збережених рецептів."
+  },
+  "logRecipeDelete": {
+    "message": "Видалити"
+  },
+  "logScheduleRemove": {
+    "message": "Прибрати"
+  },
+  "logRecipeConfirmDelete": {
+    "message": "Видалити цей рецепт і його заплановані завдання?"
+  },
+  "logScheduleConfirmRemove": {
+    "message": "Прибрати це заплановане завдання?"
+  },
+  "logScheduleNext": {
+    "message": "Наступний:"
+  },
+  "logScheduleNoNext": {
+    "message": "Немає наступного запуску"
+  },
+  "logScheduleLastOk": {
+    "message": "Успішно"
+  },
+  "logScheduleLastFail": {
+    "message": "Помилка"
+  },
+  "logRecipeInvalid": {
+    "message": "Некоректний файл"
   }
 }

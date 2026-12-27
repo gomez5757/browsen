@@ -1,19 +1,33 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, watch } from 'node:fs';
 import { join } from 'node:path';
-import { z } from 'zod';
 import { exchange, handshake, withBridge } from './bridge.js';
 import { registerBridgeClose } from './bridge-lifecycle.js';
 
-const status = z.strictObject({
-  type: z.literal('cli:result'), requestId: z.uuid(), ok: z.literal(true),
-  result: z.object({
-    connectedExtensions: z.int().nonnegative(),
-    browsers: z.array(z.string()).optional(),
-    panicActive: z.boolean(),
-    pid: z.int().positive(),
-  }),
-});
+export interface StatusResult {
+  connectedExtensions: number;
+  browsers?: string[];
+  panicActive: boolean;
+  pid: number;
+}
+
+function parseStatusReply(raw: unknown, expectedRequestId: string): StatusResult | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  if (Object.keys(obj).length !== 4 || obj.type !== 'cli:result' || obj.requestId !== expectedRequestId || obj.ok !== true) return null;
+  if (typeof obj.result !== 'object' || obj.result === null || Array.isArray(obj.result)) return null;
+  const res = obj.result as Record<string, unknown>;
+  if (typeof res.connectedExtensions !== 'number' || !Number.isInteger(res.connectedExtensions) || res.connectedExtensions < 0) return null;
+  if (res.browsers !== undefined && (!Array.isArray(res.browsers) || !res.browsers.every(item => typeof item === 'string'))) return null;
+  if (typeof res.panicActive !== 'boolean') return null;
+  if (typeof res.pid !== 'number' || !Number.isInteger(res.pid) || res.pid <= 0) return null;
+  return {
+    connectedExtensions: res.connectedExtensions,
+    ...(res.browsers !== undefined ? { browsers: res.browsers } : {}),
+    panicActive: res.panicActive,
+    pid: res.pid,
+  };
+}
 
 // A publisher already owns the operation lock. Let it publish before autostart
 // can race it for the same pipe. The transport still authenticates the endpoint.
@@ -42,18 +56,24 @@ export async function readStatus(peer: Parameters<typeof handshake>[0]) {
   try {
     await handshake(peer);
     const requestId = randomUUID();
-    const reply = status.safeParse(await exchange(peer, { type: 'cli:status', requestId }));
-    if (!reply.success || reply.data.requestId !== requestId) throw new Error('The bridge did not confirm the command.');
-    return reply.data.result;
+    const reply = parseStatusReply(await exchange(peer, { type: 'cli:status', requestId }), requestId);
+    if (!reply) throw new Error('The bridge did not confirm the command.');
+    return reply;
   } finally {
     unregister();
   }
 }
 
 export async function main(args: string[]): Promise<void> {
-  if (args.length) throw new Error('Uso: browsen status');
+  const json = args.length === 1 && args[0] === '--json';
+  if (args.length && !json) throw new Error('Uso: browsen status [--json]');
   if (process.env.LOCALAPPDATA) await awaitPublication(join(process.env.LOCALAPPDATA, 'Browsen'));
-  const { connectedExtensions, browsers = [], panicActive, pid } = await withBridge(readStatus, true);
+  const status = await withBridge(readStatus, true);
+  if (json) {
+    console.log(JSON.stringify(status));
+    return;
+  }
+  const { connectedExtensions, browsers = [], panicActive, pid } = status;
   const detail = browsers.length ? ` (${browsers.join(', ')})` : '';
-  console.log(`Puente autenticado (PID ${pid}). Extensiones conectadas: ${connectedExtensions}${detail}. Parada de emergencia: ${panicActive ? 'activa' : 'inactiva'}.`);
+  console.log(`Browsen en marcha (PID ${pid}). Extensiones conectadas: ${connectedExtensions}${detail}. Parada de emergencia: ${panicActive ? 'activa' : 'inactiva'}.`);
 }

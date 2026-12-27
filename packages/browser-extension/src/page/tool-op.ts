@@ -56,7 +56,7 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
   switch (op) {
     case 0: return vp();
     case 1: {
-      const [isSecret, known, { attribute: mark, mask, refs, closedCount = 0, maxWidth }, ...nodes] = a as [SecretFn, SecretFn, Decorations, ...Node[]];
+      const [isSecret, known, { attribute: mark, mask, refs, closedCount = 0, maxWidth, inView }, ...nodes] = a as [SecretFn, SecretFn, Decorations, ...Node[]];
       const undo: (() => void)[] = [], frames: [HTMLIFrameElement, Document, string | undefined][] = [], win = G as unknown as EventTarget;
       let count = 0;
       const markEl = (e: Element, how = '') => { const p = gr(e, mark); undo.push(() => p === null ? ra(e, mark) : sa(e, mark, p)); sa(e, mark, how); };
@@ -187,7 +187,7 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
         };
         // A private key told in several lines, each in its own element: from its first line to its last.
         const BEG = /-BEGIN [A-Z ]*PRIVATE KEY-/, END = /-END [A-Z ]*PRIVATE KEY-/, pem = (n: Node) => { const t = tc(n), at = t.search(BEG); return at >= 0 && END.test(t.slice(at)); };
-        for (const e of qa(root, '*')) {
+        if (pem((root as Document).documentElement ?? root)) for (const e of qa(root, '*')) {
           if (!e.childElementCount || ma(e, 'script,style') || !pem(e)) continue;
           const kids = [...e.childNodes];
           if (kids.some(pem)) continue;
@@ -198,6 +198,8 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
         for (const e of qa(root, '*')) {
           if (sr(e)) visit(sr(e)!);
           if (masked.includes(e)) continue;
+          // Found by the tester on 2026-12-25: a page of 3,000 rows took 1.3 s to hide what the picture does not show. A screen of margin on each side.
+          if (inView && root === D) { const r = rc(e); if (posR(r) && (r.bottom < -innerHeight || r.top > 2 * innerHeight || r.right < -innerWidth || r.left > 2 * innerWidth)) continue; }
           let mf = false;
           if (ic(e) && ma(e, 'iframe,frame')) {
             let ch: Document | null = null;
@@ -523,12 +525,36 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
       if (win !== win.top || L.origin !== origin) return;
       const rep = G[binding] as ((p: string) => void) | undefined, clKey = binding + 'Stop';
       if (!rep || G[clKey]) return;
-      const ac = AC(), { signal } = ac, emit = (s: object) => rep(J(s));
-      const host = mk('browsen-rec'), stop = mk(BU, '', 'Detener');
-      sh(host).append(mk(ST, '', `:host{${ALL}fixed;top:16px;right:16px;${ZI};color-scheme:light dark;background:Canvas;color:CanvasText;padding:8px;font:14px system-ui;border-radius:10px;box-shadow:0 6px 24px #0004}button{margin-left:8px;border:0;border-radius:6px;background:#1a5fd0;color:#fff}`), 'Grabando: haz la tarea y pulsa Detener', stop);
-      const close = () => { ac.abort(); host.remove(); delete G[clKey]; };
-      G[clKey] = close;
-      on(stop, 'click', e => { if (e.isTrusted) { e.stopPropagation(); rep('stop'); close(); const said = mk('browsen-rec'); sh(said).append(mk(ST, '', `:host{${ALL}fixed;top:16px;right:16px;${ZI};color-scheme:light dark;background:Canvas;color:CanvasText;padding:10px 14px;font:14px system-ui;border-radius:10px;box-shadow:0 6px 24px #0004}`), 'Grabado. Vuelve a tu agente para guardar la tarea.'); BD().append(said); sT(() => said.remove(), 6000); } }, { signal });
+      const ac = AC(), { signal } = ac;
+      let steps = 0, lastFill: Element | null = null;
+      const lbl = mk('span', 'lbl', 'Grabando · 0 pasos'), dot = mk('span', 'dot'), stop = mk(BU, '', 'Detener'), host = mk('browsen-rec');
+      const recCss = `:host{${ALL}fixed;top:16px;right:16px;${ZI};display:inline-flex;align-items:center;gap:10px;background:#fbfbf9;color:#212326;border:1px solid #e6e7e9;padding:10px 12px;font:14px/1.4 system-ui,sans-serif;border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.16);cursor:grab;user-select:none}:host(:active){cursor:grabbing}.dot{width:8px;height:8px;border-radius:50%;background:#bd352d;flex:none;animation:p 1.2s ease-in-out infinite}@keyframes p{0%,100%{opacity:1}50%{opacity:.35}}button{padding:5px 11px;border:1px solid #bd352d;border-radius:6px;background:#bd352d;color:#fff;font:inherit;font-weight:500;cursor:pointer}button:hover{background:#9e2922;border-color:#9e2922}button:focus-visible{outline:2px solid #c84f00;outline-offset:2px}@media(prefers-color-scheme:dark){:host{background:#212326;color:#f3f4f6;border-color:#3a3d42}}`;
+      sh(host).append(mk(ST, '', recCss), dot, lbl, stop);
+      const setSteps = (n: number) => { steps = n; lbl.textContent = `Grabando · ${steps} paso${steps === 1 ? '' : 's'}`; };
+      const emit = (s: Record<string, unknown>, el?: Element) => {
+        if (s.do !== 'fill' || el !== lastFill) {
+          lastFill = s.do === 'fill' ? (el ?? null) : null;
+          setSteps(steps + 1);
+        }
+        rep(J(s));
+      };
+      on(host, 'pointerdown', e => {
+        const pe = e as PointerEvent;
+        if (!pe.isTrusted || pe.button !== 0 || pe.composedPath().includes(stop)) return;
+        const r = rc(host), ox = pe.clientX - r.left, oy = pe.clientY - r.top;
+        const mv = (m: Event) => {
+          const pm = m as PointerEvent;
+          host.style.left = max(8, min(innerWidth - r.width - 8, pm.clientX - ox)) + 'px';
+          host.style.top = max(8, min(innerHeight - r.height - 8, pm.clientY - oy)) + 'px';
+          host.style.right = 'auto';
+        };
+        const up = () => { removeEventListener('pointermove', mv, true); removeEventListener('pointerup', up, true); };
+        on(win, 'pointermove', mv, { capture: true, signal });
+        on(win, 'pointerup', up, { capture: true, signal });
+      }, { signal });
+      const close = () => { ac.abort(); host.remove(); delete G[clKey]; delete G[binding + 'N']; };
+      G[clKey] = close; G[binding + 'N'] = setSteps; rep('init');
+      on(stop, 'click', e => { if (e.isTrusted) { e.stopPropagation(); rep('stop'); close(); const said = mk('browsen-rec'); sh(said).append(mk(ST, '', `:host{${ALL}fixed;top:16px;right:16px;${ZI};background:#fbfbf9;color:#212326;border:1px solid #e6e7e9;padding:10px 14px;font:14px/1.4 system-ui,sans-serif;border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.16)}@media(prefers-color-scheme:dark){:host{background:#212326;color:#f3f4f6;border-color:#3a3d42}}`), 'Grabado. Vuelve a tu agente para guardar la tarea.'); BD().append(said); sT(() => said.remove(), 6000); } }, { signal });
       onR(() => BD().append(host), { signal });
       const pend = new WeakMap<Element, boolean>(), first = new WeakMap<Element, { role: string; name: string }>();
       let subKey = false, line = false;
@@ -572,7 +598,7 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
           if (find && was && bare(was.name) === bare(find.name)) find = was;
           if (find) {
             first.set(el, find);
-            pend.set(el, false); const f = fld(el, find); emit({ do: 'fill', ...f, ...(!f.secret && { typed: typed(el) }) }); }
+            pend.set(el, false); const f = fld(el, find); emit({ do: 'fill', ...f, ...(!f.secret && { typed: typed(el) }) }, el); }
           return;
         }
         const ent = e instanceof KeyboardEvent && e.key === 'Enter' && !e.repeat && !e.isComposing && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey;
@@ -829,7 +855,7 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
       };
       const pick = <T extends HTMLElement>(s: string, m: number) => sl(qa<T>(D, s).filter(vis), m);
       const flds = pick<HTMLInputElement>('input,textarea,select', 40), lForms = st(flds.filter(e => e.type === PW && e.form).map(e => e.form));
-      const inputs = flds.map(e => ({ tag: lc(tn(e)), type: ga(e, 'type') || 'text', id: e.id || '', name: ga(e, 'name'), placeholder: ga(e, 'placeholder'), autocomplete: ga(e, 'autocomplete'), selector: sel(e) }));
+      const inputs = flds.map(e => ({ tag: lc(tn(e)), type: ga(e, 'type') || 'text', id: e.id || '', name: ga(e, 'name'), placeholder: ga(e, 'placeholder'), autocomplete: ga(e, 'autocomplete'), selector: sel(e), ...(e.type === PW && { filled: !!e.value || e.matches(':autofill') }) }));
       const buttons = sl(pick<HTMLButtonElement>(BTN_SEL, 1e9).sort((x, y) => +lForms.has(y.form) - +lForms.has(x.form)), 30)
         .map(e => ({ text: sl(tr(tc(e) || (e as HTMLInputElement).value || aL(e)), 80), selector: sel(e) }));
       const links = pick<HTMLAnchorElement>(AHREF, 30).map(e => ({ text: sl(tr(tc(e)), 80), href: cutQ(e.href) }));
@@ -894,9 +920,12 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
       let gone = false, x = iw / 2, y = ih / 2;
       // Rows without an id or a link are told apart by their text and by how many equal ones come before: three equal coffees are three.
       const nth = mp<Element, number>(), equal = mp<string, number>();
+      const fastText = (el: Element) => el.firstElementChild || el.textContent == null ? tr(it(el)) : tr(el.textContent);
       const keyOf = (e: Element, text?: string) => {
+        const id = ga(e, 'data-id');
+        if (id) return sl(id, 800);
         const l = qs<HTMLAnchorElement>(e, 'a[href*="/status/"],' + AHREF);
-        return sl(ga(e, 'data-id') || l?.pathname.match(/\/status\/(\d+)/)?.[1] || l?.href || sl(text || tr(it(e)), 780) + (nth.get(e)! > 1 ? ` #${nth.get(e)}` : ''), 800);
+        return sl(l?.pathname.match(/\/status\/(\d+)/)?.[1] || l?.href || sl(text || fastText(e), 780) + (nth.get(e)! > 1 ? ` #${nth.get(e)}` : ''), 800);
       };
       // The cells of a table row under their headings, unless some heading or cell spans several columns.
       const heads = mp<Element, string[]>();
@@ -907,11 +936,11 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
         if (!h) {
           const first = [...t.rows].find(r => qs(r, 'th')) ?? t.rows[0];
           const all = [...(first?.cells ?? [])];
-          heads.set(t, h = first && all.length > 1 && all.every(c => tn(c) === 'TH' && c.colSpan === 1) ? all.map(c => sl(tr(it(c)), 100)) : []);
+          heads.set(t, h = first && all.length > 1 && all.every(c => tn(c) === 'TH' && c.colSpan === 1) ? all.map(c => sl(fastText(c), 100)) : []);
         }
         const cs = [...(e as HTMLTableRowElement).cells];
         if (cs.length > 30 || cs.length !== h.length || cs.some(c => c.colSpan > 1)) return;
-        return cs.map((c, i): [string, string] => [h[i] || `col${i + 1}`, sl(tr(it(c)), 800)]);
+        return cs.map((c, i): [string, string] => [h[i] || `col${i + 1}`, sl(fastText(c), 800)]);
       };
       const boxOf = (nd: Element | null) => {
         for (; nd && nd !== D.body; nd = pe(nd)) if (isH(nd) && nd.scrollHeight > nd.clientHeight && /auto|scroll/.test(CS(nd).overflowY)) return nd;
@@ -923,7 +952,7 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
         const rt = qs(D, 'main,[role=main]') ?? D.body;
         const list = rt ? qa(rt, 'article,[role=article],[role=listitem],li,:is([role=row],tr:has(td)):not(thead *,tfoot *),[data-id]').filter(e => !co(e, CHROME) &&
           // A row that holds a whole list is the frame of an old page, not a row.
-          !(tn(e) === 'TR' && qa(e, 'tr').length > 2)) : [];
+          !(tn(e) === 'TR' && qs(e, 'table') && qa(e, 'tr').length > 2)) : [];
         const grp = !list.length && rt ? sl(qa(rt, 'div,section'), 1000).find(e => e.children.length >= 3 && [...e.children].every(c =>
           tn(c) === e.firstElementChild?.tagName && c.className === e.firstElementChild.className && !!qs(c, 'a[href],time,img'))) : 0;
         const bare = (e: Element) => { const as = qa(e, 'a'); return as.length === 1 && !as[0]!.children.length && tr(tc(as[0])) === tr(tc(e)); };
@@ -954,9 +983,8 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
         const area = mp<HTMLElement | null, number>(), many = mp<HTMLElement | null, number>(), spots: [number, number][] = [];
         for (const e of cs) {
           const b = rc(e);
-          if (!b.width) continue;
+          if (!b.width || b.bottom < 0 || b.top > ih) continue;
           const own = boxOf(pe(e));
-          if (b.bottom < 0 || b.top > ih) continue;
           // The short names of a menu or of a list of channels hardly count.
           many.set(own, (many.get(own) ?? 0) + (tr(tc(e)).length < 30 ? 0.1 : 1));
           const c = own && rc(own), top = max(b.top, 0, c ? c.top : 0), end = min(b.bottom, ih, c ? c.bottom : ih);
@@ -983,15 +1011,16 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
         }
         let shown = null as Element | null;
         const to = max(ih, box ? rc(box).bottom : ih);
+        const bulk = !box || (cs.length > 0 && tn(cs[0]!) === 'TR'), limit = bulk ? 10000 : 100, inList = st(list);
         gone = last !== undefined && !cs.some(e => keyOf(e) === last);
         for (let i = 0; i < cs.length; i++) {
           const e = cs[i]!, b = rc(e);
-          if (!b.width || b.bottom < 0 || b.top > to || (full && lf[i]) || (!list.includes(e) && co(e, CHROME))) continue;
-          const text = sl(tr(it(e)), 800);
+          if (!b.width || b.bottom < 0 || (!bulk && b.top > to) || (full && lf[i]) || (!inList.has(e) && co(e, CHROME))) continue;
+          const cells = cellsOf(e), text = cells ? sl(tr(cells.map(([, v]) => v).join('\t')), 800) : sl(fastText(e), 800);
           if (!text || (text === rows.at(-1)?.text && shown?.contains(e))) continue;
           shown = e;
-          rows.push({ key: keyOf(e, text), text, date: qs<HTMLTimeElement>(e, 'time')?.dateTime?.slice(0, 200), cells: cellsOf(e) });
-          if (rows.length >= 100) break;
+          rows.push({ key: keyOf(e, text), text, date: qs<HTMLTimeElement>(e, 'time')?.dateTime?.slice(0, 200), cells });
+          if (rows.length >= limit) break;
         }
       }
       const hit = under(x, y), scroll = scrollY + (box?.scrollTop ?? 0) + (hit !== box ? hit?.scrollTop ?? 0 : 0);
@@ -1045,7 +1074,7 @@ export function toolOp(this: unknown, op: number, ...a: unknown[]): unknown {
     case 18: {
       const me = this as HTMLInputElement, txt = (e: Element) => cl(String(aL(e) || tc(lbls(e)[0]) || tc(e))), t = tn(me);
       if (t === SE) return [aL(me), tc(lbls(me)[0]), ...[...(me as unknown as HTMLSelectElement).options].map(o => o.label)];
-      if (t === IN && [me, me.form].some(e => e && /submit/i.test(ga(e, 'onchange') + ga(e, 'oninput')))) return [`Enviar «${sl(txt(me), 60)}»`];
+      if (t === IN && [me, me.form].some(e => e && ['onchange', 'oninput', 'onblur', 'onfocusout'].some(on => /submit|(?:send(?!Beacon|Event)|envia|pagar|pay(?!load)|buy|compra|(?<!b|re)order|pedido|delete|borra|elimina|publish|publica|transferir|checkout|donar)\w*\s*\(/i.test(ga(e, on) ?? '')))) return [`Enviar «${sl(txt(me), 60)}»`];
       if (!a[0]) return [];
       if (t === IN && me.type === 'radio' && me.name) return qa<HTMLInputElement>((me.form ?? rn(me)) as ParentNode, 'input[type=radio]').filter(r => r !== me && r.name === me.name).map(txt);
       const g = co(me, '[role=radiogroup],[role=listbox]');

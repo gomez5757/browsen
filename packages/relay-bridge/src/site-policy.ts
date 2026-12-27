@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { closeSync, copyFileSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
-import { SitePolicySchema, type SitePolicy } from '@browsen/core-protocol';
+import { SitePolicySchema } from '@browsen/core-protocol/extension';
+import type { SitePolicy } from '@browsen/core-protocol/site-policy';
 
 export function daemonDataRoot(): string {
   return process.platform === 'win32' && process.env.LOCALAPPDATA

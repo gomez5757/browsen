@@ -9,7 +9,7 @@ import { registerSessionSecret, redactSessionSecrets, trackScopedSecrets } from 
 import { createDpapiCodec } from '../src/security/dpapi.js';
 import { sanitizeOutput } from '../src/security/log-sanitizer.js';
 import {
-  attachSecrets, checkEnvTarget, finishSecretRun, generatePassword, prepareSecretRun, readEnvValue, rememberNewPassword, upsertEnv,
+  attachSecrets, checkEnvTarget, finishSecretRun, generatePassword, prepareSecretRun, readEnvValue, readSecretSites, rememberNewPassword, secretSitesDamage, upsertEnv,
 } from '../src/secrets.js';
 
 const sandbox = realpathSync.native(mkdtempSync(join(tmpdir(), 'browsen-secrets-')));
@@ -136,6 +136,12 @@ describe('secret runs', () => {
     ]);
     expect(prepared.run?.account).toEqual({ step: 1, username: 'ana', password });
     expect(redactSessionSecrets(`x ${password} sk_test_injected`)).toBe('x [REDACTED] [REDACTED]');
+  });
+
+  it('says that a saved key takes the place of another, found by the tester on 2026-12-25', async () => {
+    upsertEnv(envFile, 'ALREADY_THERE', 'sk_old');
+    const prepared = await prepareSecretRun({ tabId: 1, steps: [{ do: 'read', ref: 'e1', saveSecret: target('ALREADY_THERE', envFile) }] }, home);
+    expect(prepared).toMatchObject({ args: { steps: [{ __daemon: { secret: `sustituye la que hay: ALREADY_THERE -> proyecto${sep}.env` } }] } });
   });
 
   it('repeats a saved new password in a later run on the same tab only, for 10 minutes', async () => {
@@ -317,4 +323,77 @@ describe('activity log', () => {
 it('redacts a row value in form encoding', () => {
   const release = trackScopedSecrets(new Set(['mock row value']));
   try { expect(sanitizeOutput('mock+row+value')).toBe('[REDACTED]'); } finally { release(); }
+});
+
+describe('damaged secret-sites.json', () => {
+  it('detects damaged secret-sites.json, warns on read, and backs up to .damaged before saving', async () => {
+    const isolatedHome = join(sandbox, 'damaged-home');
+    const isolatedProject = join(isolatedHome, 'app');
+    const browsenDir = join(isolatedHome, '.browsen');
+    mkdirSync(isolatedProject, { recursive: true });
+    mkdirSync(browsenDir, { recursive: true });
+    const envPath = join(isolatedProject, '.env');
+    writeFileSync(envPath, 'API_KEY=sk-live-damaged-test-123456\n');
+    const sitesPath = join(browsenDir, 'secret-sites.json');
+    writeFileSync(sitesPath, '{corrupt json');
+
+    expect(secretSitesDamage(isolatedHome)).toEqual({ path: sitesPath, damaged: true });
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(readSecretSites(isolatedHome)).toEqual({});
+      expect(errSpy).toHaveBeenCalledWith(expect.stringContaining('Damaged secret sites file'));
+
+      const prepared = await prepareSecretRun({ tabId: 1, steps: [
+        { do: 'fill', ref: 'e1', fromEnv: target('API_KEY', envPath) },
+      ] }, isolatedHome);
+      if (!('run' in prepared)) throw new Error('not prepared');
+      await finishSecretRun(
+        { ok: true, results: [{ step: 0, do: 'fill', ok: true, filled: true, origin: 'https://api.example' }] },
+        prepared.run,
+        { vault: null, bitwarden: async () => '' },
+      );
+
+      expect(readFileSync(`${sitesPath}.damaged`, 'utf8')).toBe('{corrupt json');
+      expect(secretSitesDamage(isolatedHome).damaged).toBe(false);
+      expect(Object.values(readSecretSites(isolatedHome))).toEqual([['https://api.example']]);
+    } finally {
+      errSpy.mockRestore();
+    }
+  });
+
+  it('marks non-array or non-string entries as damaged and tolerates backup copy errors', async () => {
+    const isolatedHome = join(sandbox, 'damaged-struct-home');
+    const isolatedProject = join(isolatedHome, 'app');
+    const browsenDir = join(isolatedHome, '.browsen');
+    mkdirSync(isolatedProject, { recursive: true });
+    mkdirSync(browsenDir, { recursive: true });
+    const envPath = join(isolatedProject, '.env');
+    writeFileSync(envPath, 'API_KEY=sk-live-struct-test-123456\n');
+    const sitesPath = join(browsenDir, 'secret-sites.json');
+
+    writeFileSync(sitesPath, JSON.stringify({ 'a|MI_CLAVE': 'http://tienda.test' }));
+    expect(secretSitesDamage(isolatedHome)).toEqual({ path: sitesPath, damaged: true });
+
+    writeFileSync(sitesPath, JSON.stringify({ 'a|MI_CLAVE': [123] }));
+    expect(secretSitesDamage(isolatedHome)).toEqual({ path: sitesPath, damaged: true });
+
+    // Force copyFileSync to fail by placing a directory at the .damaged backup path.
+    mkdirSync(`${sitesPath}.damaged`, { recursive: true });
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const prepared = await prepareSecretRun({ tabId: 1, steps: [
+        { do: 'fill', ref: 'e1', fromEnv: target('API_KEY', envPath) },
+      ] }, isolatedHome);
+      if (!('run' in prepared)) throw new Error('not prepared');
+      await finishSecretRun(
+        { ok: true, results: [{ step: 0, do: 'fill', ok: true, filled: true, origin: 'https://api.example' }] },
+        prepared.run,
+        { vault: null, bitwarden: async () => '' },
+      );
+      expect(secretSitesDamage(isolatedHome).damaged).toBe(false);
+      expect(Object.values(readSecretSites(isolatedHome))).toContainEqual(['https://api.example']);
+    } finally {
+      errSpy.mockRestore();
+    }
+  });
 });

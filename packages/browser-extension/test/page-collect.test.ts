@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { evaluateIsolated, type TabSession } from '../src/mv3/cdp-session.js';
 import { collectPage } from '../src/mv3/page-collect.js';
 import { clearBatchApprovals, readLevel } from '../src/mv3/permissions.js';
-import { runSteps } from '../src/mv3/run-steps.js';
+import { reload, runSteps } from '../src/mv3/run-steps.js';
 
 vi.mock('../src/mv3/cdp-session.js', async original => ({
   ...await original<typeof import('../src/mv3/cdp-session.js')>(),
@@ -14,7 +14,7 @@ vi.mock('../src/mv3/permissions.js', async original => ({
 }));
 
 vi.mock('../src/mv3/run-steps.js', async original => ({
-  ...await original<typeof import('../src/mv3/run-steps.js')>(), runSteps: vi.fn(),
+  ...await original<typeof import('../src/mv3/run-steps.js')>(), reload: vi.fn(async () => {}), runSteps: vi.fn(),
 }));
 
 const origin = 'https://list.test';
@@ -47,7 +47,7 @@ it('keeps painting and scrolls the background tab until the configured idle limi
   const result = await collectPage(tab, ctx, { expectedOrigin: origin, source: 'dom', settleMs: 0, idle: 2 });
   expect(result).toEqual({ rounds: 2, endOfList: true });
   expect(ctx.sendCollect).toHaveBeenCalledWith({ visible: 'hidden' });
-  expect(ctx.sendCollect.mock.calls).toHaveLength(4);
+  expect(ctx.sendCollect.mock.calls).toHaveLength(2);
   expect(sendCommand).toHaveBeenCalledWith(tab.root, 'Page.startScreencast', expect.objectContaining({ maxWidth: 32, maxHeight: 32 }));
   expect(sendCommand.mock.calls.filter(call => (call as unknown[])[1] === 'Input.dispatchMouseEvent')).toHaveLength(2);
   expect(sendCommand).toHaveBeenCalledWith(tab.root, 'Input.dispatchMouseEvent', { type: 'mouseWheel', x: 100, y: 50, deltaX: 0, deltaY: 90 });
@@ -388,4 +388,80 @@ it('keeps equal rows that have no id or link apart', async () => {
   vi.stubGlobal('scrollY', 0);
   expect(readList(true).rows.map(r => r.key)).toEqual(['Cafe 1,50', 'Cafe 1,50 #2', 'Pan 1,00', 'Cafe 1,50 #3']);
   expect(readList(true, 'Cafe 1,50 #3').gone).toBe(false);
+});
+
+it('runs multiple scroll rounds in one RPC even when cursor is provided', async () => {
+  const { tab, ctx } = setup();
+  const scrolls = [0, 90, 180, 180, 180];
+  vi.mocked(evaluateIsolated).mockImplementation(async () => {
+    const scroll = scrolls.shift() ?? 180;
+    return { origin, path: '/', visible: 'hidden', scroll, x: 100, y: 50, by: 90, gone: false, rows: [{ key: `k${scroll}`, text: `Item ${scroll}` }] };
+  });
+  const result = await collectPage(tab, ctx, { expectedOrigin: origin, source: 'dom', settleMs: 0, idle: 2, cursor: {} });
+  expect(result).toEqual({ rounds: 4, endOfList: true, cursor: { idle: 2, still: true, top: false } });
+});
+
+it('reads more than 100 already-rendered table rows in a single pass beyond the viewport', async () => {
+  const { readList } = await import('../src/page/collect.js');
+  const row = (i: number) => ({
+    tagName: 'TR', innerText: `Row ${i}`, textContent: `Row ${i}`, contains: () => false,
+    getBoundingClientRect: () => ({ width: 300, top: i * 40, bottom: i * 40 + 40 }),
+    closest: () => null, getAttribute: () => null, querySelector: () => null, querySelectorAll: () => [],
+  });
+  const rows = Array.from({ length: 250 }, (_, i) => row(i));
+  const main = { querySelectorAll: () => rows };
+  vi.stubGlobal('document', { elementFromPoint: () => null, querySelector: () => main, body: main, visibilityState: 'hidden' });
+  vi.stubGlobal('location', { origin, pathname: '/' });
+  vi.stubGlobal('innerWidth', 800);
+  vi.stubGlobal('innerHeight', 600);
+  vi.stubGlobal('scrollY', 0);
+  expect(readList(true).rows).toHaveLength(250);
+});
+
+it('checks origin lightly before reloading when fresh is true and only emits new rows per round', async () => {
+  const { tab, ctx } = setup();
+  const expressions: string[] = [];
+  const rowSets = [
+    [],
+    [{ key: 'r1', text: 'Row 1' }, { key: 'r2', text: 'Row 2' }],
+    [{ key: 'r1', text: 'Row 1' }, { key: 'r2', text: 'Row 2' }, { key: 'r3', text: 'Row 3' }],
+    [{ key: 'r1', text: 'Row 1' }, { key: 'r2', text: 'Row 2' }, { key: 'r3', text: 'Row 3' }],
+    [{ key: 'r1', text: 'Row 1' }, { key: 'r2', text: 'Row 2' }, { key: 'r3', text: 'Row 3' }],
+  ];
+  vi.mocked(evaluateIsolated).mockImplementation(async (_tab, expression) => {
+    expressions.push(expression);
+    const rows = rowSets.shift() ?? [{ key: 'r1', text: 'Row 1' }, { key: 'r2', text: 'Row 2' }, { key: 'r3', text: 'Row 3' }];
+    return { origin, path: '/', visible: 'hidden', scroll: 0, x: 100, y: 50, by: 90, rows };
+  });
+  const result = await collectPage(tab, ctx, { expectedOrigin: origin, source: 'dom', fresh: true, settleMs: 0, idle: 2 });
+  expect(result).toEqual({ rounds: 3, endOfList: true });
+  expect(reload).toHaveBeenCalledOnce();
+  expect(expressions[0]).toMatch(/\(false,\)$/);
+  expect(expressions[1]).toMatch(/\(true,\)$/);
+  const domChunks = ctx.sendCollect.mock.calls.map(c => (c as unknown[])[0]).filter((c): c is { dom: { key: string }[] } => typeof c === 'object' && c !== null && 'dom' in c);
+  expect(domChunks).toEqual([
+    { dom: [{ key: 'r1', text: 'Row 1' }, { key: 'r2', text: 'Row 2' }] },
+    { dom: [{ key: 'r3', text: 'Row 3' }] },
+  ]);
+});
+
+it('reloads before starting screencast and skips screencast when aborted right after initial publish', async () => {
+  const { tab, ctx, sendCommand, controller } = setup();
+  const order: string[] = [];
+  vi.mocked(reload).mockImplementation(async () => { order.push('reload'); return { reloaded: true, url: origin }; });
+  sendCommand.mockImplementation((async (_target?: unknown, method?: string) => {
+    if (method === 'Page.startScreencast') order.push('screencast');
+    return {};
+  }) as unknown as typeof sendCommand);
+  await collectPage(tab, ctx, { expectedOrigin: origin, source: 'dom', fresh: true, settleMs: 0, idle: 2 });
+  expect(order).toEqual(['reload', 'screencast']);
+
+  // When the daemon reaches until.count on the initial publish and aborts, screencast is never started.
+  order.length = 0;
+  ctx.sendCollect.mockImplementation(((chunk?: unknown) => {
+    if (typeof chunk === 'object' && chunk !== null && 'dom' in chunk) controller.abort();
+    return true;
+  }) as unknown as typeof ctx.sendCollect);
+  await expect(collectPage(tab, ctx, { expectedOrigin: origin, source: 'dom', fresh: true, settleMs: 0, idle: 2 })).rejects.toThrow('CANCELLED');
+  expect(order).toEqual(['reload']);
 });

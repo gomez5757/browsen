@@ -136,9 +136,11 @@ it('ends a page-row collection as soon as it has the requested count', async () 
   expect(Date.now() - started).toBeLessThan(2000);
 });
 
-// Found by the tester on 2026-12-17: at five collections nothing let the agent free one.
-it('frees a finished collection on stop so a new one fits under the limit', async () => {
-  const jobs = new CollectJobs(new TableStore());
+// Evicts finished collections automatically (LRU) when at the limit, while still allowing explicit stop/release
+// and still enforcing COLLECT_LIMIT when no finished collection can be evicted.
+it('evicts the oldest finished collection automatically instead of hitting COLLECT_LIMIT', async () => {
+  const store = new TableStore();
+  const jobs = new CollectJobs(store);
   let tab = 30;
   const call = vi.fn<CallExtension>(async (action, _args, _timeout, options) => {
     if (action === 'permissions.get') return { ok: true, result: { level: 'no_ask' } };
@@ -148,14 +150,38 @@ it('frees a finished collection on stop so a new one fits under the limit', asyn
   });
   const start = () => jobs.run({ url: metadata.origin, wait: 5 }, () => ({ call })) as Promise<Record<string, unknown>>;
   const first = await start();
-  for (let i = 0; i < 4; i++) expect(await start()).toMatchObject({ status: 'done' });
-  const full = await start() as { collections?: { jobId: string }[] };
-  expect(full).toMatchObject({ error: 'COLLECT_LIMIT', next: expect.stringContaining('stop: true') });
-  // Found in the real phase on 2026-12-18: a session that lost its jobIds needs the list to free one.
-  expect(full.collections).toHaveLength(5);
-  expect(full.collections).toContainEqual({ jobId: first.jobId, status: 'done', origin: metadata.origin, items: 1 });
-  expect(await jobs.run({ jobId: String(first.jobId), stop: true }, () => ({ call }))).toEqual({ jobId: first.jobId, status: 'released' });
-  expect(await start()).toMatchObject({ status: 'done' });
+  const second = await start();
+  for (let i = 0; i < 3; i++) expect(await start()).toMatchObject({ status: 'done' });
+  // Creating a 6th finished collection evicts the oldest finished one automatically.
+  const sixth = await start();
+  expect(sixth).toMatchObject({ status: 'done' });
+  expect(store.hasCollection(String(first.jobId))).toBe(false);
+  expect(store.hasCollection(String(second.jobId))).toBe(true);
+  // Explicit stop on a finished collection still releases it.
+  expect(await jobs.run({ jobId: String(second.jobId), stop: true }, () => ({ call }))).toEqual({ jobId: second.jobId, status: 'released' });
+  expect(store.hasCollection(String(second.jobId))).toBe(false);
+});
+
+it('still returns COLLECT_LIMIT when all slots at the limit are occupied by active or unreleased collections', async () => {
+  const store = new TableStore();
+  // Occupy 4 slots outside finished jobs, plus 1 running job = 5 active slots.
+  for (let i = 0; i < 4; i++) store.createCollection(i, metadata.origin);
+  const jobs = new CollectJobs(store);
+  let releaseRunning!: () => void;
+  const runningGate = new Promise<void>(resolve => { releaseRunning = resolve; });
+  const call = vi.fn<CallExtension>(async (action) => {
+    if (action === 'permissions.get') return { ok: true, result: { level: 'no_ask' } };
+    if (action === 'tabs.open') return { ok: true, result: { id: 50, url: metadata.origin } };
+    await runningGate;
+    return { ok: true, result: { endOfList: true } };
+  });
+  const active = await jobs.run({ url: metadata.origin, wait: 0 }, () => ({ call })) as { jobId: string; status: string };
+  expect(active.status).toBe('running');
+  const full = await jobs.run({ url: metadata.origin, wait: 0 }, () => ({ call })) as { error?: string; collections?: { jobId: string }[] };
+  expect(full).toMatchObject({ error: 'COLLECT_LIMIT' });
+  expect(full.collections).toContainEqual(expect.objectContaining({ jobId: active.jobId, status: 'running' }));
+  releaseRunning();
+  await jobs.run({ jobId: active.jobId, stop: true }, () => ({ call }));
 });
 
 it('keeps DOM rows whose key is their own text readable, while emails stay hidden', () => {
@@ -450,6 +476,33 @@ describe('TableStore', () => {
     expect(store.query(id, {}).totals).not.toHaveProperty('Factura');
   });
 
+  // Found by the tester on 2026-12-25: a refund of kind "Total" was left out, and a total with other words was added twice.
+  it.each<[string, [string, string][], string | undefined, number | undefined]>([
+    ['a category', [['Total', '100,00'], ['Parcial', '20,50'], ['Parcial', '30,00'], ['Total', '10,00']], '160.50', undefined],
+    ['one refund of that kind', [['Total', '100,00'], ['Parcial', '20,50'], ['Parcial', '30,00']], undefined, undefined],
+    ['other words', [['Pan', '10,00'], ['Vino', '20,00'], ['Total pedido', '30,00']], '30.00', 1],
+    ['VAT included', [['Pan', '10,00'], ['Vino', '20,00'], ['Total IVA incluido', '30,00']], '30.00', 1],
+    ['the word at the end', [['Pan', '10,00'], ['Vino', '20,00'], ['Importe total', '30,00']], '30.00', 1],
+    ['a count', [['Pan', '10,00'], ['Vino', '20,00'], ['TOTAL (2 artículos)', '30,00']], '30.00', 1],
+    ['base, tax and total', [['Base imponible', '30,00'], ['IVA', '6,30'], ['Total a pagar', '36,30']], '36.30', 1],
+    ['subtotal, tax and total', [['Pan', '10,00'], ['Vino', '20,00'], ['Subtotal', '30,00'], ['IVA', '6,30'], ['Total', '36,30']], '36.30', 2],
+    ['products, base, tax and total', [['Pan', '10,00'], ['Vino', '20,00'], ['Base imponible', '30,00'], ['IVA', '6,30'], ['Total', '36,30']], '36.30', 2],
+    ['groups', [['A', '1,00'], ['B', '2,00'], ['Subtotal', '3,00'], ['C', '4,00'], ['D', '5,00'], ['Subtotal', '9,00'], ['Total general', '12,00']], '12.00', 3],
+    ['a filtered table', [['Pan', '10,00'], ['Vino', '20,00'], ['Total', '95,00']], '30.00', 1],
+    ['a filtered table with other words', [['Pan', '10,00'], ['Vino', '20,00'], ['Total pedido', '95,00']], undefined, undefined],
+    ['the total on top', [['Total', '30,00'], ['Pan', '10,00'], ['Vino', '20,00']], '30.00', 1],
+    ['a tax after the total', [['Pan', '10,00'], ['Vino', '20,00'], ['Total', '30,00'], ['IVA', '6,30']], undefined, undefined],
+    ['a product called so', [['Cepillo', '4,00'], ['Colgate Total', '3,00'], ['Hilo', '2,00']], '9.00', undefined],
+    ['nothing but the total', [['Total', '36,30']], undefined, undefined],
+    ['a product called so on top', [['Total Clean, limpiador', '10,00'], ['Jabón', '5,00']], '15.00', undefined],
+    ['the total with other words on top of a filtered table', [['Total pedido', '30,00'], ['Pan', '10,00'], ['Vino', '15,00']], undefined, undefined],
+    ['an empty total', [['Pan', '10,00'], ['Vino', '20,00'], ['Total pedido', '']], '30.00', undefined],
+  ])('adds up a table with %s', (_name, rows, total, leftOut) => {
+    const store = new TableStore();
+    const result = store.query(put(store, ['Concepto', 'Importe'], rows), {});
+    expect([result.totals?.Importe, result.totalRowsLeftOut]).toEqual([total, leftOut]);
+  });
+
   it('exports spreadsheet-safe CSV, escaping dangerous headers and cells as well as quotes and separators', () => {
     const store = new TableStore();
     const id = put(store, ['=header', 'Text'], [
@@ -468,8 +521,14 @@ describe('TableStore', () => {
     const bank = put(store, ['Concepto', 'Importe'], [['Recibo F-1 Luz', '-10,00 €'], ['RECIBO f-10', '20,00 €'], ['Pago F-3-B', '-30,00 €'], ['Nómina', '900,00 €']]);
     expect(store.reconcile(bills, bank, ['Número~Concepto'], ['Total=Importe'])).toEqual({
       status: 'differences', matched: 1, missingInRight: ['F-3', 'F-4'], missingInLeft: ['Pago F-3-B', 'Nómina'], duplicateKeys: [],
-      differences: [{ key: 'F-1', field: 'Total=Importe', left: '10,00 €', right: '-10,00 €' }], oppositeSign: 1, truncated: false,
+      differences: [{ key: 'F-1', field: 'Total=Importe', left: '10,00 €', right: '-10,00 €', oppositeSign: true }], oppositeSign: 1, truncated: false,
     });
+    // Collections number their rows: those go straight to a batch.
+    const [left, right] = [store.createCollection(1, 'https://a.test'), store.createCollection(2, 'https://b.test')];
+    store.append(left, [['A-1', '10'], ['A-2', '20'], ['A-3', '30']].map(([Id, Total]) => ({ key: `l ${Id}`, values: { Ref: Id!, Total: Total! } })));
+    store.append(right, [['A-3', '31'], ['A-2', '-20'], ['A-1', '10']].map(([Id, Total]) => ({ key: `r ${Id}`, values: { Ref: Id!, Total: Total! } })));
+    expect(store.reconcile(left, right, ['Ref'], ['Total'])).toMatchObject({ matched: 1, oppositeSign: 1,
+      rows: { matched: { left: [1], right: [3] }, oppositeSign: { left: [2], right: [2] } } });
     const both = put(store, ['Concepto'], [['F-1 y F-10'], ['F-4'], ['F-4 otra vez']]);
     expect(store.reconcile(bills, both, ['Número~Concepto'], []).duplicateKeys).toEqual(['F-1', 'F-10', 'F-4']);
     expect(() => store.reconcile(bills, bank, ['Número=Concepto'], ['Total~Importe'])).toThrow('FIELD_UNKNOWN');
@@ -635,4 +694,35 @@ it('reads the dates from the date column when another field is compared too', ()
   const none = store.query(id, { field: 'autor', equals: 'Ana', after: '2027-01-01' });
   expect(none.matched).toBe(0);
   expect(none).not.toHaveProperty('hint');
+});
+
+it('deduplicates weak keys in O(1), caches unfiltered totals, and invalidates totals on append', () => {
+  const store = new TableStore();
+  const id = store.createCollection(7, metadata.origin);
+  expect(store.append(id, [
+    { key: 'dup', weak: true, values: { Concepto: 'Luz', Importe: '10,00 €' } },
+    { key: 'dup', weak: true, values: { Concepto: 'Luz', Importe: '10,00 €' } },
+    { key: 'dup', weak: true, values: { Concepto: 'Agua', Importe: '20,00 €' } },
+  ]).added).toBe(2);
+  expect(store.query(id, {}, 20).totals?.Importe).toBe('30.00 EUR');
+  expect(store.query(id, {}, 20).totals?.Importe).toBe('30.00 EUR');
+  expect(store.append(id, [
+    { key: 'dup', weak: true, values: { Concepto: 'Gas', Importe: '5,00 €' } },
+  ]).added).toBe(1);
+  expect(store.query(id, {}, 20).totals?.Importe).toBe('35.00 EUR');
+});
+
+it('parses accounting negatives with currency outside or before brackets', () => {
+  const store = new TableStore();
+  const id = store.createCollection(7, metadata.origin);
+  store.append(id, [
+    { key: 'a', values: { Importe: '€(15,00)' } },
+    { key: 'b', values: { Importe: '$(45.50)' } },
+    { key: 'c', values: { Importe: '(120,00) EUR' } },
+    { key: 'd', values: { Importe: '(-120,00 €)' } },
+  ]);
+  expect(store.query(id, { field: 'Importe', lt: -10 }, 20)).toMatchObject({
+    matched: 3,
+    unparsed: 1,
+  });
 });

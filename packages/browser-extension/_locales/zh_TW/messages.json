@@ -11,6 +11,9 @@
   "permissionPending": {
     "message": "待處理的權限"
   },
+  "permissionQuotes": {
+    "message": "«»"
+  },
   "permissionSiteNoExpiry": {
     "message": "永不過期"
   },
@@ -40,6 +43,9 @@
   },
   "recipeDone": {
     "message": "排程的配方已完成"
+  },
+  "recordNow": {
+    "message": "正在錄製工作：按一下這裡並操作一次"
   },
   "recipeFailed": {
     "message": "排程的配方未完成"
@@ -175,15 +181,6 @@
   "logTime": {
     "message": "時間"
   },
-  "logSite": {
-    "message": "網站"
-  },
-  "logSummary": {
-    "message": "執行內容"
-  },
-  "logOutcome": {
-    "message": "結果"
-  },
   "logPrevious": {
     "message": "上一頁"
   },
@@ -196,9 +193,6 @@
   "logEmpty": {
     "message": "這一天沒有活動。"
   },
-  "logSuccess": {
-    "message": "成功"
-  },
   "logBefore": {
     "message": "操作前"
   },
@@ -207,6 +201,9 @@
   },
   "logUnavailable": {
     "message": "無法開啟日誌。請在 Browsen 選單中確認已連線，然後重新整理。"
+  },
+  "logRecipesUnavailable": {
+    "message": "無法載入流程與工作。請在 Browsen 選單中確認已連線，然後重新整理。"
   },
   "languageTag": {
     "message": "zh-TW"
@@ -294,6 +291,9 @@
   },
   "spacesHeading": {
     "message": "代理程式空間"
+  },
+  "defaultSpace": {
+    "message": "代理程式"
   },
   "closeSpace": {
     "message": "關閉"
@@ -469,6 +469,9 @@
   "logNoMatch": {
     "message": "沒有符合的記錄。"
   },
+  "logNoneOfKind": {
+    "message": "當天沒有此類操作。"
+  },
   "logByYou": {
     "message": "由你允許"
   },
@@ -489,5 +492,102 @@
   },
   "copied": {
     "message": "已複製。"
+  },
+  "profileCleared": {
+    "message": "名稱已清除。"
+  },
+  "logSiteBlocked": {
+    "message": "網站已封鎖"
+  },
+  "logInterrupted": {
+    "message": "中途停止；請在網站上查看是否已完成"
+  },
+  "sharedTabsHeading": {
+    "message": "你正在分享的分頁"
+  },
+  "unshareTabShort": {
+    "message": "停止分享"
+  },
+  "unshareAllTabs": {
+    "message": "全部停止分享"
+  },
+  "logClearFilters": {
+    "message": "清除篩選"
+  },
+  "permissionAllow24h": {
+    "message": "允許 24 小時（含付款）"
+  },
+  "recordingActive": {
+    "message": "Recording recipe on $one$ · $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "recordingStepOne": {
+    "message": "1 step"
+  },
+  "recordingStepsMany": {
+    "message": "$one$ steps",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "recordingStop": {
+    "message": "Stop"
+  },
+  "logTabActivity": {
+    "message": "活動"
+  },
+  "logTabRecipes": {
+    "message": "流程與工作"
+  },
+  "logSchedulesHeading": {
+    "message": "排程工作"
+  },
+  "logRecipesHeading": {
+    "message": "已儲存流程"
+  },
+  "logRecipesAllEmpty": {
+    "message": "尚未有已儲存的流程或排程工作。請讓助理錄製重複工作。"
+  },
+  "logSchedulesEmpty": {
+    "message": "沒有排程工作。"
+  },
+  "logRecipesEmpty": {
+    "message": "沒有已儲存流程。"
+  },
+  "logRecipeDelete": {
+    "message": "刪除"
+  },
+  "logScheduleRemove": {
+    "message": "移除"
+  },
+  "logRecipeConfirmDelete": {
+    "message": "刪除此流程及其排程工作？"
+  },
+  "logScheduleConfirmRemove": {
+    "message": "移除此排程工作？"
+  },
+  "logScheduleNext": {
+    "message": "下次執行："
+  },
+  "logScheduleNoNext": {
+    "message": "無下次執行"
+  },
+  "logScheduleLastOk": {
+    "message": "正常"
+  },
+  "logScheduleLastFail": {
+    "message": "失敗"
+  },
+  "logRecipeInvalid": {
+    "message": "檔案無效"
   }
 }

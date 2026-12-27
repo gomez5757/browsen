@@ -11,6 +11,9 @@
   "permissionPending": {
     "message": "대기 중인 권한"
   },
+  "permissionQuotes": {
+    "message": "«»"
+  },
   "permissionSiteNoExpiry": {
     "message": "만료 없음"
   },
@@ -40,6 +43,9 @@
   },
   "recipeDone": {
     "message": "예약된 레시피가 완료되었습니다"
+  },
+  "recordNow": {
+    "message": "작업 기록 중: 여기를 클릭하고 한 번 수행하세요"
   },
   "recipeFailed": {
     "message": "예약된 레시피가 완료되지 않았습니다"
@@ -175,15 +181,6 @@
   "logTime": {
     "message": "시간"
   },
-  "logSite": {
-    "message": "사이트"
-  },
-  "logSummary": {
-    "message": "수행한 작업"
-  },
-  "logOutcome": {
-    "message": "결과"
-  },
   "logPrevious": {
     "message": "이전"
   },
@@ -196,9 +193,6 @@
   "logEmpty": {
     "message": "이 날짜에는 활동이 없습니다."
   },
-  "logSuccess": {
-    "message": "성공"
-  },
   "logBefore": {
     "message": "작업 전"
   },
@@ -207,6 +201,9 @@
   },
   "logUnavailable": {
     "message": "기록을 열 수 없습니다. Browsen 메뉴에서 연결을 확인한 후 새로 고치세요."
+  },
+  "logRecipesUnavailable": {
+    "message": "레시피 및 작업을 불러올 수 없습니다. Browsen 메뉴에서 연결을 확인한 후 새로 고치세요."
   },
   "languageTag": {
     "message": "ko"
@@ -294,6 +291,9 @@
   },
   "spacesHeading": {
     "message": "에이전트 공간"
+  },
+  "defaultSpace": {
+    "message": "에이전트"
   },
   "closeSpace": {
     "message": "닫기"
@@ -469,6 +469,9 @@
   "logNoMatch": {
     "message": "검색 결과가 없습니다."
   },
+  "logNoneOfKind": {
+    "message": "그날에는 이런 종류의 작업이 없었습니다."
+  },
   "logByYou": {
     "message": "직접 허용함"
   },
@@ -489,5 +492,102 @@
   },
   "copied": {
     "message": "복사했습니다."
+  },
+  "profileCleared": {
+    "message": "이름이 삭제되었습니다."
+  },
+  "logSiteBlocked": {
+    "message": "차단된 사이트"
+  },
+  "logInterrupted": {
+    "message": "중간에 중단되었습니다. 완료되었는지 사이트에서 확인하세요"
+  },
+  "sharedTabsHeading": {
+    "message": "공유 중인 탭"
+  },
+  "unshareTabShort": {
+    "message": "공유 중지"
+  },
+  "unshareAllTabs": {
+    "message": "모두 중지"
+  },
+  "logClearFilters": {
+    "message": "필터 지우기"
+  },
+  "permissionAllow24h": {
+    "message": "24시간 허용(결제 포함)"
+  },
+  "recordingActive": {
+    "message": "Recording recipe on $one$ · $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "recordingStepOne": {
+    "message": "1 step"
+  },
+  "recordingStepsMany": {
+    "message": "$one$ steps",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "recordingStop": {
+    "message": "Stop"
+  },
+  "logTabActivity": {
+    "message": "활동"
+  },
+  "logTabRecipes": {
+    "message": "레시피 및 작업"
+  },
+  "logSchedulesHeading": {
+    "message": "예약된 작업"
+  },
+  "logRecipesHeading": {
+    "message": "저장된 레시피"
+  },
+  "logRecipesAllEmpty": {
+    "message": "아직 저장된 레시피나 예약된 작업이 없습니다. 어시스턴트에게 반복 작업 기록을 요청하세요."
+  },
+  "logSchedulesEmpty": {
+    "message": "예약된 작업이 없습니다."
+  },
+  "logRecipesEmpty": {
+    "message": "저장된 레시피가 없습니다."
+  },
+  "logRecipeDelete": {
+    "message": "삭제"
+  },
+  "logScheduleRemove": {
+    "message": "제거"
+  },
+  "logRecipeConfirmDelete": {
+    "message": "이 레시피와 예약된 작업을 삭제할까요?"
+  },
+  "logScheduleConfirmRemove": {
+    "message": "이 예약된 작업을 제거할까요?"
+  },
+  "logScheduleNext": {
+    "message": "다음:"
+  },
+  "logScheduleNoNext": {
+    "message": "예정된 실행 없음"
+  },
+  "logScheduleLastOk": {
+    "message": "성공"
+  },
+  "logScheduleLastFail": {
+    "message": "실패"
+  },
+  "logRecipeInvalid": {
+    "message": "잘못된 파일"
   }
 }

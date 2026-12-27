@@ -496,8 +496,9 @@ it('names the other extension whose frame keeps the debugger out of the tab', as
 
 it('removes the other extension’s frame and runs again, but never repeats a write that had started', async () => {
   const { attach } = setUp();
-  const executeScript = vi.fn(async (_: { target: { tabId: number; allFrames: boolean }; files?: string[] }) => [{ result: 1 }, { result: 0 }]);
-  const asked = () => executeScript.mock.calls.map(([call]) => call).filter(call => !call.files);
+  const executeScript = vi.fn(async (call: { target: { tabId: number; allFrames: boolean }; files?: string[] }) =>
+    call.files ? [{ result: null }] : [{ result: '__BROWSEN_NO_FRAMES__' }]);
+  const fileInjects = () => executeScript.mock.calls.map(([call]) => call).filter(call => !!call.files);
   Object.assign(globalThis.chrome, {
     webNavigation: { getAllFrames: async () => [{ url: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop/bar.html' }] },
     runtime: { getURL: () => 'chrome-extension://own/' },
@@ -508,14 +509,14 @@ it('removes the other extension’s frame and runs again, but never repeats a wr
   const write = vi.fn(async () => 'done');
   await expect(withTabSession(7, { attachedTabs: new Set() }, write, { access: 'write' })).resolves.toBe('done');
   expect(write).toHaveBeenCalledTimes(1);
-  expect(asked()).toHaveLength(1);
-  expect(executeScript.mock.calls[0]![0]).toMatchObject({ target: { tabId: 7, allFrames: true }, files: ['page/frames.js'] });
-  expect(asked()[0]).toMatchObject({ target: { tabId: 7, allFrames: true }, args: ['guardFrames', ['chrome-extension://own/']] });
+  expect(fileInjects()).toHaveLength(1);
+  expect(fileInjects()[0]).toMatchObject({ target: { tabId: 7, allFrames: true }, files: ['page/frames.js'] });
+  expect(executeScript.mock.calls.at(-1)![0]).toMatchObject({ target: { tabId: 7, allFrames: true }, args: ['guardFrames', ['chrome-extension://own/']] });
 
   const halfDone = vi.fn(async () => { throw new Error('Detached while handling command.'); });
   await expect(withTabSession(7, { attachedTabs: new Set() }, halfDone, { access: 'write' })).rejects.toThrow('TAB_DISCONNECTED');
   expect(halfDone).toHaveBeenCalledTimes(1);
-  expect(asked()).toHaveLength(2);
+  expect(fileInjects()).toHaveLength(2);
 });
 
 it('reads again after the debugger was dropped even if the frame is already gone', async () => {

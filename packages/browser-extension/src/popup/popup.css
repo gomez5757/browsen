@@ -1,6 +1,6 @@
 /* Same look as the DIANA+ popup: warm paper, white cards, thin lines, orange accent. */
 :root {
-  color-scheme: light;
+  color-scheme: light dark;
   font: .875rem/1.45 Inter, "Segoe UI", system-ui, sans-serif;
   --page: #fbfbf9;
   --card: #ffffff;
@@ -15,8 +15,36 @@
   --panic-text: #ffffff;
   --active: #237a50;
   --error: #bd352d;
+  --link: #c84f00;
+  --edge: #c6c9ce;
+  --good: #edf7f1;
+  --good-line: #9dd4b5;
+  --warn: #fff4ec;
+  --warn-line: #f4c7a3;
+  --warn-text: #a64000;
   --radius: 8px;
   --shadow: 0 1px 2px rgb(32 33 36 / 6%);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #17181a;
+    --card: #212326;
+    --soft: #2b2e32;
+    --line: #3a3d42;
+    --text: #eceded;
+    --muted: #a9adb4;
+    --active: #6fce9c;
+    --error: #ff8f86;
+    --link: #ff9a4d;
+    --edge: #5a5e65;
+    --good: #1d3428;
+    --good-line: #37694f;
+    --warn: #3a2716;
+    --warn-line: #7a4a22;
+    --warn-text: #ffb27a;
+  }
+  .panic.quiet { color: var(--error); }
 }
 
 body {
@@ -32,14 +60,15 @@ body {
 main {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
-  padding: 16px 14px 14px;
+  gap: 8px;
+  padding: 12px 14px 12px;
 }
 
-h1 { margin: 0; font: 700 1.1875rem/1 Bahnschrift, "Segoe UI", sans-serif; letter-spacing: 0; }
+h1 { display: flex; align-items: center; gap: 8px; margin: 0; font: 700 1.1875rem/1 Bahnschrift, "Segoe UI", sans-serif; letter-spacing: 0; }
+h1 img { flex: 0 0 auto; border-radius: 4px; }
 h2 { margin: 0; font-size: .8125rem; font-weight: 650; }
 p { margin: 0; }
-a { color: var(--accent-dark); }
+a { color: var(--link); }
 
 button {
   font: inherit;
@@ -56,8 +85,9 @@ button {
   cursor: pointer;
   transition: background 120ms ease, border-color 120ms ease;
 }
-button:hover:not(:disabled) { background: var(--soft); border-color: #c6c9ce; }
-button:disabled { color: var(--muted); cursor: default; }
+button:hover:not(:disabled) { background: var(--soft); border-color: var(--edge); }
+button:disabled, button[aria-disabled="true"] { color: var(--muted); cursor: default; }
+button[aria-disabled="true"] { opacity: .5; }
 .link, .link:hover:not(:disabled) { min-block-size: 0; padding: 0; border: 0; background: none; color: inherit; text-decoration: underline; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
@@ -72,7 +102,7 @@ button:disabled { color: var(--muted); cursor: default; }
 .panic:hover:not(:disabled) { background: #a42c25; border-color: #a42c25; }
 /* With no agent at work it stays at hand without shouting. */
 .panic.quiet { background: var(--card); border-color: var(--line); color: var(--panic); }
-.panic.quiet:hover:not(:disabled) { background: var(--soft); border-color: #c6c9ce; }
+.panic.quiet:hover:not(:disabled) { background: var(--soft); border-color: var(--edge); }
 
 #status { display: flex; align-items: center; color: var(--muted); font-size: .8125rem; }
 #status::before {
@@ -91,15 +121,16 @@ button:disabled { color: var(--muted); cursor: default; }
 
 /* Explains the row right above it. */
 .help { margin-block-start: -4px; padding-inline: 14px; color: var(--muted); font-size: .75rem; }
+#permission-help { margin-block-start: 6px; }
 .help[hidden], .panic[hidden] { display: none; }
 details { display: grid; gap: 8px; }
 details > :not(summary) { margin-block-start: 8px; }
-details output { display: block; font-size: .75rem; }
+details output { display: block; font-size: .75rem; color: var(--error); }
 #activity { margin-block-start: -6px; color: var(--active); font-size: .75rem; font-weight: 600; }
 #share-tab { inline-size: 100%; }
 #share-tab[hidden] { display: none; }
-#share-tab.shared { background: #edf7f1; border-color: #9dd4b5; color: var(--active); }
-#share-tab.shared:hover:not(:disabled) { background: #e0f2e7; border-color: var(--active); }
+#share-tab.shared { background: var(--good); border-color: var(--good-line); color: var(--active); }
+#share-tab.shared:hover:not(:disabled) { background: var(--good); border-color: var(--active); }
 
 /* What is set up once stays out of the daily way. */
 #settings { display: block; padding: 0 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow); }
@@ -122,13 +153,18 @@ details output { display: block; font-size: .75rem; }
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 10px 14px;
+  padding: 8px 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--card);
   box-shadow: var(--shadow);
   font-size: .8125rem;
   font-weight: 650;
+}
+#profile {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
 }
 /* A long option moves below its label instead of being cut. */
 #permissions, #viewer-access { flex-wrap: wrap; }
@@ -138,10 +174,10 @@ details output { display: block; font-size: .75rem; }
 #profile[hidden] { display: none; }
 #permission-warning {
   padding: 8px 12px;
-  border: 1px solid #f4c7a3;
+  border: 1px solid var(--warn-line);
   border-radius: var(--radius);
-  background: #fff4ec;
-  color: #a64000;
+  background: var(--warn);
+  color: var(--warn-text);
   font-size: .75rem;
 }
 #permission-warning[hidden] { display: none; }
@@ -150,18 +186,40 @@ details output { display: block; font-size: .75rem; }
   font-size: .8125rem;
   font-weight: 500;
   min-block-size: 30px;
-  inline-size: 56%;
+  inline-size: 100%;
   padding-inline: 8px;
   border: 1px solid #85898f;
   border-radius: 6px;
   background: var(--soft);
   color: var(--text);
 }
-#site-permissions-list, #approvals-list { list-style: none; padding: 0; margin: 0; }
-#site-permissions-list li, #approvals-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-block: 4px; }
-#site-permissions-list span, #approvals-list span { overflow-wrap: anywhere; min-width: 0; }
+#site-permissions-list, #approvals-list, #shared-tabs-list { list-style: none; padding: 0; margin: 0; }
+#site-permissions-list li, #approvals-list li, #shared-tabs-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-block: 4px; }
+#site-permissions-list span, #approvals-list span, #shared-tabs-list span { overflow-wrap: anywhere; min-width: 0; }
+#site-permissions-list button, .space-row button, #shared-tabs-list button, #unshare-all { flex-shrink: 0; white-space: nowrap; overflow-wrap: normal; min-block-size: 28px; font-size: .75rem; }
+.section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.section-head h2 { min-width: 0; white-space: nowrap; }
+#unshare-all { padding-inline: 8px; }
+#recording {
+  gap: 6px;
+  padding: 8px 12px;
+  border-color: var(--warn-line);
+  background: var(--warn);
+  color: var(--warn-text);
+}
+#recording-text { font-size: .8125rem; font-weight: 600; }
+.recording-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.recording-actions button { min-block-size: 28px; padding-inline: 10px; font-size: .75rem; }
+#recording-stop { background: var(--panic); border-color: var(--panic); color: var(--panic-text); }
+#recording-stop:hover:not(:disabled) { background: #a42c25; border-color: #a42c25; }
+#approvals-list button { min-block-size: 30px; padding-inline: 10px; font-size: .75rem; }
+#approvals-list .allow-24h { color: var(--text); border-color: var(--edge); font-weight: 500; }
 #approvals-list li { flex-wrap: wrap; justify-content: flex-start; }
+#approvals-list li + li { margin-block-start: 10px; padding-block-start: 12px; border-block-start: 1px solid var(--line); }
+#approvals-list .done { background: var(--accent-dark); border-color: var(--accent-dark); color: #fff; }
+#approvals-list .done:hover:not(:disabled) { background: #a64000; border-color: #a64000; }
 #approvals-list span { flex-basis: 100%; font-size: .8125rem; white-space: pre-line; }
+#approvals-list .who:not([hidden]) { display: block; color: var(--muted); font-size: .75rem; }
 select {
   font: inherit;
   font-size: .8125rem;
@@ -175,11 +233,28 @@ select {
   color: var(--text);
   accent-color: var(--accent);
 }
+select:disabled { opacity: .55; color: var(--muted); cursor: default; }
+/* Found by the tester on 2026-12-25: leaving Chrome's own list with Tab showed a permission nobody had chosen. This one lives in the page. */
+@supports (appearance: base-select) {
+  select, select::picker(select) { appearance: base-select; }
+  select { display: inline-flex; align-items: center; justify-content: space-between; gap: 8px; min-inline-size: 9.5rem; }
+  select::picker(select) {
+    margin-block: 4px;
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--card);
+    color: var(--text);
+    box-shadow: 0 4px 16px rgb(0 0 0 / 14%);
+  }
+  select option { padding: 6px 10px; border-radius: 6px; }
+  select option:hover, select option:focus { outline: none; background: var(--soft); }
+}
 
 section {
   display: grid;
-  gap: 10px;
-  padding: 12px 14px;
+  gap: 8px;
+  padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--card);
@@ -193,7 +268,7 @@ section[hidden], #shortcuts[hidden] { display: none !important; }
   padding: 0;
   list-style: none;
 }
-#spaces-list > li + li { border-block-start: 1px solid #f0f0f2; }
+#spaces-list > li + li { border-block-start: 1px solid var(--line); }
 
 .space-row {
   display: flex;
@@ -217,7 +292,7 @@ section[hidden], #shortcuts[hidden] { display: none !important; }
 dl { display: grid; grid-template-columns: 1fr auto; column-gap: 12px; row-gap: 6px; margin: 0; }
 dt { color: var(--muted); }
 dd { margin: 0; text-align: end; unicode-bidi: isolate; }
-#shortcuts { padding-block-start: 10px; border-block-start: 1px solid var(--line); font-size: .75rem; }
+#shortcuts { padding-block: 8px 2px; border-block-start: 1px solid var(--line); font-size: .75rem; }
 #shortcuts dd { color: var(--muted); }
 kbd {
   padding: 1px 5px;
@@ -232,10 +307,13 @@ kbd {
 }
 
 /* Kept in the page while empty so screen readers announce the text when it appears. */
-#feedback:empty { margin-block-start: -10px; }
+main > #feedback:empty { margin-block-start: -10px; }
+#settings #feedback:not(:empty) { margin-block-end: 10px; }
 .visually-hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+main > #feedback { padding-inline: 14px; }
 #feedback { color: var(--muted); font-size: .75rem; }
-#resume { inline-size: 100%; }
+#resume { inline-size: 100%; background: var(--accent-dark); border-color: var(--accent-dark); color: #fff; }
+#resume:hover:not(:disabled) { background: #a64000; border-color: #a64000; }
 
 .selection { display: none; }
 input, select, button { box-sizing: border-box; min-inline-size: 0; max-inline-size: 100%; }

@@ -11,6 +11,9 @@
   "permissionPending": {
     "message": "Väntande behörigheter"
   },
+  "permissionQuotes": {
+    "message": "«»"
+  },
   "permissionSiteNoExpiry": {
     "message": "Upphör aldrig"
   },
@@ -40,6 +43,9 @@
   },
   "recipeDone": {
     "message": "Schemalagt recept klart"
+  },
+  "recordNow": {
+    "message": "Spelar in en uppgift: klicka här och gör den en gång"
   },
   "recipeFailed": {
     "message": "Schemalagt recept blev inte klart"
@@ -175,15 +181,6 @@
   "logTime": {
     "message": "Tid"
   },
-  "logSite": {
-    "message": "Webbplats"
-  },
-  "logSummary": {
-    "message": "Vad den gjorde"
-  },
-  "logOutcome": {
-    "message": "Resultat"
-  },
   "logPrevious": {
     "message": "Föregående"
   },
@@ -196,9 +193,6 @@
   "logEmpty": {
     "message": "Ingen aktivitet den här dagen."
   },
-  "logSuccess": {
-    "message": "Lyckades"
-  },
   "logBefore": {
     "message": "Före"
   },
@@ -207,6 +201,9 @@
   },
   "logUnavailable": {
     "message": "Det gick inte att öppna loggen. Kontrollera i Browsen-menyn att den är ansluten och uppdatera."
+  },
+  "logRecipesUnavailable": {
+    "message": "Det gick inte att läsa in recept och uppgifter. Kontrollera i Browsen-menyn att den är ansluten och uppdatera."
   },
   "languageTag": {
     "message": "sv"
@@ -294,6 +291,9 @@
   },
   "spacesHeading": {
     "message": "Agentens utrymmen"
+  },
+  "defaultSpace": {
+    "message": "agent"
   },
   "closeSpace": {
     "message": "Stäng"
@@ -469,6 +469,9 @@
   "logNoMatch": {
     "message": "Inget matchar sökningen."
   },
+  "logNoneOfKind": {
+    "message": "Den dagen fanns inga åtgärder av det slaget."
+  },
   "logByYou": {
     "message": "Du tillät det"
   },
@@ -489,5 +492,102 @@
   },
   "copied": {
     "message": "Kopierat."
+  },
+  "profileCleared": {
+    "message": "Namn rensat."
+  },
+  "logSiteBlocked": {
+    "message": "Webbplats blockerad"
+  },
+  "logInterrupted": {
+    "message": "Avbröts halvvägs; kolla på webbplatsen om det gick igenom"
+  },
+  "sharedTabsHeading": {
+    "message": "Flikar du delar"
+  },
+  "unshareTabShort": {
+    "message": "Sluta dela"
+  },
+  "unshareAllTabs": {
+    "message": "Sluta dela alla"
+  },
+  "logClearFilters": {
+    "message": "Rensa filter"
+  },
+  "permissionAllow24h": {
+    "message": "Tillåt 24 h (inkl. betalningar)"
+  },
+  "recordingActive": {
+    "message": "Recording recipe on $one$ · $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "recordingStepOne": {
+    "message": "1 step"
+  },
+  "recordingStepsMany": {
+    "message": "$one$ steps",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "recordingStop": {
+    "message": "Stop"
+  },
+  "logTabActivity": {
+    "message": "Aktivitet"
+  },
+  "logTabRecipes": {
+    "message": "Recept & uppgifter"
+  },
+  "logSchedulesHeading": {
+    "message": "Schemalagda uppgifter"
+  },
+  "logRecipesHeading": {
+    "message": "Sparade recept"
+  },
+  "logRecipesAllEmpty": {
+    "message": "Du har inga recept eller schemalagda uppgifter än. Be din assistent spela in en återkommande uppgift."
+  },
+  "logSchedulesEmpty": {
+    "message": "Inga schemalagda uppgifter."
+  },
+  "logRecipesEmpty": {
+    "message": "Inga sparade recept."
+  },
+  "logRecipeDelete": {
+    "message": "Ta bort"
+  },
+  "logScheduleRemove": {
+    "message": "Ta bort"
+  },
+  "logRecipeConfirmDelete": {
+    "message": "Ta bort det här receptet och dess schemalagda uppgifter?"
+  },
+  "logScheduleConfirmRemove": {
+    "message": "Ta bort den här schemalagda uppgiften?"
+  },
+  "logScheduleNext": {
+    "message": "Nästa:"
+  },
+  "logScheduleNoNext": {
+    "message": "Ingen kommande körning"
+  },
+  "logScheduleLastOk": {
+    "message": "OK"
+  },
+  "logScheduleLastFail": {
+    "message": "Misslyckades"
+  },
+  "logRecipeInvalid": {
+    "message": "Ogiltig fil"
   }
 }

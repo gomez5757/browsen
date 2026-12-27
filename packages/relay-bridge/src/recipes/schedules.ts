@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { ReceiptJournal } from '../jobs/receipts.js';
 import { z } from 'zod';
 import { recipeOrigin, recordCodec, type RecipeCodec } from './store.js';
-import type { RecipeStore } from './store.js';
+import { RecipeStore } from './store.js';
 import { validateScheduledTrigger } from './webhooks.js';
 import { itemErrorPolicy, recipeItems, recipeValues as values } from './jobs.js';
 import { RELATIVE_DATE_HELP, relativeDates } from './relative-dates.js';
@@ -46,7 +46,6 @@ const entry = timing.extend({
   // Set while a run is under way. Still there when the daemon starts, the run was cut off.
   startedAt: z.int().optional(),
 });
-const state = z.array(entry);
 type Timing = z.output<typeof timing>;
 type Entry = z.output<typeof entry>;
 type Outcome = z.output<typeof outcome>;
@@ -184,6 +183,11 @@ export class RecipeSchedules {
   readonly #log: string;
   readonly #claims: ReceiptJournal;
   readonly #running = new Set<string>();
+  /** Tasks that cannot be read. They stay in the file as they are. */
+  #damaged: unknown[] = [];
+  #cachedStat: string | undefined;
+  #cachedEntries: Entry[] | undefined;
+  readonly #since = Date.now();
 
   constructor(private readonly recipes: RecipeStore, private readonly codec: RecipeCodec = recipes.codec) {
     this.#claims = new ReceiptJournal(join(recipes.dir, '.schedule-claims'));
@@ -192,17 +196,42 @@ export class RecipeSchedules {
   }
 
   #read(): Entry[] {
+    const stat = lstatSync(this.#path, { throwIfNoEntry: false });
+    const statKey = stat ? `${stat.mtimeMs}:${stat.size}:${stat.ino}` : 'missing';
+    if (this.#cachedEntries !== undefined && this.#cachedStat === statKey) return this.#cachedEntries;
+    if (!stat) {
+      this.#damaged = [];
+      this.#cachedEntries = [];
+      this.#cachedStat = statKey;
+      return [];
+    }
     try {
       const text = read(this.#path);
       // An empty file is damage, not a list without tasks: the next one added would erase them.
-      return !text && !existsSync(this.#path) ? [] : state.parse(JSON.parse(text));
+      if (!text && !existsSync(this.#path)) {
+        this.#damaged = [];
+        this.#cachedEntries = [];
+        this.#cachedStat = statKey;
+        return [];
+      }
+      // Found by the tester on 2026-12-25: one task with a wrong value stopped all the others.
+      const all = z.array(z.unknown()).parse(JSON.parse(text)).map(raw => ({ raw, parsed: entry.safeParse(raw) }));
+      this.#damaged = all.filter(({ parsed }) => !parsed.success).map(({ raw }) => raw);
+      const entries = all.flatMap(({ parsed }) => parsed.success ? [parsed.data] : []);
+      this.#cachedEntries = entries;
+      this.#cachedStat = statKey;
+      return entries;
     } catch {
+      this.#cachedEntries = undefined;
+      this.#cachedStat = undefined;
       throw new Error('SCHEDULE_STORAGE_FAILED');
     }
   }
 
   #save(entries: Entry[]): void {
-    atomicWrite(this.recipes.dir, this.#path, JSON.stringify(entries), storageError);
+    atomicWrite(this.recipes.dir, this.#path, JSON.stringify([...entries, ...this.#damaged]), storageError);
+    this.#cachedEntries = undefined;
+    this.#cachedStat = undefined;
   }
 
   #update(entry: Entry, fields: Partial<Entry>): void {
@@ -232,7 +261,7 @@ export class RecipeSchedules {
       throw new Error(`INVALID_SCHEDULE: ${issue?.path.join('.') || 'arguments'}: ${issue?.message ?? 'invalid'}`.slice(0, 200));
     }
     const input = parsed.data;
-    if (input.action === 'list') return { schedules: this.#read().map(publicEntry) };
+    if (input.action === 'list') { const schedules = this.#read().map(publicEntry); return { schedules, ...(this.#damaged.length && { damaged: this.#damaged.length }) }; }
     if (input.action === 'remove') {
       const entries = this.#read();
       const remaining = entries.filter(entry => entry.scheduleId !== input.scheduleId);
@@ -327,19 +356,35 @@ export class RecipeSchedules {
   }
 
   /** What the browser notification says: the task by its name, what it left in Downloads and, in plain words, why it did not finish. */
-  async told(recipeId: string, { ok, error, files }: RunResult): Promise<{ recipeId: string; ok: boolean }> {
+  async told(recipeId: string, { ok, error, files, jobId }: RunResult): Promise<{ recipeId: string; ok: boolean }> {
     const name = await this.name(recipeId) ?? recipeId;
     const left = ok && files?.length ? ` · En Descargas: ${files.slice(0, 2).join(', ')}${files.length > 2 ? ` y ${files.length - 2} más` : ''}` : '';
-    return { recipeId: `${name}${left}${ok ? '' : ` (${spokenError(error)})`}`.slice(0, 200), ok };
+    return { recipeId: `${name}${left}${ok ? '' : ` (${error === 'SCHEDULE_INTERRUPTED' && jobId ? 'se cortó a mitad; pide a tu agente que siga donde quedó' : spokenError(error)})`}`.slice(0, 200), ok };
+  }
+
+  /** The batch an interrupted run had started, so that it can go on where it was. */
+  #jobOf({ recipeId, startedAt = 0, items, protectedItems }: Entry): string | undefined {
+    if (!items && !protectedItems) return;
+    try {
+      return readdirSync(this.recipes.dir).flatMap(name => {
+        const id = /^\.job-([0-9a-f-]{36})\.json$/i.exec(name)?.[1], path = join(this.recipes.dir, name);
+        const born = id ? statSync(path).birthtimeMs || statSync(path).mtimeMs : 0;
+        if (!id || born < startedAt - 1000) return [];
+        const job = JSON.parse(read(path)) as { recipeId?: unknown; space?: unknown };
+        return job.recipeId === recipeId && String(job.space).startsWith('programada ') ? [{ id, born }] : [];
+      }).sort((a, b) => a.born - b.born)[0]?.id;
+    } catch { return undefined; }
   }
 
   async tick(available: boolean, run: Run, notify?: Notify, skipped?: Notify): Promise<void> {
+    const entries = this.#read();
+    if (!entries.length) return;
     const now = Date.now();
-    await Promise.all(this.#read().map(async entry => {
+    await Promise.all(entries.map(async entry => {
       const { scheduleId, dueAt } = entry;
       // Found by the tester on 2026-12-24: a run cut off after its payment left no trace, and the last one looked fine.
       if (entry.startedAt !== undefined && !this.#running.has(scheduleId)) {
-        const cut = { ok: false, error: 'SCHEDULE_INTERRUPTED' };
+        const jobId = this.#jobOf(entry), cut = { ok: false, error: 'SCHEDULE_INTERRUPTED', ...(jobId && { jobId }) };
         this.#record(entry, cut, 'Interrupted: unknown outcome.');
         skipped?.(entry.recipeId, cut);
         entry.last = { time: new Date().toISOString(), recipeId: entry.recipeId, ...cut, summary: '' };
@@ -347,7 +392,7 @@ export class RecipeSchedules {
       }
       if (available && entry.untold) {
         this.#update(entry, { untold: false });
-        notify?.(entry.recipeId, { ok: false, error: entry.last?.error === 'SCHEDULE_INTERRUPTED' ? entry.last.error : 'SCHEDULE_MISSED' });
+        notify?.(entry.recipeId, { ok: false, error: entry.last?.error === 'SCHEDULE_INTERRUPTED' ? entry.last.error : 'SCHEDULE_MISSED', ...(entry.last?.jobId && { jobId: entry.last.jobId }) });
       }
       if (dueAt === null || dueAt > now || this.#running.has(scheduleId)) return;
       const offline = !available;
@@ -380,7 +425,8 @@ export class RecipeSchedules {
         },
       });
       if (decision === 'skip') {
-        const error = offline ? 'NO_EXTENSION_CONNECTED' : 'SCHEDULE_MISSED';
+        // Due before this process started: Browsen itself was off, whatever the browser does now.
+        const error = offline && dueAt >= this.#since ? 'NO_EXTENSION_CONNECTED' : 'SCHEDULE_MISSED';
         this.#record(entry, { ok: false, error }, 'Skipped occurrence.');
         skipped?.(entry.recipeId, { ok: false, error });
         // Nobody would know it did not happen. Without a browser, it is told when one comes back.
@@ -413,4 +459,10 @@ export class RecipeSchedules {
       }
     }));
   }
+}
+
+/** What is wrong with the file of scheduled tasks: nothing, some tasks that will not run, or the whole file. */
+export async function scheduleDamage(recipes = new RecipeStore()): Promise<{ path: string; tasks: number | 'all' }> {
+  const path = join(recipes.dir, '.schedules.json');
+  return new RecipeSchedules(recipes).manage({ action: 'list' }).then(result => ({ path, tasks: 'damaged' in result && result.damaged || 0 }), () => ({ path, tasks: 'all' as const }));
 }

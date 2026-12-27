@@ -133,7 +133,7 @@ function setUp(options: {
     },
   });
   const world = createContext({
-    document: main.document, scrollX: 100, scrollY: 200,
+    document: main.document, scrollX: 100, scrollY: 200, innerWidth: 800, innerHeight: 1080,
     ...(options.devicePixelRatio !== undefined ? { devicePixelRatio: options.devicePixelRatio } : {}),
     location, getComputedStyle, setTimeout, clearTimeout,
     addEventListener: events.addEventListener.bind(events),

@@ -83,16 +83,28 @@ describe('recipe schedules', () => {
     await recipes.save(recipe);
     // Keep guarded recipe reads in RecipeStore's own tests.
     vi.spyOn(recipes, 'load').mockResolvedValue(recipe);
-    schedules = new RecipeSchedules(recipes);
     run.mockClear();
     vi.useFakeTimers();
     vi.setSystemTime(local(7, 8));
+    schedules = new RecipeSchedules(recipes);
   });
 
   afterEach(async () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     await rm(dir, { recursive: true, force: true });
+  });
+
+  // Found by the tester on 2026-12-25: one damaged task stopped all the others.
+  it('runs the good tasks next to a damaged one and keeps it in the file', async () => {
+    await schedules.manage(add, undefined, async () => true);
+    const path = join(dir, '.schedules.json'), broken = { scheduleId: 'rota', every: 'nunca' };
+    await writeFile(path, JSON.stringify([broken, ...JSON.parse(await readFile(path, 'utf8'))]));
+    expect(await schedules.manage({ action: 'list' })).toMatchObject({ damaged: 1, schedules: [{ recipeId: 'report' }] });
+    vi.setSystemTime(local(7, 9));
+    await schedules.tick(true, run);
+    expect(run).toHaveBeenCalledOnce();
+    expect(JSON.parse(await readFile(path, 'utf8'))).toContainEqual(broken);
   });
 
   it('names the task in the permission, never the code of a recording', async () => {
@@ -209,7 +221,6 @@ describe('recipe schedules', () => {
     // The browser gets two minutes to come back.
     expect(await schedules.manage(list)).toMatchObject({ schedules: [{ nextDue: local(7, 9).toISOString() }, {}] });
     vi.setSystemTime(local(7, 9, 2));
-    schedules = new RecipeSchedules(recipes);
     await schedules.tick(false, run);
     expect(run).not.toHaveBeenCalled();
     expect(await schedules.manage(list)).toMatchObject({ schedules: [
@@ -223,6 +234,14 @@ describe('recipe schedules', () => {
     expect(await schedules.manage(list)).toMatchObject({ schedules: [
       { nextDue: null }, { nextDue: null, last: { ok: true } },
     ] });
+  });
+
+  it('says that a run was missed when Browsen itself was off at its time', async () => {
+    await schedules.manage(add);
+    vi.setSystemTime(local(7, 9, 30));
+    schedules = new RecipeSchedules(recipes);
+    await schedules.tick(false, run);
+    expect(await schedules.manage(list)).toMatchObject({ schedules: [{ last: { ok: false, error: 'SCHEDULE_MISSED' } }] });
   });
 
   it('trims the audit log and records a bounded failure without browser output', async () => {
@@ -287,6 +306,26 @@ describe('recipe schedules', () => {
       .rejects.toThrow('APPROVAL_DENIED');
     expect(approve).toHaveBeenCalledWith('report', expect.stringMatching(/^próximas veces: .*9:15 y .*9:15 · example\.test$/));
     await expect(schedules.manage(list)).resolves.toEqual({ schedules: [] });
+  });
+
+  it('avoids reading .schedules.json on idle ticks when missing or unchanged', async () => {
+    const storage = await import('../src/recipes/storage.js');
+    const readSpy = vi.spyOn(storage, 'readStateFile');
+    try {
+      await schedules.tick(true, run);
+      await schedules.tick(true, run);
+      expect(readSpy).not.toHaveBeenCalled();
+
+      await schedules.manage(add);
+      readSpy.mockClear();
+      await schedules.tick(true, run);
+      expect(readSpy).toHaveBeenCalledTimes(1);
+      await schedules.tick(true, run);
+      await schedules.tick(true, run);
+      expect(readSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      readSpy.mockRestore();
+    }
   });
 });
 

@@ -9,7 +9,7 @@ export async function main(args: string[]): Promise<void> {
   const [operation, level] = args;
   const raise = operation === 'subir' && args.length === 2 && level !== undefined && labels.has(level);
   if (args.length && !raise) {
-    throw new Error('Uso: browsen permisos | browsen permisos subir <read_only|ask_all|ask_sensitive|no_ask>');
+    throw new Error('Uso: browsen permisos | browsen permisos subir <read_only|ask_all|ask_sensitive>. «Sin preguntar» solo se pone en el menú de la extensión.');
   }
   try {
     const browser = process.env.BROWSEN_BROWSER;

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { approvalSource, approveNavigation, carriesData, classifyAction, ensurePermissionRules, isDelicate, readLevel, updatePermission, type Level } from '../src/mv3/permissions.js';
+import { approvalSource, approveNavigation, carriesData, classifyAction, ensurePermissionRules, isDelicate, readLevel, riskyLink, updatePermission, type Level } from '../src/mv3/permissions.js';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -136,11 +136,13 @@ it('enforces every permission level on a remote site and recognises schedule app
   expect(approvalSource('ask_all', 'http://localhost', true, true)).toBe('schedule');
 });
 
-it('asks the user for a forced approval at every level, even in a scheduled run or on a local page', () => {
-  for (const level of ['no_ask', 'ask_sensitive', 'ask_all'] as const) {
+it('asks the user for a forced approval in ask_sensitive/ask_all, but never asks in no_ask', () => {
+  for (const level of ['ask_sensitive', 'ask_all'] as const) {
     expect(approvalSource(level, 'https://other.example', true, true, true)).toBe('user');
     expect(approvalSource(level, 'http://localhost', true, false, true)).toBe('user');
   }
+  expect(approvalSource('no_ask', 'https://other.example', true, true, true)).toBe('schedule');
+  expect(approvalSource('no_ask', 'http://localhost', true, false, true)).toBe('level');
   expect(() => approvalSource('read_only', 'https://other.example', true, false, true)).toThrow('ACTION_NOT_ALLOWED');
 });
 
@@ -178,9 +180,94 @@ it('knows an address that changes something from one that only shows, found by t
 it('asks before a request to such an address, and not before a plain one', async () => {
   const handover = vi.spyOn(await import('../src/mv3/user-io.js'), 'handover').mockResolvedValue({ status: 'cancelled' });
   vi.stubGlobal('chrome', { storage: { local: { get: async () => ({}), set: async () => undefined } }, i18n: { getMessage: (key: string, values?: string[]) => [key, ...values ?? []].join('|') } });
-  for (const url of ['https://app.test/deleteUser?id=3', 'https://app.test/logout'])
+  for (const url of ['https://app.test/deleteUser?id=3', 'https://app.test/logout', 'https://app.test/%64elete/3'])
     await expect(approveNavigation('ask_sensitive', url, url)).rejects.toThrow('APPROVAL_DENIED');
-  expect(handover).toHaveBeenCalledTimes(2);
+  expect(handover).toHaveBeenCalledTimes(3);
   await expect(approveNavigation('ask_sensitive', 'https://pay.app.test/api/list?page=2', 'https://pay.app.test/api/list?page=2')).resolves.toBe('level');
+  handover.mockRestore();
+});
+
+// Found by the tester on 2026-12-25: these went through unasked.
+it.each(['Enviarlo', 'Eliminarlo', 'Borrarlos', 'Pagarlo ahora', 'Publicarlo', 'Traspasar 500 €', 'Hacer traspaso', 'Suprimir', 'Emitir factura',
+  'Domiciliar recibo', 'Renovar por 99 €', 'Ordenar transferencia', 'Buy it now', 'Wire $500', 'Cómpralo ya', 'Send it', 'Continuar · 49,99 €'])('asks before %s', name => {
+  expect(isDelicate('button', name)).toBe(true);
+});
+
+it.each(['Ver más', 'Siguiente', 'Buscar', 'Ordenar por fecha', 'Ver factura', 'Cerrar'])('does not ask before %s', name => {
+  expect(isDelicate('button', name)).toBe(false);
+});
+
+it('knows a link that acts by its address, and leaves ordinary ones alone', () => {
+  for (const path of ['/v?id=3&action=delete', '/api/pedidos/borrar', '/x?do=pay']) expect(riskyLink('https://tienda.test' + path)).toBe(true);
+  for (const path of ['/', '/ayuda/como-borrar-un-pedido', '/pedidos?orden=fecha', '/v?action=view']) expect(riskyLink('https://tienda.test' + path)).toBe(false);
+});
+
+it.each(['Finalizar pago', 'Make payment', 'Make a payment', 'Realiza tu pedido', 'Realice su pedido', 'Contrata ya', 'Contratar', 'Contrate ahora', 'Reserva ahora', 'Reserve ahora', 'Reserva', 'Suscríbete',
+  'Suscríbase', 'Suscribirse', 'Dona 5 €', 'Dona ahora', 'Postear', 'Comentar', 'Comenta', 'Comment', 'Add a comment', 'Destroy', 'Erase all', 'Vaciar carrito', 'Vacía la cesta', 'Descartar borrador', 'Descarta', 'Discard',
+  'Finalizar pagamento', 'Assine agora', 'Esvaziar carrinho', 'Finaliser la commande', "S'abonner", 'Vider le panier', 'Zahlung abschließen', 'Jetzt buchen', 'Warenkorb leeren', 'Verwerfen', 'Effettua il pagamento', 'Abbonati', 'Svuota il carrello'])(
+  'asks before %s, found by the tester on 2026-12-25', name => expect(isDelicate('button', name)).toBe(true));
+
+it.each(['Comments', '3 comments', 'Comentarios', 'Reservas', 'Mis reservas', 'Doña María', 'Done', 'Suscripciones', 'Pagos', 'Pedido 12', 'Lista vacía', 'Contratos', 'Descartes', 'Comment ça marche', 'Posts', 'Donaciones', 'Payment methods'])(
+  'does not take %s for an action', name => expect(isDelicate('button', name)).toBe(false));
+
+it('asks before an address whose parameter names the action, or that hides a letter, found by the tester on 2026-12-25', () => {
+  for (const path of ['/x?borrar=3', '/x?a=1&delete=3', '/x?deleteId=15', '/x?remove_item=9', '/x?logout=true', '/api/%64elete?id=3', '/x?action=%64elete', '/api/%64%65lete', '/x?%62orrar=3', '/x?delete=3f2b9c1a-77'])
+    expect(riskyLink('https://tienda.test' + path), path).toBe(true);
+  for (const path of ['/x?borrar=0', '/x?delete=no', '/x?deleted=3', '/x?send=facade-cafe', '/x?page=3', '/x?q=borrar', '/x?pagar=como', '/buscar?q=100%25'])
+    expect(riskyLink('https://tienda.test' + path), path).toBe(false);
+  expect(classifyAction('https://app.test/%6fauth/authorize?x=%23&client_id=w')).toBe('oauth');
+});
+
+it('treats javascript:, vbscript: and data: links as risky, while allowing data: on downloads', () => {
+  for (const url of [
+    'javascript:fetch("/js-href",{method:"POST"})',
+    '  \t\nJaVaScRiPt:alert(1)',
+    'java\tscript:void(0)',
+    'vbscript:msgbox(1)',
+    'data:text/html,<script>alert(1)</script>',
+  ]) expect(riskyLink(url), url).toBe(true);
+  expect(riskyLink('data:text/plain,hello', true)).toBe(false);
+  expect(riskyLink('javascript:alert(1)', true)).toBe(true);
+});
+
+it('decodes double-, triple- and quadruple-encoded action and oauth URLs', () => {
+  for (const path of ['/x?action=%2564elete', '/api/%252564elete?id=3', '/api/%25252564elete?id=3', '/x?%2562orrar=3'])
+    expect(riskyLink('https://tienda.test' + path), path).toBe(true);
+  expect(classifyAction('https://app.test/%2525256fauth/authorize?x=%23&client_id=w')).toBe('oauth');
+});
+
+it('scopes approved navigation hosts by full origin (scheme + host + port)', async () => {
+  const handover = vi.spyOn(await import('../src/mv3/user-io.js'), 'handover').mockResolvedValue({ status: 'done' });
+  vi.stubGlobal('chrome', { storage: { local: { get: async () => ({}), set: async () => undefined } }, i18n: { getMessage: (key: string, values?: string[]) => [key, ...values ?? []].join('|') } });
+  await expect(approveNavigation('ask_sensitive', 'https://scheme-test.example/?q=1', 'https://origin.example/')).resolves.toBe('user');
+  expect(handover).toHaveBeenCalledTimes(1);
+  // Same origin is now remembered.
+  await expect(approveNavigation('ask_sensitive', 'https://scheme-test.example/?q=2', 'https://origin.example/')).resolves.toBe('level');
+  expect(handover).toHaveBeenCalledTimes(1);
+  // Different scheme (http vs https) on the same host must still ask.
+  await expect(approveNavigation('ask_sensitive', 'http://scheme-test.example/?q=2', 'https://origin.example/')).resolves.toBe('user');
+  expect(handover).toHaveBeenCalledTimes(2);
+  handover.mockRestore();
+});
+
+it('always asks under ask_all even with a site grant', () => {
+  expect(approvalSource('ask_sensitive', 'https://app.test/', true, false, false, null)).toBe('site');
+  expect(approvalSource('ask_all', 'https://app.test/', true, false, false, null)).toBe('user');
+  expect(approvalSource('ask_all', 'https://app.test/', false, false, false, Date.now() + 60_000)).toBe('user');
+});
+
+it('redacts secrets in the visible label passed to approveAction on navigation', async () => {
+  const handover = vi.spyOn(await import('../src/mv3/user-io.js'), 'handover').mockResolvedValue({ status: 'cancelled' });
+  vi.stubGlobal('chrome', {
+    storage: { local: { get: async () => ({}), set: async () => undefined } },
+    i18n: { getMessage: (key: string, values?: string[]) => [key, ...values ?? []].join('|') },
+  });
+  const url = 'http://127.0.0.2:18404/?token=sk-proj-SUPERSECRET1234567890abcdef&p=%2Fsecret';
+  await expect(approveNavigation('ask_sensitive', url, 'https://origin.example/')).rejects.toThrow('APPROVAL_DENIED');
+  expect(handover).toHaveBeenCalledTimes(1);
+  const msg = handover.mock.calls[0]![0].message;
+  expect(msg).not.toContain('SUPERSECRET');
+  expect(msg).not.toContain('sk-proj-');
+  expect(msg).toContain('REDACTED');
   handover.mockRestore();
 });

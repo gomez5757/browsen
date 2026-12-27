@@ -1,4 +1,4 @@
-import { E_CLOSED, all, assign, callPage, clampNumber, DOM_QUAD, DOM_SCR, E_CANCEL, evaluate, fail, isStr, keys, max, mp, nop, now, offDebugger, onAbort, onDebugger, pageCall, parseUrl, pr, quiet, race, send, sendNode, sendQ, setHandedOver, st, stopTimer, timer, toggleListeners, urlOrigin, type TabSession } from './cdp-session.js';
+import { E_CLOSED, E_VIS, ICON_128, INP_DRAG, PG_DL, all, assign, callPage, clampNumber, DOM_QUAD, DOM_SCR, E_CANCEL, evaluate, fail, isStr, keys, max, mp, nop, now, offDebugger, onAbort, onDebugger, pageCall, parseUrl, pr, quiet, race, send, sendNode, sendQ, setHandedOver, st, stopTimer, timer, toggleListeners, urlOrigin, type TabSession } from './cdp-session.js';
 import { showHandoverCard, type CardHandle, type SiteChoice } from './handover-card.js';
 import { pageScript } from './page-scripts.js';
 import { lookupRef, stale } from './page-tree.js';
@@ -33,7 +33,7 @@ export async function clearStaleHandovers(): Promise<void> {
 
 type HandoverStatus = 'done' | 'cancelled' | 'timeout' | 'ended' | SiteChoice;
 interface ActiveHandover {
-  t?: number; l?: string; a?: boolean; p?: { text: string; origin: string; tabId?: number | undefined }; u?: boolean;
+  t?: number; l?: string; a?: boolean; p?: { text: string; origin: string; tabId?: number | undefined; tab?: number | undefined; allow24h?: boolean }; u?: boolean;
   s: Promise<HandoverStatus>; r: (status: HandoverStatus) => void;
 }
 export type HandoverResult = { status: HandoverStatus | 'waiting'; tabId?: number; handoverId?: string; link?: string; auto?: true };
@@ -49,11 +49,12 @@ export const popupRefresh = () => void quiet(chrome.runtime?.sendMessage?.({ typ
 
 export const pendingApprovals = () => [...handovers].flatMap(([id, h]) => h.p ? [{ id, ...h.p }] : []);
 
-export function answerApproval(id: unknown, answer: unknown): boolean {
+export function answerApproval(id: unknown, answer: unknown, scope?: unknown): boolean {
   const active = isStr(id) ? handovers.get(id) : undefined;
   if (!active || (answer !== S_DONE && answer !== S_CANC)) return false;
+  const allow24h = !!active.p?.allow24h;
   delete active.p;
-  active.r(answer);
+  active.r(answer === S_DONE && scope === '24h' && allow24h ? 'site24h' : answer);
   return true;
 }
 
@@ -103,21 +104,22 @@ async function openHandover(id: string, args: {
 }): Promise<ActiveHandover> {
   const { tabId, reason, message, point, approval } = args, { notifications, tabs, webNavigation: wn } = chrome;
   if (await notifications.getPermissionLevel?.() === 'denied') fail('NOTIFICATIONS_BLOCKED');
-  if (tabId !== undefined && [...handovers.values()].some(o => o.t === tabId)) fail('HANDOVER_ACTIVE');
+  const hasTab = tabId !== undefined;
+  if (hasTab && [...handovers.values()].some(o => o.t === tabId)) fail('HANDOVER_ACTIVE');
   const nid = 'browsen-handover-' + id, token = letters(24);
   let resolve!: (s: HandoverStatus) => void;
   const promise = pr<HandoverStatus>(r => { resolve = r; });
-  let origin = '', link: string | undefined, startPath = '';
-  if (tabId !== undefined) {
-    const u = parseUrl((await tabs.get(tabId).catch(() => fail(E_CLOSED))).url ?? '') ?? fail(E_CLOSED);
+  let origin = '', link: string | undefined, startPath = '', tab: chrome.tabs.Tab | undefined;
+  if (hasTab) {
+    tab = await tabs.get(tabId).catch(() => fail(E_CLOSED));
+    const u = parseUrl(tab.url ?? '') ?? fail(E_CLOSED);
     origin = u.origin; startPath = u.pathname + u.search;
     if (!approval && /^https?:$/.test(u.protocol)) link = `${origin}${u.pathname}${LINK_MARK}${token}`;
   }
   // Found by the tester on 2026-12-24: the notification stayed over the card, and closing it there refused the permission.
-  const focusTab = () => { if (tabId !== undefined) { void quiet(tabs.update(tabId, { active: true })); if (card) void notifications.clear(nid); } };
+  const focusTab = () => { if (hasTab) { void quiet(tabs.update(tabId, { active: true })); if (card) void notifications.clear(nid); } };
   const onClicked = (cid: string) => { if (cid === nid) focusTab(); };
   const onButton = (cid: string, btn: number) => { if (cid === nid) resolve(btn === 0 ? S_DONE : S_CANC); };
-  const onClosed = (cid: string, byUser: boolean) => { if (cid === nid && byUser && approval) resolve(S_CANC); };
   const onRemoved = (rid: number) => { if (rid === tabId) resolve(S_CANC); };
   const onBeforeNav = (d: { tabId: number; frameId: number; url: string }) => {
     if (d.frameId === 0 && d.tabId !== tabId && d.url.endsWith(LINK_MARK + token)) {
@@ -131,36 +133,51 @@ async function openHandover(id: string, args: {
     if (isAuthUrl(d.url)) sawAuth = true;
     else if (sawAuth && d.url.startsWith('http')) { active.u = true; resolve(S_DONE); }
   };
-  const watchSignIn = reason === 'sign_in' && !approval && tabId !== undefined;
+  const onUpdated = (uid: number, info: { status?: string }) => {
+    if (uid === tabId && info.status === 'complete' && !ended && cardText) void mountCard();
+  };
+  const watchSignIn = reason === 'sign_in' && !approval && hasTab;
   const pairs: readonly (readonly [{ addListener?: Function; removeListener?: Function } | undefined, Function])[] = [
     [notifications.onClicked, onClicked], [notifications.onButtonClicked, onButton],
-    [notifications.onClosed, onClosed], [tabs.onRemoved, onRemoved],
+    [tabs.onRemoved, onRemoved],
+    ...(hasTab && !approval ? [[tabs.onUpdated, onUpdated] as const] : []),
     ...(link ? [[wn?.onBeforeNavigate, onBeforeNav] as const] : []),
     ...(watchSignIn ? [[wn?.onCommitted, onPage] as const, [wn?.onHistoryStateUpdated, onPage] as const] : []),
   ];
 
   pendingHandovers++;
   const ttl = timer(() => resolve(S_TO), HANDOVER_TTL_MS);
-  let card: CardHandle | undefined, ended = false;
+  let card: CardHandle | undefined, cardText: Parameters<typeof showHandoverCard>[1] | undefined, ended = false;
+  const mountCard = async (pt?: { backendNodeId: number }) => {
+    if (!hasTab || !cardText || ended) return;
+    const prev = card; card = undefined;
+    await prev?.close();
+    if (ended) return;
+    const next = await quiet(showHandoverCard(tabId, cardText, choice => resolve(choice === 'cancel' ? S_CANC : choice), pt, approval));
+    if (ended) await next?.close(); else card = next;
+  };
   const cleanup = async () => {
     ended = true;
     try {
       stopTimer(ttl);
       handovers.delete(id);
       popupRefresh();
-      if (tabId !== undefined) setHandedOver(tabId, false);
+      if (hasTab) setHandedOver(tabId, false);
       toggleListeners(pairs, false);
       await all([notifications.clear(nid), card?.close()]);
     } finally { if (--pendingHandovers === 0) await showBadge({ handover: false }); }
   };
   const settled = promise.then(async status => {
-    finished.set(id, { s: status, ...(tabId !== undefined && { t: tabId }), ...(active.u && { u: true }), at: now() });
+    const t = now();
+    for (const [k, e] of finished) if (t - e.at > HANDOVER_TTL_MS) finished.delete(k);
+    if (finished.size >= 64) finished.delete(finished.keys().next().value!);
+    finished.set(id, { s: status, ...(hasTab && { t: tabId }), ...(active.u && { u: true }), at: t });
     await quiet(cleanup());
     return status;
   });
-  const active: ActiveHandover = { ...(tabId !== undefined && { t: tabId }), ...(link && { l: link }), ...(approval && { a: true }), s: settled, r: resolve };
+  const active: ActiveHandover = { ...(hasTab && { t: tabId }), ...(link && { l: link }), ...(approval && { a: true }), s: settled, r: resolve };
   handovers.set(id, active);
-  if (tabId !== undefined) setHandedOver(tabId, true);
+  if (hasTab) setHandedOver(tabId, true);
   try {
     if (watchSignIn) sawAuth = isAuthUrl(origin + startPath);
     toggleListeners(pairs, true);
@@ -170,22 +187,25 @@ async function openHandover(id: string, args: {
     const pfx = approval ? P_PFX : undefined, title = tr('Title', pfx);
     const text = approval ? cleanMsg ?? '' : tr(handoverKeys[reason]);
     const done = tr(approval ? 'Allow' : 'Done', pfx), cancel = tr('Cancel', pfx);
-    active.p = { text: (approval ? text : `${text} ${agent}`), origin, ...(!approval && { tabId }) }; popupRefresh();
-    await notifications.create(nid, {
-      type: 'basic', title, message: [text, agent].filter(Boolean).join(' ').slice(0, 200),
-      ...(origin && { contextMessage: origin }), iconUrl: '/icons/icon-128.png', requireInteraction: true,
-      buttons: [{ title: done }, { title: cancel }],
-    });
-    if (tabId !== undefined && /^https?:/.test(origin)) {
-      card = await quiet(showHandoverCard(tabId, {
-        title, text, ...(agent && { agent }), origin, done, cancel,
+    active.p = { text: (approval ? text : `${text} ${agent}`), origin, tab: tabId, ...(!approval && { tabId }), ...(approval && args.siteOptions && { allow24h: true }) }; popupRefresh();
+    const focusedTab = approval && tab?.active && tab.windowId !== undefined && (await quiet(chrome.windows?.get?.(tab.windowId)))?.focused === true;
+    if (!focusedTab) {
+      await notifications.create(nid, {
+        type: 'basic', title, message: [text, agent].filter(Boolean).join(' ').slice(0, 200),
+        ...(origin && { contextMessage: origin }), iconUrl: ICON_128, requireInteraction: true,
+        buttons: [{ title: done }, { title: cancel }],
+      });
+    }
+    if (hasTab && /^https?:/.test(origin)) {
+      cardText = {
+        title, text, ...(agent && { agent }), origin: origin.replace(/^https?:\/\//, ''), done, cancel,
         blocked: tr('UseNotification'),
         ...(approval && args.siteOptions && {
           site24h: tr('Site24h', P_PFX),
           siteAlways: tr('SiteAlways', P_PFX),
         }),
-      }, choice => resolve(choice === 'cancel' ? S_CANC : choice), point, approval));
-      if (ended) await card?.close();
+      };
+      await mountCard(point);
     }
   } catch (e) { resolve(S_CANC); await settled; throw e; }
   return active;
@@ -230,7 +250,7 @@ export async function watchDownload(args: {
   let selectedId = downloadId;
 
   const matchesUrl = (item: chrome.downloads.DownloadItem) =>
-    (!origin || urlOrigin(item.url) === origin) && (!urlContains || item.url.includes(urlContains) ||
+    (!origin || naming && /^data:/i.test(item.url) || urlOrigin(item.url) === origin) && (!urlContains || item.url.includes(urlContains) ||
       !!item.finalUrl?.includes(urlContains) || baseName(item.filename).includes(urlContains));
 
   const eligible = (item: chrome.downloads.DownloadItem) => {
@@ -244,7 +264,7 @@ export async function watchDownload(args: {
     const startedHere = st<number>();
 
     const onDbg = (source: chrome.debugger.DebuggerSession, method: string, params?: object) => {
-      if (method !== 'Page.downloadWillBegin' || !naming) return;
+      if (method !== PG_DL || !naming) return;
       const ev = params as { frameId?: string; url?: string } | undefined;
       pendingUrl = source.tabId === naming.tabId && ev?.frameId === naming.frameId && naming.armed() ? ev.url : undefined;
     };
@@ -292,10 +312,11 @@ export async function watchDownload(args: {
     };
     const stop = (err: unknown) => { if (!done) { cleanup(); reject(err); } };
     const stopErr = (code: string, detail?: object) => stop(detail ? assign(new Error(code), { detail }) : new Error(code));
+    const dlRes = (item: chrome.downloads.DownloadItem) => downloadResult(item, naming?.folder);
     const finish = (item?: chrome.downloads.DownloadItem) => {
       if (!item) return stopErr('DOWNLOAD_NOT_FOUND');
       final = item.state !== 'in_progress';
-      const res = downloadResult(item, naming?.folder);
+      const res = dlRes(item);
       cleanup(); resolve(res);
     };
     const observe = (item: chrome.downloads.DownloadItem) => {
@@ -307,7 +328,7 @@ export async function watchDownload(args: {
       }
       selectedId = item.id; latest = item;
       const prog = item.state === 'in_progress';
-      if (prog && item.danger && NEEDS_USER.has(item.danger)) stopErr('DOWNLOAD_NEEDS_USER', downloadResult(item, naming?.folder));
+      if (prog && item.danger && NEEDS_USER.has(item.danger)) stopErr('DOWNLOAD_NEEDS_USER', dlRes(item));
       else if (!prog) finish(item);
     };
     const scan = async (atTimeout: boolean) => {
@@ -342,7 +363,7 @@ export async function dropFilesAt(session: TabSession, at: { x: number; y: numbe
   target: Parameters<typeof send>[0] = session.root): Promise<{ files: number; dropped: true }> {
   const point = { x: at.x, y: at.y, data: { items: [], files: paths, dragOperationsMask: 1 } };
   session.check();
-  const drag = (type: string) => send(target, 'Input.dispatchDragEvent', { type, ...point });
+  const drag = (type: string) => send(target, INP_DRAG, { type, ...point });
   const taken = evaluate(target, pageCall(await pageScript('acceptsDrop')));
   await drag('dragEnter');
   await drag('dragOver');
@@ -365,7 +386,7 @@ export async function setFileInput(session: TabSession, ref: string, paths: stri
   if (drop && err === 'NOT_FILE_INPUT') {
     await quiet(sendNode(target, DOM_SCR, id));
     const quad = (await sendNode<{ quads: number[][] }>(target, DOM_QUAD, id).catch(stale)).quads?.[0];
-    if (!quad) fail('NOT_VISIBLE');
+    if (!quad) fail(E_VIS);
     return dropFilesAt(session, { x: (quad[0]! + quad[4]!) / 2, y: (quad[1]! + quad[5]!) / 2 }, paths, target);
   }
   if (err) fail(err);

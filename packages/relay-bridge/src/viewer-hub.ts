@@ -40,7 +40,12 @@ const MAX_CONTROL_QUEUE = 64;
 export interface ViewerHubDeps {
   isPanicActive(): boolean;
   activatePanic(): void;
+  /** What the person does from the viewer goes to the log too. */
+  log?(action: string, browser: string, url: string | undefined, error: string | undefined, startedAt: Date): void;
 }
+
+/** "localhost:3000" is a page of this computer: with https it never loads. */
+const withScheme = (url: string) => /^(?:localhost|127\.\d+\.\d+\.\d+)(?=[:/]|$)/i.test(url.trim()) ? `http://${url.trim()}` : url;
 
 /**
  * Isolated routing hub between the single local viewer client (Orca plugin worker)
@@ -51,6 +56,9 @@ export class ViewerHub {
   private readonly extensions = new Map<BridgePeer, ExtensionState>();
   private client: ViewerClient | undefined;
   private readonly deps: ViewerHubDeps;
+  /** Actions sent and not yet written: the extension only answers when one fails. */
+  private readonly sent = new Map<BridgePeer, { fail?: string }>();
+  private readonly used = new Map<string, number>();
 
   constructor(deps: ViewerHubDeps) {
     this.deps = deps;
@@ -220,12 +228,29 @@ export class ViewerHub {
       return;
     }
 
+    if (this.deps.isPanicActive()) {
+      this.enqueueControl({ type: 'viewer:error', code: 'PANIC_ACTIVE', ...('tabId' in msg && msg.tabId !== undefined ? { tabId: msg.tabId } : {}) });
+      return;
+    }
+    if (msg.type === 'viewer:tab') this.note(ext, msg.op, msg.tabId, msg.url === undefined ? undefined : withScheme(msg.url));
+    if (msg.type === 'viewer:nav') this.note(ext, msg.op, msg.tabId, msg.url === undefined ? undefined : withScheme(msg.url));
+    if (msg.type === 'viewer:dialog') this.note(ext, 'dialog', msg.tabId);
+    if (msg.type === 'viewer:input' && msg.events.some(({ kind, type }: { kind: string; type?: string }) => kind === 'text' || type === 'mousePressed' || type === 'keyDown' || type === 'rawKeyDown')) {
+      // One line a minute for each tab, not one for each key.
+      const key = `${ext.connectionId}:${msg.tabId}`, now = Date.now();
+      if (now - (this.used.get(key) ?? 0) > 60_000) {
+        if (this.used.size > 200) this.used.clear();
+        this.used.set(key, now);
+        this.note(ext, 'input', msg.tabId);
+      }
+    }
+
     if (msg.type === 'viewer:input') {
       void ext.sendViewer({ op: 'input', tabId: msg.tabId, events: msg.events }).catch(() => undefined);
       return;
     }
     if (msg.type === 'viewer:nav') {
-      void ext.sendViewer({ op: 'nav', tabId: msg.tabId, navOp: msg.op, ...(msg.url !== undefined && { url: msg.url }) }).catch(() => undefined);
+      void ext.sendViewer({ op: 'nav', tabId: msg.tabId, navOp: msg.op, ...(msg.url !== undefined && { url: withScheme(msg.url) }) }).catch(() => undefined);
       return;
     }
     if (msg.type === 'viewer:tab') {
@@ -233,7 +258,7 @@ export class ViewerHub {
         op: 'tab',
         tabOp: msg.op,
         ...(msg.tabId !== undefined && { tabId: msg.tabId }),
-        ...(msg.url !== undefined && { url: msg.url }),
+        ...(msg.url !== undefined && { url: withScheme(msg.url) }),
       }).catch(() => undefined);
       return;
     }
@@ -254,6 +279,18 @@ export class ViewerHub {
         ...(msg.promptText !== undefined && { promptText: msg.promptText }),
       }).catch(() => undefined);
     }
+  }
+
+  private note(ext: ViewerExtensionHandle, action: string, tabId?: number, url?: string): void {
+    const { log } = this.deps;
+    if (!log) return;
+    const startedAt = new Date(), entry: { fail?: string } = {};
+    const at = url ?? this.extensions.get(ext.peer)?.tabs.find(tab => tab.id === tabId)?.url;
+    this.sent.set(ext.peer, entry);
+    setTimeout(() => {
+      if (this.sent.get(ext.peer) === entry) this.sent.delete(ext.peer);
+      log(action, ext.browser, at, entry.fail, startedAt);
+    }, 1500).unref();
   }
 
   handleExtensionPayload(peer: BridgePeer, payload: ExtensionViewerPayload): void {
@@ -286,6 +323,7 @@ export class ViewerHub {
       }
       return;
     }
+    if (payload.kind === 'error') { const last = this.sent.get(peer); if (last) last.fail ??= payload.code; }
     if (!this.hasClient()) return;
 
     if (payload.kind === 'meta') {

@@ -1,4 +1,4 @@
-import { E_EVAL, all, callPage, clamp, clampNumber, dataEval, domObject, enc, fail, frameTree, interruptible, isInt, isStr, isolatedWorld, jParse, jStr, listTabFrames, min, pageCall, pageFunction, parseUrl, quiet, releaseObject, RT_EVAL, sendQ, uuid, type TabSession } from './cdp-session.js';
+import { DOM_DOC, E_EVAL, all, callPage, clamp, clampNumber, dataEval, domObject, enc, fail, frameTree, interruptible, isInt, isStr, isolatedWorld, jParse, jStr, listTabFrames, min, pageCall, pageFunction, parseUrl, quiet, releaseObject, RT_EVAL, sendQ, st, uuid, type TabSession } from './cdp-session.js';
 import { lookupRef } from './page-tree.js';
 import { isSecretName, REDACTED, redactSensitiveText, secretNameSource } from './redact-sensitive.js';
 import { pageScript } from './page-scripts.js';
@@ -83,9 +83,11 @@ export async function extractTables(session: TabSession, opts: TableOptions): Pr
     type DomNode = { shadowRootType?: string; shadowRoots?: DomNode[]; children?: DomNode[]; contentDocument?: DomNode };
     const closed = (n?: DomNode): boolean | undefined => n && (n.shadowRootType === 'closed' ||
       n.shadowRoots?.some(closed) || n.children?.some(closed) || closed(n.contentDocument));
-    const targets = new Set(frames.map(f => f.target));
-    const closedShadow = scans.some(s => s?.closedShadow) || (await all([...targets].map(async target =>
-      closed((await sendQ(target, 'DOM.getDocument', { depth: -1, pierce: true }) as { root?: DomNode } | undefined)?.root)))).some(Boolean);
+    const targets = st(frames.map(f => f.target));
+    const closedShadow = scans.some(s => s?.closedShadow) || (!tables.length && (await all([...targets].map(async target => {
+      const n = await quiet(dataEval<number>(target, { expression: 'document.all.length' }));
+      return !(n && n > 2000) && closed((await sendQ(target, DOM_DOC, { depth: -1, pierce: true }) as { root?: DomNode } | undefined)?.root);
+    }))).some(Boolean));
     return { tables, ...(truncated && { truncated }), ...(closedShadow && { closedShadow }) };
   }
   for (const frame of frames) {
@@ -117,7 +119,8 @@ export async function collectStateBlocks(session: TabSession): Promise<StateBloc
 const EXTRA_SECRET_KEY = /(?:^|[_-])(?:session|csrf|xsrf|auth|jwt|cookie)$/i;
 const JWT = 'eyJ[A-Za-z0-9_-]{8,}\\.eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}';
 const SECRET_VALUE = new RegExp(`^(?:${JWT}$|Bearer\\s+\\S{8,})`);
-const STRINGS_RE = /("(?:[^"\\]|\\[\s\S])*")(\s*:\s*)("(?:[^"\\]|\\[\s\S])*(?:"|\\?$))|"(?:[^"\\]|\\[\s\S])*(?:"|\\?$)/g;
+const S_Q = '"(?:[^"\\\\]|\\\\[\\s\\S])*', S_U = S_Q + '(?:"|\\\\?$)';
+const STRINGS_RE = new RegExp(`(${S_Q}")(\\s*:\\s*)(${S_U})|${S_U}`, 'g');
 const BARE_TOKENS_RE = new RegExp(`\\b(?:${JWT}|Bearer\\s+[^\\s"\\\\,}\\]]{8,})`, 'g');
 const isSecretKey = (k: string) => isSecretName(k) || EXTRA_SECRET_KEY.test(k);
 const readJsonStr = (q: string) => { try { return jParse(q) as string; } catch { return q.slice(1, q.endsWith('"') ? -1 : undefined); } };

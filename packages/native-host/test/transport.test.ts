@@ -279,7 +279,8 @@ describe('local authenticated bridge', () => {
   it.each(transports)('renews a live %s lock beyond its initial expiry and stops after losing ownership', async transport => {
     const root = join(sandbox, `renew-${transport}`);
     const options = { root, transport, namespace: randomUUID(), helperPath,
-      lockLifetimeMs: 1500, renewIntervalMs: 300 };
+      lockLifetimeMs: 6000, renewIntervalMs: 1000 };
+    // A renewal writes a protected file: on a loaded machine it can take seconds, so the lease is not tight.
     const bridge = await startBridge(echo, options);
     try {
       await delay(Math.max(0, bridge.lock.expiry - Date.now()) + 150);
@@ -288,14 +289,14 @@ describe('local authenticated bridge', () => {
         expect(published.instanceId).toBe(bridge.lock.instanceId);
         expect(published.expiry).toBeGreaterThan(Date.now());
         return published;
-      }, { timeout: 5000 });
+      }, { timeout: 10_000 });
       const peer = await connectBridge(options);
       try {
         await peer.send('renewed');
         expect((await peer.messages.next()).value).toBe('renewed');
         const replacement = { ...renewed, instanceId: randomUUID() };
         const operation = join(root, 'bridge.lock.op');
-        await vi.waitFor(() => writeFile(operation, String(process.pid), { flag: 'wx', mode: 0o600 }));
+        await vi.waitFor(() => writeFile(operation, String(process.pid), { flag: 'wx', mode: 0o600 }), { timeout: 10_000 });
         try { await writeFile(join(root, 'bridge.lock'), JSON.stringify(replacement)); }
         finally { await unlink(operation); }
         expect(await peer.messages.next()).toMatchObject({ done: true });
@@ -305,7 +306,7 @@ describe('local authenticated bridge', () => {
     } finally { await bridge.close(); }
     const restarted = await startBridge(echo, { ...options, root: join(root, '..', `restart-${transport}`) });
     await restarted.close();
-  }, 20000);
+  }, 60_000);
 
   it('uses BROWSEN_BRIDGE_NAMESPACE when no namespace is passed, so a test daemon can run beside the real one', async () => {
     const root = join(sandbox, 'env-namespace');

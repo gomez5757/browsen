@@ -11,6 +11,9 @@
   "permissionPending": {
     "message": "Čekající oprávnění"
   },
+  "permissionQuotes": {
+    "message": "«»"
+  },
   "permissionSiteNoExpiry": {
     "message": "Bez vypršení platnosti"
   },
@@ -40,6 +43,9 @@
   },
   "recipeDone": {
     "message": "Naplánovaný recept dokončen"
+  },
+  "recordNow": {
+    "message": "Nahrávání úlohy: klikněte sem a proveďte ji jednou"
   },
   "recipeFailed": {
     "message": "Naplánovaný recept nebyl dokončen"
@@ -175,15 +181,6 @@
   "logTime": {
     "message": "Čas"
   },
-  "logSite": {
-    "message": "Web"
-  },
-  "logSummary": {
-    "message": "Co udělal"
-  },
-  "logOutcome": {
-    "message": "Výsledek"
-  },
   "logPrevious": {
     "message": "Předchozí"
   },
@@ -196,9 +193,6 @@
   "logEmpty": {
     "message": "V tento den nebyla žádná aktivita."
   },
-  "logSuccess": {
-    "message": "Úspěch"
-  },
   "logBefore": {
     "message": "Před"
   },
@@ -207,6 +201,9 @@
   },
   "logUnavailable": {
     "message": "Záznam se nepodařilo otevřít. Zkontrolujte připojení v nabídce Browsen a obnovte."
+  },
+  "logRecipesUnavailable": {
+    "message": "Recepty a úkoly se nepodařilo načíst. Zkontrolujte připojení v nabídce Browsen a obnovte."
   },
   "languageTag": {
     "message": "cs"
@@ -294,6 +291,9 @@
   },
   "spacesHeading": {
     "message": "Prostory agenta"
+  },
+  "defaultSpace": {
+    "message": "agent"
   },
   "closeSpace": {
     "message": "Zavřít"
@@ -469,6 +469,9 @@
   "logNoMatch": {
     "message": "Hledání nic neodpovídá."
   },
+  "logNoneOfKind": {
+    "message": "Ten den neproběhly žádné akce tohoto druhu."
+  },
   "logByYou": {
     "message": "Povolili jste to vy"
   },
@@ -489,5 +492,102 @@
   },
   "copied": {
     "message": "Zkopírováno."
+  },
+  "profileCleared": {
+    "message": "Název vymazán."
+  },
+  "logSiteBlocked": {
+    "message": "Web blokován"
+  },
+  "logInterrupted": {
+    "message": "Přerušeno v polovině; zkontrolujte na webu, zda se provedlo"
+  },
+  "sharedTabsHeading": {
+    "message": "Karty, které sdílíte"
+  },
+  "unshareTabShort": {
+    "message": "Přestat sdílet"
+  },
+  "unshareAllTabs": {
+    "message": "Přestat sdílet vše"
+  },
+  "logClearFilters": {
+    "message": "Vymazat filtry"
+  },
+  "permissionAllow24h": {
+    "message": "Povolit na 24 h (vč. plateb)"
+  },
+  "recordingActive": {
+    "message": "Recording recipe on $one$ · $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "recordingStepOne": {
+    "message": "1 step"
+  },
+  "recordingStepsMany": {
+    "message": "$one$ steps",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "recordingStop": {
+    "message": "Stop"
+  },
+  "logTabActivity": {
+    "message": "Aktivita"
+  },
+  "logTabRecipes": {
+    "message": "Recepty a úkoly"
+  },
+  "logSchedulesHeading": {
+    "message": "Naplánované úkoly"
+  },
+  "logRecipesHeading": {
+    "message": "Uložené recepty"
+  },
+  "logRecipesAllEmpty": {
+    "message": "Zatím nemáte žádné recepty ani naplánované úkoly. Požádejte asistenta, aby zaznamenal opakující se úkol."
+  },
+  "logSchedulesEmpty": {
+    "message": "Žádné naplánované úkoly."
+  },
+  "logRecipesEmpty": {
+    "message": "Žádné uložené recepty."
+  },
+  "logRecipeDelete": {
+    "message": "Smazat"
+  },
+  "logScheduleRemove": {
+    "message": "Odebrat"
+  },
+  "logRecipeConfirmDelete": {
+    "message": "Smazat tento recept a jeho naplánované úkoly?"
+  },
+  "logScheduleConfirmRemove": {
+    "message": "Odebrat tento naplánovaný úkol?"
+  },
+  "logScheduleNext": {
+    "message": "Další:"
+  },
+  "logScheduleNoNext": {
+    "message": "Žádné další spuštění"
+  },
+  "logScheduleLastOk": {
+    "message": "OK"
+  },
+  "logScheduleLastFail": {
+    "message": "Chyba"
+  },
+  "logRecipeInvalid": {
+    "message": "Neplatný soubor"
   }
 }

@@ -1,4 +1,4 @@
-import { E_UNSUP, cDbg, errStr, fail, interruptible, isFin, min, mp, nop, offDebugger, onAbort, onDebugger, quiet, send, sendQ, sleep, type TabSession, unsupported } from './cdp-session.js';
+import { all, E_UNSUP, isBool, isStr, PF_DIS, PF_EN, PF_MET, cDbg, errStr, fail, interruptible, isFin, min, mp, nop, offDebugger, onAbort, onDebugger, quiet, send, sendQ, sleep, type TabSession, unsupported } from './cdp-session.js';
 
 type Heap = { usedSize: number; totalSize: number };
 type Range = { styleSheetId: string; startOffset: number; endOffset: number; used: boolean };
@@ -7,15 +7,12 @@ type Usage = {
   cssCoverage?: { sheets: { styleSheetId: string; length?: number }[]; ranges: Range[]; truncated: boolean };
 };
 
-export async function measureUsage(s: TabSession, heap: boolean, css: boolean, ms: number): Promise<Usage> {
-  return captureUsage(s, heap, css, ms);
-}
+export const measureUsage = (s: TabSession, heap: boolean, css: boolean, ms: number): Promise<Usage> => captureUsage(s, heap, css, ms);
 
 export async function withCssCoverage<T extends object>(s: TabSession, work: () => Promise<T>) {
   let value: T | undefined;
   const performance = await captureUsage(s, false, true, 0, async () => { value = await work(); }).catch((e: unknown) => {
     if (!value) throw e;
-    // Keep completed actions and diagnostics even when CDP cannot return coverage.
     const code = errStr(e);
     return { cssCoverageError: /^(TARGET_LOST|UNSUPPORTED_CAPABILITY)$/.test(code) ? code : 'CSS_COVERAGE_FAILED' };
   });
@@ -31,15 +28,16 @@ async function captureUsage(s: TabSession, heap: boolean, css: boolean, ms: numb
   };
   const sheets = mp<string, { styleSheetId: string; length?: number }>();
   function include(styleSheetId: string, length?: number) {
-    if (typeof styleSheetId !== 'string' || !/^[\w.-]{1,64}$/.test(styleSheetId) || (!sheets.has(styleSheetId) && sheets.size >= 64)) {
+    if (!isStr(styleSheetId) || !/^[\w.-]{1,64}$/.test(styleSheetId) || (!sheets.has(styleSheetId) && sheets.size >= 64)) {
       truncated = true;
       return false;
     }
     if (!sheets.has(styleSheetId) || isFin(length)) sheets.set(styleSheetId, { styleSheetId, ...(isFin(length) && { length: length! }) });
     return true;
   }
+  const CSS = 'CSS.', stop = CSS + 'stopRuleUsageTracking';
   const listener = (src: TabSession['root'], method: string, params?: object) => {
-    if (src.tabId !== s.tabId || src.sessionId !== s.root.sessionId || method !== 'CSS.styleSheetAdded') return;
+    if (src.tabId !== s.tabId || src.sessionId !== s.root.sessionId || method !== CSS + 'styleSheetAdded') return;
     const header = (params as { header?: { styleSheetId: string; length?: number } } | undefined)?.header;
     if (header) include(header.styleSheetId, header.length);
   };
@@ -51,22 +49,21 @@ async function captureUsage(s: TabSession, heap: boolean, css: boolean, ms: numb
   const command = <T>(method: string) => run(() => send<T>(s.root, method));
   const sample = async () => {
     // Chrome refuses Runtime.getHeapUsage to extensions.
-    await command('Performance.enable');
-    const { metrics } = await command<{ metrics: { name: string; value: number }[] }>('Performance.getMetrics').finally(() => sendQ(s.root, 'Performance.disable'));
+    await command(PF_EN);
+    const { metrics } = await command<{ metrics: { name: string; value: number }[] }>(PF_MET).finally(() => sendQ(s.root, PF_DIS));
     const size = (name: string) => metrics.find(m => m.name === `JSHeap${name}Size`)?.value ?? NaN;
     const usedSize = size('Used'), totalSize = size('Total');
     if (!isFin(usedSize) || !isFin(totalSize)) fail(E_UNSUP);
     return { usedSize, totalSize };
   };
-  const stop = 'CSS.stopRuleUsageTracking';
   cDbg().onDetach?.addListener(detach);
   try {
     if (css) {
       onDebugger(listener);
       await command('DOM.enable');
-      await command('CSS.enable');
+      await command(CSS + 'enable');
       tracking = true;
-      await command('CSS.startRuleUsageTracking');
+      await command(CSS + 'startRuleUsageTracking');
     }
     const before = heap && await sample();
     if (work) {
@@ -84,7 +81,7 @@ async function captureUsage(s: TabSession, heap: boolean, css: boolean, ms: numb
       const ranges: Range[] = [];
       for (const { styleSheetId, startOffset, endOffset, used } of ruleUsage) {
         if (ranges.length >= 512) { truncated = true; break; }
-        if (include(styleSheetId) && isFin(startOffset) && isFin(endOffset) && typeof used === 'boolean') {
+        if (include(styleSheetId) && isFin(startOffset) && isFin(endOffset) && isBool(used)) {
           ranges.push({ styleSheetId, startOffset, endOffset, used });
         }
       }
@@ -105,8 +102,8 @@ async function captureUsage(s: TabSession, heap: boolean, css: boolean, ms: numb
     if (css) {
       offDebugger(listener);
       // Queue teardown in CDP order even when the caller's signal has already fired.
-      const cleanup = [tracking && sendQ(s.root, stop), sendQ(s.root, 'CSS.disable'), sendQ(s.root, 'DOM.disable')];
-      await quiet(interruptible(undefined, () => Promise.all(cleanup), { left: () => 1000, stop: nop }));
+      const cleanup = [tracking && sendQ(s.root, stop), sendQ(s.root, CSS + 'disable'), sendQ(s.root, 'DOM.disable')];
+      await quiet(interruptible(undefined, () => all(cleanup), { left: () => 1000, stop: nop }));
     }
   }
 }

@@ -22,7 +22,7 @@ export async function buildPermissionRulesJson(root) {
     await writeFile(file, chunk.code);
     const mod = await import(pathToFileURL(file).href);
     const rules = mod.buildPermissionRules();
-    for (const key of ['delicate', 'sensitiveChange', 'permanentDelete', 'oauthTool']) {
+    for (const key of ['delicate', 'sensitiveChange', 'permanentDelete', 'oauthTool', 'actionUrl', 'actionLink']) {
       if (typeof rules?.[key] !== 'string' || !rules[key]) {
         throw new Error(`Invalid permission rule pattern: ${key}`);
       }

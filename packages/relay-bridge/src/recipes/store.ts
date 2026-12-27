@@ -76,6 +76,7 @@ export type StoredRecipe = z.output<typeof recipeSchema>;
 type RecipeListEntry = {
   id: string;
   description: string | undefined;
+  origin?: string;
   params: {
     name: string;
     type: 'string' | 'number';
@@ -257,6 +258,17 @@ export class RecipeStore {
 
   async has(id: string): Promise<boolean> {
     return access(join(this.dir, `${id}.json`)).then(() => true, () => false);
+  }
+
+  async remove(id: string): Promise<boolean> {
+    if (!isRecipeId(id)) return false;
+    try {
+      await unlink(join(this.dir, `${id}.json`));
+      return true;
+    } catch (error) {
+      if (isMissing(error)) return false;
+      throw error;
+    }
   }
 
   async load(id: string): Promise<Recipe> {

@@ -1,4 +1,4 @@
-import { all, bindWorld, domObject, holdTab, jParse, offDebugger, onDebugger, pageCall, quiet, releaseTab, RT_CALL, RT_EVAL, sendQ, unbindWorld, uuid } from './cdp-session.js';
+import { all, bindWorld, domObject, holdTab, jParse, offDebugger, onDebugger, pageCall, quiet, releaseTab, RT_BIND, RT_CALL, RT_EVAL, sendQ, unbindWorld, uuid } from './cdp-session.js';
 import { pageScript } from './page-scripts.js';
 
 const WORLD = 'browsen-handover', MARK = 'data-browsen-handover';
@@ -19,7 +19,7 @@ export async function showHandoverCard(
   const [css, script, owns] = await all([loadCss(), pageScript('cardScript'), !inRun && holdTab(tabId)]);
   const root = { tabId }, token = uuid().replace(/-/g, ''), binding = `__browsenHandover${token}`;
   const onEvent = (src: chrome.debugger.DebuggerSession, m: string, params?: object) => {
-    if (src.tabId !== tabId || src.sessionId || m !== 'Runtime.bindingCalled') return;
+    if (src.tabId !== tabId || src.sessionId || m !== RT_BIND) return;
     const p = params as { name?: string; payload?: string } | undefined;
     if (p?.name !== binding) return;
     try {
@@ -42,7 +42,7 @@ export async function showHandoverCard(
       closed = true; offDebugger(onEvent);
       await all([
         unbindWorld(root, binding, scriptId),
-        sendQ(root, RT_EVAL, { expression: `document.querySelectorAll('browsen-handover').forEach(e=>e.remove());document.querySelectorAll('[${MARK}]').forEach(e=>e.removeAttribute('${MARK}'))` }),
+        sendQ(root, RT_EVAL, { expression: pageCall(await pageScript('closeCard')) }),
       ]);
       if (!inRun) await releaseTab(tabId, !!owns);
     },

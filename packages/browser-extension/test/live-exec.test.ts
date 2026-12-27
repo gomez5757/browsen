@@ -552,7 +552,7 @@ function setUpDebugger(evaluate = (_expression: string): unknown => undefined) {
 }
 
 describe('live action dispatch', () => {
-  it('requires approval for a legacy selector click that changes access in no_ask', async () => {
+  it.each(['ask_sensitive', 'no_ask'])('asks before a legacy selector click that changes access, except in no_ask (%s)', async level => {
     const click = vi.fn();
     const button = {
       tagName: 'BUTTON', textContent: 'Grant access', click, scrollIntoView: vi.fn(),
@@ -568,13 +568,15 @@ describe('live action dispatch', () => {
     Object.assign(chrome, {
       notifications: { getPermissionLevel },
       i18n,
-      storage: { local: { get: async () => ({ permissionLevel: 'no_ask' }) } },
+      storage: { local: { get: async () => ({ permissionLevel: level }) } },
     });
     const { executeLiveAction } = await import('../src/mv3/live-exec.js');
-    await expect(executeLiveAction('tab.act', { tabId: 7, kind: 'click', selector: '#settings' },
-      { ...createContext(), auth: async () => {} })).rejects.toThrow('NOTIFICATIONS_BLOCKED');
-    expect(getPermissionLevel).toHaveBeenCalledOnce();
-    expect(click).not.toHaveBeenCalled();
+    const run = executeLiveAction('tab.act', { tabId: 7, kind: 'click', selector: '#settings' },
+      { ...createContext(), auth: async () => {} });
+    if (level === 'no_ask') await run;
+    else await expect(run).rejects.toThrow('NOTIFICATIONS_BLOCKED');
+    expect(getPermissionLevel).toHaveBeenCalledTimes(level === 'no_ask' ? 0 : 1);
+    expect(click).toHaveBeenCalledTimes(level === 'no_ask' ? 1 : 0);
   });
 
   it('filters listings and authorizes tab access before attaching or updating', async () => {

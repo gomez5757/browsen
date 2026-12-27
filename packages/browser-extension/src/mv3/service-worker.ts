@@ -8,22 +8,22 @@ import { cancelPendingReload, executeLiveAction } from './live-exec.js';
 import { evalSteps } from './free-js.js';
 import { actionGuards } from './run-steps.js';
 import { batchApprovalEpoch, clearBatchApprovals, ensurePermissionRules, listSitePermissions, readLevel, removeSitePermission, updatePermission } from './permissions.js';
-import { abortAllSessions, all, checkContext, entries, fail, fromEntries, getTab, hasOwn, isFin, isNum, isRecord, isStr, min, mp, nonEmpty, nop as ignore, now, quiet, res, setOwnedTabChecker, st, stopTimer, tabUrl, timer, toggleListeners, urlOrigin as originOf, uuid, watchRequests, type LiveExecContext } from './cdp-session.js';
+import { all, E_INV, isBool, isFin, isInt, isNum, isRecord, isStr, keys, min, mp, nonEmpty, nop as ignore, now, quiet, res, S_ACT, S_WR, setOwnedTabChecker, st, stopTimer, tabUrl, timer, toggleListeners, urlOrigin as originOf, uuid, watchRequests, abortAllSessions, checkContext, entries, fail, fromEntries, getTab, hasOwn, type LiveExecContext } from './cdp-session.js';
 import { guardNewFrame } from './foreign-frames.js';
 import { reopened, watchOpenedTabs } from './opened-tabs.js';
 import { closeSpace, colorSpaces, forgetTab, IDLE_ALARM, isOwnedAgentTab, listOwnedTabIds, listPopupSpaces, releaseSpaces, spaceName, touchSpaces, retryTabEdit } from './spaces.js';
 import { answerApproval, clearStaleHandovers, pendingApprovals, popupRefresh as refresh, showBadge } from './user-io.js';
-import { discardRecording, discardRecordings, recordingActive, recordingNavigation } from './recipe-recording.js';
+import { activeRecording, discardRecording, discardRecordings, finishRecording, recordingActive, recordingNavigation } from './recipe-recording.js';
 import { configureViewer, emitViewerActivity, handleHostViewer, loadViewerAccess, recheckViewer, setViewerAccess, stopViewer, viewerOnDetach } from './viewer.js';
 
 const { alarms, debugger: cdp, runtime, tabs, webNavigation: webNav } = chrome;
 const { local, session: journal } = chrome.storage;
 const popupUrl = runtime.getURL('popup/popup.html'), logUrl = runtime.getURL('log/log.html');
 const logRequests = mp<string, (r: unknown) => void>();
-const blockedSiteKey = 'blockedSite:', reconnectAlarm = 'browsen-reconnect', E_PANIC = 'PANIC_ACTIVE', E_INV = 'INVALID_REQUEST', K_INST = 'installId', K_PANIC = 'panicId', K_RESUMED = 'resumedPanicId', K_PROF = 'profileName', K_POL = 'sitePolicy', K_SHARED = 'sharedTabs';
+const blockedSiteKey = 'blockedSite:', reconnectAlarm = 'browsen-reconnect', E_PANIC = 'PANIC_ACTIVE', K_INST = 'installId', K_PANIC = 'panicId', K_RESUMED = 'resumedPanicId', K_PROF = 'profileName', K_POL = 'sitePolicy', K_SHARED = 'sharedTabs';
 const persistShared = () => {
   const snap = sharedTabsSnapshot();
-  return Object.keys(snap).length ? journal.set({ [K_SHARED]: snap }) : journal.remove?.(K_SHARED);
+  return keys(snap).length ? journal.set({ [K_SHARED]: snap }) : journal.remove?.(K_SHARED);
 };
 
 let port: chrome.runtime.Port | undefined, connected = false, connectionId = '', panicId = '', install: unknown;
@@ -38,7 +38,7 @@ const go = (p?: Promise<unknown>) => { void quiet(p); };
 let modeEpoch = 0, closing = 0;
 let revoking: Set<number> | undefined, panicAck: PanicAck | undefined;
 const restored = local.get(['modeEpoch', 'panicAck']).then(({ modeEpoch: n, panicAck: ack }) => {
-  if (isNum(n) && Number.isSafeInteger(n) && n >= 0) modeEpoch = n;
+  if (isInt(n) && n >= 0) modeEpoch = n;
   else if (n !== undefined) failRead();
   if (isRecord(ack) && ack.latched === true && isNum(ack.epoch) && isNum(ack.revokedAt))
     panicAck = { epoch: ack.epoch, latched: true, revokedAt: ack.revokedAt };
@@ -67,7 +67,7 @@ async function recover(): Promise<void> {
       let pruned = false;
       for (const [rawId, origin] of entries(savedTabs[K_SHARED])) {
         const id = +rawId;
-        if (!Number.isSafeInteger(id) || id < 0 || !isStr(origin) || !origin) { pruned = true; continue; }
+        if (!isInt(id) || id < 0 || !nonEmpty(origin)) { pruned = true; continue; }
         const tab = await getTab(id);
         if (panicId) break;
         if (tab && originOf(tabUrl(tab)) === origin) shareTab(id, origin);
@@ -324,7 +324,7 @@ async function exec(msg: Record<string, unknown>, execPort: chrome.runtime.Port)
       go(touchSpaces([tabId]));
       if (log && !logOrigin) logOrigin = originOf((await getTab(tabId))?.url);
       checkContext(ctx);
-      if ((access === 'write' || action === 'tab.collect') && action !== 'tab.recipe_record' && recordingActive(tabId)) fail('RECORDING_ACTIVE');
+      if ((access === S_WR || action === 'tab.collect') && action !== 'tab.recipe_record' && recordingActive(tabId)) fail('RECORDING_ACTIVE');
     },
     async onlyMine(list) {
       const ownedIds = st(await listOwnedTabIds(ownerId));
@@ -336,7 +336,7 @@ async function exec(msg: Record<string, unknown>, execPort: chrome.runtime.Port)
   running.set(requestId, request);
   const revision = sitePolicy, epoch = batchApprovalEpoch();
   actionGuards.set(c.signal, async id => {
-    await ctx.auth!(id, 'write');
+    await ctx.auth!(id, S_WR);
     if (!livePort() || !currentHost(msg) || running.get(requestId) !== request || revision !== sitePolicy || epoch !== batchApprovalEpoch()) c.abort();
   });
   working();
@@ -370,11 +370,13 @@ async function resume(): Promise<boolean> {
   return true;
 }
 
+const syncShared = async () => (await quiet(persistShared()), refresh(), true);
 let uiHandlers: Record<string, (m: Record<string, unknown>) => unknown> | undefined;
 function getUiHandlers() {
   return uiHandlers ??= {
     approvals: pendingApprovals,
-    'approval-answer': m => answerApproval(m.id, m.answer),
+    'approval-answer': m => answerApproval(m.id, m.answer, m.scope),
+    'stop-recording': async m => isNum(m.tabId) && await finishRecording(m.tabId) ? (refresh(), true) : false,
     'site-permissions': listSitePermissions,
     'site-permission-remove': m => removeSitePermission(m.host),
     panic: async () => (await panic(), true),
@@ -383,32 +385,33 @@ function getUiHandlers() {
       if (!isStr(m.space) || !m.space.trim()) return false;
       const gid = isStr(m.key) && /^\d+$/.test(m.key) ? Number(m.key) : undefined;
       await closeSpace(spaceName(m.space), gid !== undefined ? { groupId: gid } : undefined);
-      refresh();
-      return true;
+      return refresh(), true;
     },
     profile: async m => {
       const name = isStr(m.name) ? m.name.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().slice(0, 40) : '';
       profile = name || undefined;
       await (name ? local.set({ [K_PROF]: name }) : local.remove(K_PROF));
-      hello(); return true;
+      return hello(), true;
     },
     'share-tab': async m => {
-      if (!isNum(m.tabId) || typeof m.share !== 'boolean') return false;
-      const tab = await getTab(m.tabId);
-      const url = tabUrl(tab);
-      const origin = originOf(url);
+      if (!isNum(m.tabId) || !isBool(m.share)) return false;
+      const tab = await getTab(m.tabId), url = tabUrl(tab), origin = originOf(url);
       if (!tab || !isWeb(url) || !origin || (m.share && m.origin !== origin)) return false;
       if (m.share) shareTab(m.tabId, origin); else unshareTab(m.tabId);
-      await quiet(persistShared());
-      refresh();
-      return true;
+      return syncShared();
     },
+    'unshare-tab': async m => isNum(m.tabId) && unshareTab(m.tabId) ? syncShared() : false,
+    'unshare-all': () => (clearSharedTabs(), syncShared()),
     status: async () => {
       await ready;
-      const [cmds, list, active] = await all([
+      const [cmds, list, active, sharedTabs] = await all([
         chrome.commands.getAll(),
         listPopupSpaces().catch(() => []),
         quiet(tabs.query?.({ active: true, lastFocusedWindow: true })),
+        all(keys(sharedTabsSnapshot()).map(async raw => {
+          const tabId = +raw, t = await getTab(tabId);
+          return t ? { tabId, title: t.title ?? '', url: tabUrl(t) } : undefined;
+        })).then(a => a.filter((t): t is { tabId: number; title: string; url: string } => !!t)),
       ]);
       const cur = active?.[0];
       const curUrl = tabUrl(cur);
@@ -418,6 +421,8 @@ function getUiHandlers() {
       return {
         connected, panicked: !!panicId, panicLatched: !!panicId, panicAck: panicId ? panicAck : undefined, modeEpoch, runningCount: running.size,
         ...(currentTab && { currentTab }),
+        sharedTabs,
+        recording: activeRecording(),
         spaces: list,
         shortcuts: fromEntries(cmds.map(({ name, shortcut }) => [name, shortcut])),
       };
@@ -425,11 +430,15 @@ function getUiHandlers() {
   };
 }
 
-function tabClosed(tabId: number): void {
+function dropTab(tabId: number): void {
   if (unshareTab(tabId)) go(persistShared());
+  revoke(tabId); release(tabId);
+}
+
+function tabClosed(tabId: number): void {
   // Before losing its owner, so the agent hears that the tab closed and not that it was never its own.
   cancelTab(tabId, E_CLOSED);
-  revoke(tabId); release(tabId);
+  dropTab(tabId);
   schedule(async () => {
     if (blockedSites.delete(tabId)) await quiet(journal.remove(blockedSiteKey + tabId));
     await quiet(forgetTab(tabId));
@@ -437,7 +446,7 @@ function tabClosed(tabId: number): void {
 }
 
 const sameDoc = ({ tabId, frameId, documentLifecycle, url, transitionType, transitionQualifiers }: chrome.webNavigation.WebNavigationTransitionCallbackDetails) => {
-  if (documentLifecycle === 'active' && frameId === 0) recordingNavigation(tabId, url, transitionType + transitionQualifiers, true);
+  if (documentLifecycle === S_ACT && frameId === 0) recordingNavigation(tabId, url, transitionType + transitionQualifiers, true);
 };
 const dropSpaces = () => go(releaseSpaces());
 
@@ -478,7 +487,7 @@ toggleListeners([
   [tabs.onDetached, revoke],
   [tabs.onUpdated, (id: number, ch: { discarded?: boolean; groupId?: number }) => {
     const r = ownership(id);
-    if (ch.discarded) { if (unshareTab(id)) go(persistShared()); revoke(id); release(id); }
+    if (ch.discarded) dropTab(id);
     else if (r && ch.groupId !== undefined && (ch.groupId < 0 || (r.groupId !== undefined && ch.groupId !== r.groupId))) {
       // A tab that closes itself leaves its group first. The right to it ends now; the reason waits a moment, so the agent hears that it closed.
       leftGroup = true; revoke(id); leftGroup = false;
@@ -489,11 +498,7 @@ toggleListeners([
     if (r?.cdpSession?.leaving || reopened(tabId)) go(showPrevious(tabId, windowId));
     // The agent asked the user to come in, or they came to show a task: the tab stays the agent's until they come in on their own.
     else if (r && (isHandedOver(tabId) || recordingActive(tabId))) r.guest = true;
-    else {
-      revoke(tabId);
-      // Found by the tester on 2026-12-24: it stayed in the agent's group, and the next page opened a second group.
-      if (r) go(retryTabEdit(() => tabs.ungroup(tabId)));
-    }
+    else revoke(tabId);
     refresh();
   }],
   [runtime.onStartup, dropSpaces],
@@ -502,7 +507,7 @@ toggleListeners([
     if (frameId === 0 && blockedSiteOrigin(sitePolicy, url)) schedule(() => guardSiteNavigation(tabId, url, false));
   }],
   [webNav.onCommitted, ({ tabId, frameId, url, documentLifecycle, documentId, transitionType, transitionQualifiers }: chrome.webNavigation.WebNavigationTransitionCallbackDetails) => {
-    if (documentLifecycle !== 'active') return;
+    if (documentLifecycle !== S_ACT) return;
     if (url !== BLANK || ownership(tabId)?.frames.has(frameId) || isSharedTab(tabId)) committed(tabId, frameId, documentId);
     if (frameId === 0) {
       const expected = sharedOrigin(tabId);
@@ -517,7 +522,7 @@ toggleListeners([
   }],
   [webNav.onHistoryStateUpdated, sameDoc],
   [webNav.onReferenceFragmentUpdated, sameDoc],
-  [chrome.notifications.onClicked, (id: string) => { if (id.startsWith('browsen-recipe')) go(chrome.tabs.create({ url: 'log/log.html' })); }],
+  [chrome.notifications.onClicked, (id: string) => { if (id.startsWith('browsen-recipe')) { const t = +id.split('#')[1]!; go(t ? chrome.tabs.update(t, { active: true }) : chrome.tabs.create({ url: 'log/log.html' })); void chrome.notifications.clear(id); } }],
   [chrome.commands.onCommand, (cmd: string) => { if (cmd === 'panic-stop') go(panic()); }],
 ], true);
 

@@ -19,10 +19,10 @@ import { buildAudit } from './diagnostics/audit.js';
 import { FileAccessError, uploadLocal } from './io/files.js';
 import { downloadsDirectory } from './io/pdf.js';
 import { inlineRecipe, isRecipeId, persistedRecipeSchema, recipeUpdateSchema, RecipeStore, usedParams, type Recipe } from './recipes/store.js';
-import { itemErrorPolicy, recipeItems, RecipeJobs } from './recipes/jobs.js';
+import { itemErrorPolicy, recipeItems, RecipeJobs, usualElementMs } from './recipes/jobs.js';
 import { playRecipe, type Playback } from './recipes/playback.js';
 import { batchWait, delicateSteps, permissionLevel, recipeBatchFailure, RecipePlans } from './recipes/plans.js';
-import { liveRecordingSchema, recordRecipe } from './recipes/recorder.js';
+import { liveRecordingSchema, maxRecordedSteps, recordRecipe } from './recipes/recorder.js';
 import { RecipeSchedules } from './recipes/schedules.js';
 import { spokenStep } from './activity-log.js';
 import { isSensitive, scrubText as scrubStateText } from './data/scrub.js';
@@ -33,7 +33,7 @@ import { type BatchReads, unsupportedBatch } from './jobs/batch.js';
 import { ReceiptJournal, type ActionKey } from './jobs/receipts.js';
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
-type Result = { ok: true; result: Json } | { ok: false; error: string };
+type Result = { ok: true; result: Json } | { ok: false; error: string; asked?: number };
 type Args = Record<string, unknown>;
 type Mode = 'strict_read' | 'interactive';
 /** Runs one live action in the extension. */
@@ -299,7 +299,7 @@ async function cleanUploadStaging(ctx: AgentToolContext): Promise<void> {
   }
 }
 
-type JobConnection = { call: CallExtension; signal?: AbortSignal | undefined; browser?: string | undefined;
+type JobConnection = { asking?: () => boolean; call: CallExtension; signal?: AbortSignal | undefined; browser?: string | undefined;
   item?: (row: number, play: (call: CallExtension) => Promise<Playback>) => Promise<Playback> };
 type RecipeExecution = { background?: (browser?: string) => JobConnection; waitForJob?: boolean };
 
@@ -315,10 +315,18 @@ function queueRecipe<T>(ctx: AgentToolContext, space: string, origin: string, pl
 }
 
 /** What the first row to run writes, so the person approves the data and not only the number of rows. */
-const rowSample = (values: Args) => {
-  const shown = Object.entries(values).filter(([name]) => !isSensitive(name)).slice(0, 4)
+const rowSample = (values: Args, seen: Args = {}) => {
+  const named = Object.entries(values).filter(([name]) => !isSensitive(name) && name !== '_row' && name !== 'key');
+  // Found by the tester on 2026-12-25: "_row = 1" says nothing. What the row shows on the page does.
+  const shown = (named.length ? named : Object.entries(seen).filter(([name, value]) => name !== '_row' && value !== null && value !== '')).slice(0, 4)
     .map(([name, value]) => `${name} = ${String(value).replace(/\s+/g, ' ').slice(0, 40)}`);
   return shown.length ? ` · Datos: ${shown.join(', ')}` : '';
+};
+
+/** Where an approval acts: one address, or from the first one left to the last. */
+const addressSample = (first: string, last: string) => {
+  const path = (url: string) => { const { pathname, search } = new URL(url); return (pathname + search).slice(0, 60); };
+  return first === last ? ` · En ${path(first)}` : ` · De ${path(first)} a ${path(last)}`;
 };
 
 async function recipeRun(ctx: AgentToolContext, call: CallExtension, args: Args, signal?: AbortSignal,
@@ -338,7 +346,7 @@ async function runRecipe(ctx: AgentToolContext, call: CallExtension, args: Args,
   if (args.record !== undefined) return recipeRecord(ctx, call, args, signal);
   const seconds = args.wait === undefined ? undefined : batchWait.parse(args.wait);
   const background: NonNullable<RecipeExecution['background']> = execution?.background ?? (() => ({ call, signal }));
-  const runner = (browser?: string) => {
+  const runner = (browser?: string, seen?: Args) => {
     const connection = background(browser);
     let level: Awaited<ReturnType<typeof permissionLevel>> | undefined;
     let token: string | undefined;
@@ -362,6 +370,7 @@ async function runRecipe(ctx: AgentToolContext, call: CallExtension, args: Args,
       const play = async (live: CallExtension): Promise<Playback> => {
         const dispatch = (daemon?: Args) => playRecipe({
           recipes: ctx.recipes, recipe, materialized, tabId, beforeDispatch, batch: true,
+          ...(!batch && { item: `${job.done + 1}/${job.total}` }),
           call: live, signal: connection.signal, space: job.space, snapshot: job.snapshot,
           ...(daemon && { daemon, saveRepairs: false }),
         });
@@ -374,9 +383,12 @@ async function runRecipe(ctx: AgentToolContext, call: CallExtension, args: Args,
             if (level !== 'no_ask' && (!token || item !== approvedRow)) {
               // The user answers in the browser: until then the job says so instead of looking stuck.
               job.reason = 'WAITING_FOR_USER_APPROVAL';
+              // Rows with a secret are kept sealed, and their addresses are not shown either.
+              const last = item === undefined ? job.items?.at(-1) : values;
+              const address = job.items && last ? addressSample(materialized.url, ctx.recipes.materialize(recipe, last, true).url) : '';
               const approval = await live('permissions.batch', json({ origin: batch.origin, planId: batch.planId,
                 // The notification shows four lines: the data goes before the steps.
-                summary: `${job.done ? `Quedan ${job.total - job.done} de ` : ''}${batch.summary.replace(' · ', () => `${rowSample(values)} · `)}`, ...(item !== undefined && { row: item }) }), LONG_EXEC_MS)
+                summary: `${job.done ? `Quedan ${job.total - job.done} de ` : ''}${batch.summary.replace(' · ', () => `${rowSample(values, job.done ? undefined : seen)}${address} · `)}`, ...(item !== undefined && { row: item }) }), LONG_EXEC_MS)
                 .finally(() => { if (job.reason === 'WAITING_FOR_USER_APPROVAL') delete job.reason; });
               if (!approval.ok) return { ok: false, error: approval.error, stop: true, attempts: 0 };
               if (connection.signal?.aborted) return { ok: false, error: 'CANCELLED', stop: true, attempts: 0 };
@@ -399,6 +411,7 @@ async function runRecipe(ctx: AgentToolContext, call: CallExtension, args: Args,
       return queueRecipe(ctx, job.space, materialized.origin, () => connection.item
         ? connection.item(row, play) : play(connection.call));
     };
+    if (connection.asking) run.asking = connection.asking;
     run.closeTabs = async tabIds => {
       if (!privateRows) return;
       for (const tabId of tabIds) await connection.call('tab.close', json({ tabId }));
@@ -441,14 +454,15 @@ async function runRecipe(ctx: AgentToolContext, call: CallExtension, args: Args,
       steps: plan.steps.map((step, index) => indices.includes(index - 1) ? `${step} ⚠` : step),
       delicateSteps: indices, sample: plan.sample,
       approvals: { level, prompts: level === 'ask_all' ? items : level === 'ask_sensitive' ? 1 : 0 },
-      etaMin: Math.ceil(items * plan.paceMs / 60_000), ...(probe && { probe }) });
+      etaMin: Math.ceil(items * (plan.paceMs + usualElementMs) / 60_000), ...(probe && { probe }) });
   }
   if (args.planId !== undefined) {
     const extra = Object.keys(args).filter(key => !['planId', 'wait', 'browser'].includes(key));
     // The plan already fixed everything else at dryRun time.
     if (extra.length) throw new Error(`PLAN_EXTRA_ARGS:${extra.join(',')}`);
     const prepared = plans().get(args.planId);
-    const connection = runner(prepared.args.browser ?? (typeof args.browser === 'string' ? args.browser : undefined));
+    const connection = runner(prepared.args.browser ?? (typeof args.browser === 'string' ? args.browser : undefined),
+      Object.fromEntries(prepared.sample.columns.map((column, index) => [column, prepared.sample.rows[0]?.[index]])));
     const level = await connection.checkPermission();
     if (level !== 'no_ask' && prepared.recipe.steps.some(step => step.do === 'eval')) return fail('EVAL_REQUIRES_NO_ASK');
     if (level === 'read_only') throw new Error('ACTION_NOT_ALLOWED');
@@ -486,7 +500,7 @@ async function runRecipe(ctx: AgentToolContext, call: CallExtension, args: Args,
     if (args.resume) {
       if (planned && await permissionLevel(background(browser).call) === 'read_only')
         return ok(recipeBatchFailure('ACTION_NOT_ALLOWED'));
-      jobs().resume(args.jobId, runner);
+      jobs().resume(args.jobId, name => runner(name));
       ctx.ownedJobs?.add(args.jobId); ctx.claimedJobs?.add(args.jobId);
     }
     const status = await jobs().waitForStatus(args.jobId, seconds ?? (planned ? 100 : 0), signal);
@@ -574,8 +588,11 @@ async function recipeRecord(ctx: AgentToolContext, call: CallExtension, args: Ar
   if (args.record === 'start' && isRecipeId(args.recipeId) && await ctx.recipes.has(args.recipeId)) return fail('RECIPE_EXISTS');
   if (args.record === 'start') input.recipeId ??= `recording-${randomUUID()}`;
   const result = await call('tab.recipe_record', json(input));
-  if (result.ok && args.record === 'start')
+  if (result.ok && args.record === 'start') {
+    // The tab is in the background and folded: without a notice the person has to look for it.
+    void call('notify.recipe', json({ tabId: args.tabId, recipeId: args.description ?? args.recipeId ?? '' })).catch(() => undefined);
     return ok({ ...record(result.result), next: 'Ask the user to do the task once in this tab: their clicks and typing are recorded, not yours. Then call again with record:"stop".' });
+  }
   if (!result.ok) return result;
   if (signal?.aborted) return fail('CANCELLED');
   const capture = liveRecordingSchema.safeParse(result.result);
@@ -588,6 +605,7 @@ async function recipeRecord(ctx: AgentToolContext, call: CallExtension, args: Ar
   if (draft.steps.length === 0) return fail('RECIPE_EMPTY');
   await ctx.recipes.save(draft, true);
   return ok({
+    ...(draft.steps.length === maxRecordedSteps && { next: `The recording ends at ${maxRecordedSteps} steps: check that none is missing.` }),
     recipeId, steps: draft.steps, parameters: Object.keys(draft.params ?? {}), expect: draft.expect,
     secretParams: Object.entries(draft.params ?? {}).filter(([, param]) => param.secret).map(([name]) => name),
   });

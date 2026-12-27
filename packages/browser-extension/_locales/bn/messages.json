@@ -11,6 +11,9 @@
   "permissionPending": {
     "message": "অপেক্ষমাণ অনুমতি"
   },
+  "permissionQuotes": {
+    "message": "«»"
+  },
   "permissionSiteNoExpiry": {
     "message": "মেয়াদ শেষ হবে না"
   },
@@ -40,6 +43,9 @@
   },
   "recipeDone": {
     "message": "নির্ধারিত রেসিপি শেষ হয়েছে"
+  },
+  "recordNow": {
+    "message": "রেকর্ড করার কাজ: এখানে ক্লিক করে একবার করুন"
   },
   "recipeFailed": {
     "message": "নির্ধারিত রেসিপি শেষ হয়নি"
@@ -175,15 +181,6 @@
   "logTime": {
     "message": "সময়"
   },
-  "logSite": {
-    "message": "ওয়েবসাইট"
-  },
-  "logSummary": {
-    "message": "কী করেছে"
-  },
-  "logOutcome": {
-    "message": "ফলাফল"
-  },
   "logPrevious": {
     "message": "আগের"
   },
@@ -196,9 +193,6 @@
   "logEmpty": {
     "message": "এই দিনে কোনো কার্যকলাপ নেই।"
   },
-  "logSuccess": {
-    "message": "সফল"
-  },
   "logBefore": {
     "message": "আগে"
   },
@@ -207,6 +201,9 @@
   },
   "logUnavailable": {
     "message": "লগ খোলা যায়নি। Browsen মেনুতে সংযোগ দেখে রিফ্রেশ করুন।"
+  },
+  "logRecipesUnavailable": {
+    "message": "রেসিপি ও কাজ লোড করা যায়নি। Browsen মেনুতে সংযোগ দেখে রিফ্রেশ করুন।"
   },
   "languageTag": {
     "message": "bn"
@@ -294,6 +291,9 @@
   },
   "spacesHeading": {
     "message": "এজেন্টের স্পেস"
+  },
+  "defaultSpace": {
+    "message": "এজেন্ট"
   },
   "closeSpace": {
     "message": "বন্ধ করুন"
@@ -469,6 +469,9 @@
   "logNoMatch": {
     "message": "এই অনুসন্ধানে কিছু মেলেনি।"
   },
+  "logNoneOfKind": {
+    "message": "সেদিন এই ধরনের কোনো কাজ হয়নি।"
+  },
   "logByYou": {
     "message": "আপনি অনুমতি দিয়েছেন"
   },
@@ -489,5 +492,102 @@
   },
   "copied": {
     "message": "কপি হয়েছে।"
+  },
+  "profileCleared": {
+    "message": "নাম মুছে ফেলা হয়েছে।"
+  },
+  "logSiteBlocked": {
+    "message": "সাইট ব্লক করা হয়েছে"
+  },
+  "logInterrupted": {
+    "message": "মাঝপথে থেমে গেছে; এটি সম্পন্ন হয়েছে কিনা সাইটে দেখুন"
+  },
+  "sharedTabsHeading": {
+    "message": "Tabs you are sharing"
+  },
+  "unshareTabShort": {
+    "message": "Stop sharing"
+  },
+  "unshareAllTabs": {
+    "message": "Stop sharing all"
+  },
+  "logClearFilters": {
+    "message": "Clear filters"
+  },
+  "permissionAllow24h": {
+    "message": "২৪ ঘণ্টার জন্য অনুমতি দিন (পেমেন্টসহ)"
+  },
+  "recordingActive": {
+    "message": "Recording recipe on $one$ · $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "recordingStepOne": {
+    "message": "1 step"
+  },
+  "recordingStepsMany": {
+    "message": "$one$ steps",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "recordingStop": {
+    "message": "Stop"
+  },
+  "logTabActivity": {
+    "message": "কার্যকলাপ"
+  },
+  "logTabRecipes": {
+    "message": "রেসিপি ও কাজ"
+  },
+  "logSchedulesHeading": {
+    "message": "নির্ধারিত কাজ"
+  },
+  "logRecipesHeading": {
+    "message": "সংরক্ষিত রেসিপি"
+  },
+  "logRecipesAllEmpty": {
+    "message": "এখনও কোনো রেসিপি বা নির্ধারিত কাজ নেই। আপনার সহকারীকে একটি পুনরাবৃত্তিমূলক কাজ রেকর্ড করতে বলুন।"
+  },
+  "logSchedulesEmpty": {
+    "message": "কোনো নির্ধারিত কাজ নেই।"
+  },
+  "logRecipesEmpty": {
+    "message": "কোনো সংরক্ষিত রেসিপি নেই।"
+  },
+  "logRecipeDelete": {
+    "message": "মুছুন"
+  },
+  "logScheduleRemove": {
+    "message": "সরান"
+  },
+  "logRecipeConfirmDelete": {
+    "message": "এই রেসিপি এবং এর নির্ধারিত কাজগুলো মুছবেন?"
+  },
+  "logScheduleConfirmRemove": {
+    "message": "এই নির্ধারিত কাজটি সরাবেন?"
+  },
+  "logScheduleNext": {
+    "message": "পরবর্তী:"
+  },
+  "logScheduleNoNext": {
+    "message": "কোনো আসন্ন চালনা নেই"
+  },
+  "logScheduleLastOk": {
+    "message": "ঠিক"
+  },
+  "logScheduleLastFail": {
+    "message": "ব্যর্থ"
+  },
+  "logRecipeInvalid": {
+    "message": "অবৈধ ফাইল"
   }
 }

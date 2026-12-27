@@ -45,6 +45,12 @@ it('moves secrets through the daemon without any value reaching replies, errors 
   mkdirSync(project, { recursive: true });
   const envFile = join(project, '.env');
   writeFileSync(envFile, 'STRIPE_KEY=sk_test_FROMFILE123\n');
+  // A key typed on a site before the restart is still hidden (found by the tester on 2026-12-25).
+  const earlier = join(project, '.env.earlier');
+  writeFileSync(earlier, 'EARLIER_KEY="typed before the restart"\n');
+  mkdirSync(join(home, '.browsen'));
+  writeFileSync(join(home, '.browsen', 'secret-sites.json'), JSON.stringify({
+    [`${process.platform === 'win32' ? earlier.toLowerCase() : earlier}|EARLIER_KEY`]: ['https://site.test'], 'gone|KEY': [], broken: 3 }));
   // Like the real vault, only https and http://localhost sites can be stored.
   const vault = { upsert: vi.fn((login: { origin: string }) => { normalizeLoginOrigin(login.origin); return { id: 'saved' }; }) };
   const bwCalls: { args: readonly string[]; input: string | undefined }[] = [];
@@ -106,8 +112,8 @@ it('moves secrets through the daemon without any value reaching replies, errors 
       const treeId = randomUUID();
       await cli.send({ type: 'cli:tool', requestId: treeId, name: 'browsen_tree', mode: 'strict_read', arguments: { tabId: 9 } });
       const tree = await receive(extension);
-      await extension.send({ type: 'extension:exec-result', ...ids, requestId: tree.requestId, ok: true, result: { text: `key ${key} end` } });
-      expect(await receive(cli)).toMatchObject({ requestId: treeId, result: { text: 'key [REDACTED] end' } });
+      await extension.send({ type: 'extension:exec-result', ...ids, requestId: tree.requestId, ok: true, result: { text: `key ${key} end, typed before the restart` } });
+      expect(await receive(cli)).toMatchObject({ requestId: treeId, result: { text: 'key [REDACTED] end, [REDACTED]' } });
       const failed = await run([{ do: 'click', ref: 'e1' }], () => ({ error: `FAILED near ${key}` }), false);
       expect(failed.reply).toMatchObject({ ok: false });
       expect(JSON.stringify(failed.reply)).not.toContain(key);

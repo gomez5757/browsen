@@ -1,4 +1,4 @@
-import { fold, all, callPage, clamp, domObject, encUri, evaluate, fail, frameTree, isolatedWorld, listTabFrames, max, min, pageCall, pageFunction, parseUrl, releaseObject, st, type TabSession } from './cdp-session.js';
+import { E_WORLD, fold, normSp, all, callPage, clamp, domObject, encUri, evaluate, fail, frameTree, isolatedWorld, listTabFrames, max, min, pageCall, pageFunction, parseUrl, releaseObject, st, type TabSession } from './cdp-session.js';
 import { pageScript } from './page-scripts.js';
 import { scopedAX, lookupRef, stale } from './page-tree.js';
 import { extractUrlSecrets, REDACTED, redactSensitiveText, secretNameSource } from './redact-sensitive.js';
@@ -15,11 +15,11 @@ export type Content = { text: string; links: Link[]; truncated?: boolean };
 export type Article = Content & { url: string; title: string };
 
 const articleFn = async () => pageFunction(await pageScript(4), '4', secretNameSource());
-const foldText = (v: string) => fold(v).normalize('NFC').replace(/\s+/g, ' ');
+const foldText = (v: string) => normSp(fold(v).normalize('NFC'));
 
 async function readWorld(tab: TabSession, target: Target, frameId: string): Promise<number> {
   tab.check();
-  const id = await isolatedWorld(target, frameId) || fail('ISOLATED_WORLD_UNAVAILABLE');
+  const id = await isolatedWorld(target, frameId) || fail(E_WORLD);
   tab.check();
   return id;
 }

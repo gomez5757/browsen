@@ -11,8 +11,8 @@
 <body>
   <header class="site-header shell">
     <a class="wordmark" href="./index.html?lang=en"><img src="icon.svg" alt="" width="28" height="28"> Browsen</a>
-    <nav aria-label="Navigation">
-      <a href="./privacy.html" lang="es">Español</a>
+    <nav class="controls" aria-label="Navigation">
+      <a class="button" href="./privacy.html" lang="es">Español</a>
       <button type="button" id="theme" hidden aria-label="Toggle theme">◐</button>
     </nav>
   </header>
@@ -34,7 +34,7 @@
 
     <h2>Retention and deletion</h2>
     <ul>
-      <li>The bridge temporarily holds the latest summary in memory and clears it when Firefox disconnects, when Panic stop is activated, or when the process ends.</li>
+      <li>The bridge temporarily holds the latest summary in memory and clears it when Firefox disconnects, when Stop now is activated, or when the process ends.</li>
       <li>The activity log keeps each action for 90 days, then deletes its entries and captures.</li>
       <li>Preferences, recipes, exports, recordings and downloads you keep on your device remain there until you delete them. You can revoke permissions in your browser.</li>
       <li>Your language and explicit theme choice are kept in <code>sessionStorage</code> for the duration of the tab session.</li>

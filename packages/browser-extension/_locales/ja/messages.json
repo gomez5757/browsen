@@ -11,6 +11,9 @@
   "permissionPending": {
     "message": "保留中の許可"
   },
+  "permissionQuotes": {
+    "message": "«»"
+  },
   "permissionSiteNoExpiry": {
     "message": "有効期限なし"
   },
@@ -40,6 +43,9 @@
   },
   "recipeDone": {
     "message": "スケジュールしたレシピが完了しました"
+  },
+  "recordNow": {
+    "message": "タスクを記録中: ここをクリックして一度実行してください"
   },
   "recipeFailed": {
     "message": "スケジュールしたレシピが完了しませんでした"
@@ -175,15 +181,6 @@
   "logTime": {
     "message": "時刻"
   },
-  "logSite": {
-    "message": "サイト"
-  },
-  "logSummary": {
-    "message": "実行内容"
-  },
-  "logOutcome": {
-    "message": "結果"
-  },
   "logPrevious": {
     "message": "前へ"
   },
@@ -196,9 +193,6 @@
   "logEmpty": {
     "message": "この日の操作はありません。"
   },
-  "logSuccess": {
-    "message": "成功"
-  },
   "logBefore": {
     "message": "操作前"
   },
@@ -207,6 +201,9 @@
   },
   "logUnavailable": {
     "message": "ログを開けませんでした。Browsen のメニューで接続を確認し、更新してください。"
+  },
+  "logRecipesUnavailable": {
+    "message": "レシピとタスクを読み込めませんでした。Browsen のメニューで接続を確認し、更新してください。"
   },
   "languageTag": {
     "message": "ja"
@@ -294,6 +291,9 @@
   },
   "spacesHeading": {
     "message": "エージェントのスペース"
+  },
+  "defaultSpace": {
+    "message": "エージェント"
   },
   "closeSpace": {
     "message": "閉じる"
@@ -469,6 +469,9 @@
   "logNoMatch": {
     "message": "一致する記録はありません。"
   },
+  "logNoneOfKind": {
+    "message": "この日にこの種類の操作はありませんでした。"
+  },
   "logByYou": {
     "message": "あなたが許可"
   },
@@ -489,5 +492,102 @@
   },
   "copied": {
     "message": "コピーしました。"
+  },
+  "profileCleared": {
+    "message": "名前を削除しました。"
+  },
+  "logSiteBlocked": {
+    "message": "ブロックされたサイト"
+  },
+  "logInterrupted": {
+    "message": "途中で中断されました。完了したかサイトで確認してください"
+  },
+  "sharedTabsHeading": {
+    "message": "共有中のタブ"
+  },
+  "unshareTabShort": {
+    "message": "共有を停止"
+  },
+  "unshareAllTabs": {
+    "message": "すべて停止"
+  },
+  "logClearFilters": {
+    "message": "フィルターをクリア"
+  },
+  "permissionAllow24h": {
+    "message": "24時間許可（支払いを含む）"
+  },
+  "recordingActive": {
+    "message": "Recording recipe on $one$ · $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "recordingStepOne": {
+    "message": "1 step"
+  },
+  "recordingStepsMany": {
+    "message": "$one$ steps",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "recordingStop": {
+    "message": "Stop"
+  },
+  "logTabActivity": {
+    "message": "アクティビティ"
+  },
+  "logTabRecipes": {
+    "message": "レシピとタスク"
+  },
+  "logSchedulesHeading": {
+    "message": "スケジュール済みタスク"
+  },
+  "logRecipesHeading": {
+    "message": "保存済みレシピ"
+  },
+  "logRecipesAllEmpty": {
+    "message": "レシピやスケジュール済みタスクはまだありません。アシスタントに繰り返し作業の記録を依頼してください。"
+  },
+  "logSchedulesEmpty": {
+    "message": "スケジュール済みタスクはありません。"
+  },
+  "logRecipesEmpty": {
+    "message": "保存済みレシピはありません。"
+  },
+  "logRecipeDelete": {
+    "message": "削除"
+  },
+  "logScheduleRemove": {
+    "message": "解除"
+  },
+  "logRecipeConfirmDelete": {
+    "message": "このレシピとスケジュール済みタスクを削除しますか？"
+  },
+  "logScheduleConfirmRemove": {
+    "message": "このスケジュール済みタスクを解除しますか？"
+  },
+  "logScheduleNext": {
+    "message": "次回:"
+  },
+  "logScheduleNoNext": {
+    "message": "次回実行なし"
+  },
+  "logScheduleLastOk": {
+    "message": "成功"
+  },
+  "logScheduleLastFail": {
+    "message": "失敗"
+  },
+  "logRecipeInvalid": {
+    "message": "無効なファイル"
   }
 }

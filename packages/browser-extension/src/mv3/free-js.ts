@@ -1,4 +1,4 @@
-import { E_STALE, E_AUTH, dataEval, fail, frameTree, interruptible, isArr, isInt, isRecord, isolatedWorld, jParse, jStr, min, nonEmpty, sendQ, type TabSession } from './cdp-session.js';
+import { E_DOC, E_INV, E_STALE, E_AUTH, dataEval, fail, frameTree, interruptible, isArr, isInt, isRecord, isolatedWorld, jParse, jStr, min, nonEmpty, sendQ, type TabSession } from './cdp-session.js';
 import { ownership } from './ownership.js';
 import { readLevel } from './permissions.js';
 
@@ -13,7 +13,7 @@ export async function checkEval({ code, world = 'ISOLATED', timeoutMs = 5000 }: 
   if (await readLevel() !== 'no_ask') fail('EVAL_REQUIRES_NO_ASK');
   if (!owner || ownership(id)?.ownerId !== owner) fail(E_AUTH);
   if (!nonEmpty(code) || code.length > 65536 || world !== 'MAIN' && world !== 'ISOLATED'
-    || !isInt(timeoutMs) || timeoutMs < 1 || timeoutMs > 30000) fail('INVALID_REQUEST');
+    || !isInt(timeoutMs) || timeoutMs < 1 || timeoutMs > 30000) fail(E_INV);
   return { code, world, timeoutMs };
 }
 
@@ -34,13 +34,14 @@ export async function freeJs(tab: TabSession, args: Args): Promise<Args> {
     if (!frame.loaderId || world !== 'MAIN' && !isInt(contextId)) fail(E_STALE);
     check();
     // This expression is evaluated only in the page. Bound the JSON before CDP copies it.
-    const expression = 'Promise.resolve((0,eval)(' + jStr(code) + ')).then(x=>JSON.stringify(x??null).slice(0,65537))';
+    const max = args.saveResult === true ? 2e6 : 65536;
+    const expression = 'Promise.resolve((0,eval)(' + jStr(code) + ')).then(x=>JSON.stringify(x??null).slice(0,' + (max + 1) + '))';
     const result = await dataEval<string>(root, { expression, contextId, awaitPromise: true, timeout: timeoutMs });
     check();
-    if ((await frameTree(root)).frame.loaderId !== frame.loaderId) fail('DOCUMENT_CHANGED');
+    if ((await frameTree(root)).frame.loaderId !== frame.loaderId) fail(E_DOC);
     check();
-    if (!nonEmpty(result) || result.length > 65536) fail('RESULT_TOO_LARGE');
-    return { value: jParse(result) };
+    if (!nonEmpty(result) || result.length > max) fail('RESULT_TOO_LARGE');
+    return { value: jParse(result), ...(args.saveResult === true && { save: true }) };
   }, {
     left: () => min(timeoutMs, tab.left()),
     stop() { stopped = true; void sendQ(root, 'Runtime.terminateExecution'); },

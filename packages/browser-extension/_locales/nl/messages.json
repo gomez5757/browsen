@@ -11,6 +11,9 @@
   "permissionPending": {
     "message": "Openstaande toestemmingen"
   },
+  "permissionQuotes": {
+    "message": "«»"
+  },
   "permissionSiteNoExpiry": {
     "message": "Verloopt nooit"
   },
@@ -40,6 +43,9 @@
   },
   "recipeDone": {
     "message": "Gepland recept voltooid"
+  },
+  "recordNow": {
+    "message": "Taak opnemen: klik hier en voer deze één keer uit"
   },
   "recipeFailed": {
     "message": "Gepland recept niet voltooid"
@@ -175,15 +181,6 @@
   "logTime": {
     "message": "Tijd"
   },
-  "logSite": {
-    "message": "Website"
-  },
-  "logSummary": {
-    "message": "Wat er is gedaan"
-  },
-  "logOutcome": {
-    "message": "Resultaat"
-  },
   "logPrevious": {
     "message": "Vorige"
   },
@@ -196,9 +193,6 @@
   "logEmpty": {
     "message": "Geen activiteit op deze dag."
   },
-  "logSuccess": {
-    "message": "Geslaagd"
-  },
   "logBefore": {
     "message": "Voor"
   },
@@ -207,6 +201,9 @@
   },
   "logUnavailable": {
     "message": "Het logboek kon niet worden geopend. Controleer in het Browsen-menu of het verbonden is en vernieuw."
+  },
+  "logRecipesUnavailable": {
+    "message": "Recepten en taken konden niet worden geladen. Controleer in het Browsen-menu of het verbonden is en vernieuw."
   },
   "languageTag": {
     "message": "nl"
@@ -294,6 +291,9 @@
   },
   "spacesHeading": {
     "message": "Ruimtes van de agent"
+  },
+  "defaultSpace": {
+    "message": "agent"
   },
   "closeSpace": {
     "message": "Sluiten"
@@ -469,6 +469,9 @@
   "logNoMatch": {
     "message": "Niets gevonden voor deze zoekopdracht."
   },
+  "logNoneOfKind": {
+    "message": "Die dag waren er geen acties van dit type."
+  },
   "logByYou": {
     "message": "Jij stond het toe"
   },
@@ -489,5 +492,102 @@
   },
   "copied": {
     "message": "Gekopieerd."
+  },
+  "profileCleared": {
+    "message": "Naam gewist."
+  },
+  "logSiteBlocked": {
+    "message": "Site geblokkeerd"
+  },
+  "logInterrupted": {
+    "message": "Halverwege onderbroken; controleer op de site of het gelukt is"
+  },
+  "sharedTabsHeading": {
+    "message": "Tabbladen die je deelt"
+  },
+  "unshareTabShort": {
+    "message": "Stoppen met delen"
+  },
+  "unshareAllTabs": {
+    "message": "Alles stoppen"
+  },
+  "logClearFilters": {
+    "message": "Filters wissen"
+  },
+  "permissionAllow24h": {
+    "message": "24 uur toestaan (incl. betalingen)"
+  },
+  "recordingActive": {
+    "message": "Recording recipe on $one$ · $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "recordingStepOne": {
+    "message": "1 step"
+  },
+  "recordingStepsMany": {
+    "message": "$one$ steps",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "recordingStop": {
+    "message": "Stop"
+  },
+  "logTabActivity": {
+    "message": "Activiteit"
+  },
+  "logTabRecipes": {
+    "message": "Recepten & taken"
+  },
+  "logSchedulesHeading": {
+    "message": "Geplande taken"
+  },
+  "logRecipesHeading": {
+    "message": "Opgeslagen recepten"
+  },
+  "logRecipesAllEmpty": {
+    "message": "Je hebt nog geen recepten of geplande taken. Vraag je assistent om een herhalende taak op te nemen."
+  },
+  "logSchedulesEmpty": {
+    "message": "Geen geplande taken."
+  },
+  "logRecipesEmpty": {
+    "message": "Geen opgeslagen recepten."
+  },
+  "logRecipeDelete": {
+    "message": "Verwijderen"
+  },
+  "logScheduleRemove": {
+    "message": "Verwijderen"
+  },
+  "logRecipeConfirmDelete": {
+    "message": "Dit recept en de geplande taken verwijderen?"
+  },
+  "logScheduleConfirmRemove": {
+    "message": "Deze geplande taak verwijderen?"
+  },
+  "logScheduleNext": {
+    "message": "Volgende:"
+  },
+  "logScheduleNoNext": {
+    "message": "Geen volgende uitvoering"
+  },
+  "logScheduleLastOk": {
+    "message": "OK"
+  },
+  "logScheduleLastFail": {
+    "message": "Mislukt"
+  },
+  "logRecipeInvalid": {
+    "message": "Ongeldig bestand"
   }
 }

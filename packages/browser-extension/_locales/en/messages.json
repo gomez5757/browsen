@@ -11,6 +11,9 @@
   "permissionPending": {
     "message": "Pending permissions"
   },
+  "permissionQuotes": {
+    "message": "“”"
+  },
   "permissionSiteNoExpiry": {
     "message": "Never expires"
   },
@@ -40,6 +43,9 @@
   },
   "recipeDone": {
     "message": "Scheduled recipe finished"
+  },
+  "recordNow": {
+    "message": "Recording a task: click here and do it once"
   },
   "recipeFailed": {
     "message": "Scheduled recipe did not finish"
@@ -175,15 +181,6 @@
   "logTime": {
     "message": "Time"
   },
-  "logSite": {
-    "message": "Site"
-  },
-  "logSummary": {
-    "message": "What it did"
-  },
-  "logOutcome": {
-    "message": "Result"
-  },
   "logPrevious": {
     "message": "Previous"
   },
@@ -196,9 +193,6 @@
   "logEmpty": {
     "message": "No activity on this day."
   },
-  "logSuccess": {
-    "message": "Success"
-  },
   "logBefore": {
     "message": "Before"
   },
@@ -207,6 +201,9 @@
   },
   "logUnavailable": {
     "message": "Couldn't open the log. Check in the Browsen menu that it is connected, then refresh."
+  },
+  "logRecipesUnavailable": {
+    "message": "Couldn't load recipes and tasks. Check in the Browsen menu that it is connected, then refresh."
   },
   "languageTag": {
     "message": "en"
@@ -294,6 +291,9 @@
   },
   "spacesHeading": {
     "message": "Agent spaces"
+  },
+  "defaultSpace": {
+    "message": "agent"
   },
   "closeSpace": {
     "message": "Close"
@@ -469,6 +469,9 @@
   "logNoMatch": {
     "message": "Nothing matches this search."
   },
+  "logNoneOfKind": {
+    "message": "There were no actions of this kind that day."
+  },
   "logByYou": {
     "message": "You allowed it"
   },
@@ -489,5 +492,102 @@
   },
   "copied": {
     "message": "Copied."
+  },
+  "profileCleared": {
+    "message": "Name cleared."
+  },
+  "logSiteBlocked": {
+    "message": "Site blocked"
+  },
+  "logInterrupted": {
+    "message": "Interrupted midway; check the site to see if it went through"
+  },
+  "sharedTabsHeading": {
+    "message": "Tabs you are sharing"
+  },
+  "unshareTabShort": {
+    "message": "Stop sharing"
+  },
+  "unshareAllTabs": {
+    "message": "Stop sharing all"
+  },
+  "logClearFilters": {
+    "message": "Clear filters"
+  },
+  "permissionAllow24h": {
+    "message": "Allow 24 h (incl. payments)"
+  },
+  "recordingActive": {
+    "message": "Recording recipe on $one$ · $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "recordingStepOne": {
+    "message": "1 step"
+  },
+  "recordingStepsMany": {
+    "message": "$one$ steps",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "recordingStop": {
+    "message": "Stop"
+  },
+  "logTabActivity": {
+    "message": "Activity"
+  },
+  "logTabRecipes": {
+    "message": "Recipes & tasks"
+  },
+  "logSchedulesHeading": {
+    "message": "Scheduled tasks"
+  },
+  "logRecipesHeading": {
+    "message": "Saved recipes"
+  },
+  "logRecipesAllEmpty": {
+    "message": "You have no saved recipes or scheduled tasks yet. Ask your assistant to record a repetitive task."
+  },
+  "logSchedulesEmpty": {
+    "message": "No scheduled tasks."
+  },
+  "logRecipesEmpty": {
+    "message": "No saved recipes."
+  },
+  "logRecipeDelete": {
+    "message": "Delete"
+  },
+  "logScheduleRemove": {
+    "message": "Remove"
+  },
+  "logRecipeConfirmDelete": {
+    "message": "Delete this recipe and its scheduled tasks?"
+  },
+  "logScheduleConfirmRemove": {
+    "message": "Remove this scheduled task?"
+  },
+  "logScheduleNext": {
+    "message": "Next:"
+  },
+  "logScheduleNoNext": {
+    "message": "No upcoming run"
+  },
+  "logScheduleLastOk": {
+    "message": "OK"
+  },
+  "logScheduleLastFail": {
+    "message": "Failed"
+  },
+  "logRecipeInvalid": {
+    "message": "Invalid file"
   }
 }

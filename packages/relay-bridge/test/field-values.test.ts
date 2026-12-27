@@ -109,3 +109,26 @@ it('keeps SENSITIVE_LABEL over a foreign frame and hints for optional labels too
   expect(formatFields({ nota: { label: 'Nota', type: 'text' as const } }, [1]))
     .toEqual({ values: {}, errors: {}, hint: expect.stringMatching(/browsen_open/) });
 });
+
+// Found by the tester on 2026-12-25: 1.459 euros could be one euro and a half, and "50 cts" came back as a currency.
+it.each(['€1.459', '50 cts', '1,459 €', '1,459 EUR', '1,234', '-1,234', '(1,459 €)', '(-120,00 €)'])('does not guess the amount %s', text => {
+  expect(checkField('amount', text)).toEqual({ error: 'INVALID_FORMAT' });
+});
+it.each([
+  ['$1,459', 1459, 'USD'],
+  ['€1,459', 1459, 'EUR'],
+  ['0,459 €', 0.459, 'EUR'],
+  ['1,459.00 €', 1459, 'EUR'],
+  ['(120,00 €)', -120, 'EUR'],
+  ['($45.50)', -45.5, 'USD'],
+  ['(1.234,56 EUR)', -1234.56, 'EUR'],
+  ['(0,00 €)', 0, 'EUR'],
+  ['(120,00) €', -120, 'EUR'],
+  ['€(120,00)', -120, 'EUR'],
+  ['$(45.50)', -45.5, 'USD'],
+  ['(120,00) EUR', -120, 'EUR'],
+  ['€ -120,00', -120, 'EUR'],
+  ['EUR -120,00', -120, 'EUR'],
+])('still reads the amount %s', (text, amount, currency) => {
+  expect(checkField('amount', text)).toEqual({ value: { amount, currency: currency === 'USD' ? '$' : currency } });
+});

@@ -11,6 +11,9 @@
   "permissionPending": {
     "message": "Izin tertunda"
   },
+  "permissionQuotes": {
+    "message": "«»"
+  },
   "permissionSiteNoExpiry": {
     "message": "Tanpa batas waktu"
   },
@@ -40,6 +43,9 @@
   },
   "recipeDone": {
     "message": "Resep terjadwal selesai"
+  },
+  "recordNow": {
+    "message": "Merekam tugas: klik di sini dan lakukan sekali"
   },
   "recipeFailed": {
     "message": "Resep terjadwal tidak selesai"
@@ -175,15 +181,6 @@
   "logTime": {
     "message": "Waktu"
   },
-  "logSite": {
-    "message": "Situs"
-  },
-  "logSummary": {
-    "message": "Yang dilakukan"
-  },
-  "logOutcome": {
-    "message": "Hasil"
-  },
   "logPrevious": {
     "message": "Sebelumnya"
   },
@@ -196,9 +193,6 @@
   "logEmpty": {
     "message": "Tidak ada aktivitas pada hari itu."
   },
-  "logSuccess": {
-    "message": "Berhasil"
-  },
   "logBefore": {
     "message": "Sebelum"
   },
@@ -207,6 +201,9 @@
   },
   "logUnavailable": {
     "message": "Log tidak dapat dibuka. Periksa koneksi di menu Browsen, lalu muat ulang."
+  },
+  "logRecipesUnavailable": {
+    "message": "Resep dan tugas tidak dapat dimuat. Periksa koneksi di menu Browsen, lalu muat ulang."
   },
   "languageTag": {
     "message": "id"
@@ -294,6 +291,9 @@
   },
   "spacesHeading": {
     "message": "Ruang agen"
+  },
+  "defaultSpace": {
+    "message": "agen"
   },
   "closeSpace": {
     "message": "Tutup"
@@ -469,6 +469,9 @@
   "logNoMatch": {
     "message": "Tidak ada yang cocok dengan pencarian ini."
   },
+  "logNoneOfKind": {
+    "message": "Tidak ada tindakan jenis ini pada hari itu."
+  },
   "logByYou": {
     "message": "Anda mengizinkannya"
   },
@@ -489,5 +492,102 @@
   },
   "copied": {
     "message": "Disalin."
+  },
+  "profileCleared": {
+    "message": "Nama dihapus."
+  },
+  "logSiteBlocked": {
+    "message": "Situs diblokir"
+  },
+  "logInterrupted": {
+    "message": "Terputus di tengah jalan; cek di situs apakah sudah selesai"
+  },
+  "sharedTabsHeading": {
+    "message": "Tab yang Anda bagikan"
+  },
+  "unshareTabShort": {
+    "message": "Berhenti berbagi"
+  },
+  "unshareAllTabs": {
+    "message": "Berhenti berbagi semua"
+  },
+  "logClearFilters": {
+    "message": "Hapus filter"
+  },
+  "permissionAllow24h": {
+    "message": "Izinkan 24 jam (termasuk pembayaran)"
+  },
+  "recordingActive": {
+    "message": "Recording recipe on $one$ · $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "recordingStepOne": {
+    "message": "1 step"
+  },
+  "recordingStepsMany": {
+    "message": "$one$ steps",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "recordingStop": {
+    "message": "Stop"
+  },
+  "logTabActivity": {
+    "message": "Aktivitas"
+  },
+  "logTabRecipes": {
+    "message": "Resep & tugas"
+  },
+  "logSchedulesHeading": {
+    "message": "Tugas terjadwal"
+  },
+  "logRecipesHeading": {
+    "message": "Resep tersimpan"
+  },
+  "logRecipesAllEmpty": {
+    "message": "Belum ada resep atau tugas terjadwal. Minta asisten Anda merekam tugas berulang."
+  },
+  "logSchedulesEmpty": {
+    "message": "Tidak ada tugas terjadwal."
+  },
+  "logRecipesEmpty": {
+    "message": "Tidak ada resep tersimpan."
+  },
+  "logRecipeDelete": {
+    "message": "Hapus"
+  },
+  "logScheduleRemove": {
+    "message": "Singkirkan"
+  },
+  "logRecipeConfirmDelete": {
+    "message": "Hapus resep ini beserta tugas terjadwalnya?"
+  },
+  "logScheduleConfirmRemove": {
+    "message": "Singkirkan tugas terjadwal ini?"
+  },
+  "logScheduleNext": {
+    "message": "Berikutnya:"
+  },
+  "logScheduleNoNext": {
+    "message": "Tidak ada jadwal berikutnya"
+  },
+  "logScheduleLastOk": {
+    "message": "Baik"
+  },
+  "logScheduleLastFail": {
+    "message": "Gagal"
+  },
+  "logRecipeInvalid": {
+    "message": "File tidak valid"
   }
 }

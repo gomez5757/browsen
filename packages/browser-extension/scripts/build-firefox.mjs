@@ -1,4 +1,4 @@
-import { copyFile, cp, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MIN_PROTOCOL_VERSION, PROTOCOL_VERSION } from '@browsen/core-protocol';
@@ -116,7 +116,16 @@ if (await realpath(output) !== resolve(await realpath(root), 'dist/firefox')) {
 await rm(output, { recursive: true, force: true });
 await mkdir(output);
 await copyFile(resolve(root, 'manifest.firefox.json'), resolve(output, 'manifest.json'));
-await cp(resolve(root, '_locales'), resolve(output, '_locales'), { recursive: true });
+const firefoxLocaleKeys = [
+  'firefoxDescription', 'languageTag', 'firefoxIntro', 'firefoxShare',
+  'firefoxDelivered', 'firefoxPermissionDenied', 'firefoxTabUnavailable', 'firefoxDeliveryFailed',
+];
+for (const locale of await readdir(resolve(root, '_locales'))) {
+  const source = JSON.parse(await readFile(resolve(root, '_locales', locale, 'messages.json'), 'utf8'));
+  const picked = Object.fromEntries(firefoxLocaleKeys.filter(key => key in source).map(key => [key, source[key]]));
+  await mkdir(resolve(output, '_locales', locale), { recursive: true });
+  await writeFile(resolve(output, '_locales', locale, 'messages.json'), JSON.stringify(picked));
+}
 for (const notice of ['LICENSE', 'NOTICE-UPSTREAM-MIT.txt']) {
   await copyFile(resolve(root, '../..', notice), resolve(output, notice));
 }

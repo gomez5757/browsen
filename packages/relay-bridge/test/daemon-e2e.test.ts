@@ -446,11 +446,85 @@ it('runs a due recipe in its background space and requests sign-in handover', as
       expect(new ActivityLog(join(options.root, 'registro')).read('2026-12-07')).toContainEqual(expect.objectContaining({
         tool: 'browsen_recipe_run', origin: 'https://site.test', summary: expect.stringMatching(/^Ejecutar receta programada «.+»$/), outcome: 'HANDOVER_REQUIRED',
       }));
+      // A met final check means the task is done, even on a page with a password field.
+      vi.mocked(RecipeStore.prototype.load).mockResolvedValue({
+        id: 'report', url: 'https://site.test/report', params: { query: { type: 'string' } },
+        steps: [{ do: 'wait', text: '{{query}}' }], expect: { text: 'Saved' },
+      });
+      for (const [at, met] of [['09:05', true], ['09:10', false]] as const) {
+        const next = command({ action: 'add', recipeId: 'report', every: 'once', date: '2026-12-07', at, values: { query: 'ready' } });
+        await step('permissions.schedule', { recipeId: 'report' }, { approved: true });
+        await expect(next).resolves.toMatchObject({ ok: true });
+        await vi.advanceTimersByTimeAsync(5 * 60_000);
+        await step('tabs.open', { url: 'https://site.test/report' }, { id: 9 });
+        await step('tab.run', { tabId: 9 }, { ok: true, results: [{ ok: true }] });
+        await step('tab.wait', { tabId: 9 }, { ok: met, results: [{ ok: met, ...(!met && { error: 'WAIT_TIMEOUT' }) }] });
+        if (met) await step('space.close', {}, {});
+        else {
+          await step('tab.snapshot', { tabId: 9 }, { url: 'https://site.test/report', hasLoginForm: true });
+          await step('user.handover', { tabId: 9, reason: 'sign_in' }, { status: 'waiting' });
+        }
+        await expect.poll(async () => (await command({ action: 'list' })).result.schedules.at(-1).last)
+          .toMatchObject(met ? { ok: true } : { ok: false, error: 'HANDOVER_REQUIRED' });
+      }
     } finally {
       await daemon.close();
     }
   } finally {
     vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    await rm(sandbox, { recursive: true, force: true });
+  }
+}, 25_000);
+
+it.each([
+  ['leaves the element to do when its approval was still open', false, false, { status: 'stopped', done: 0, failed: [] }],
+  ['calls the element uncertain when its approval was just given', true, false, { status: 'stopped', done: 1, failed: [{ item: 0, error: 'EFFECT_UNKNOWN' }] }],
+  // The order of a real browser, seen by the tester on 2026-12-25.
+  ['leaves the element to do when the answer comes before the stop', false, true, { status: 'stopped', done: 0, failed: [] }],
+  ['calls an approved element uncertain when the answer comes before the stop', true, true, { status: 'stopped', done: 1, failed: [{ item: 0, error: 'EFFECT_UNKNOWN' }] }],
+] as const)('%s and the user stops the batch', async (_name, approved, answersFirst, expected) => {
+  const sandbox = await mkdtemp(join(tmpdir(), 'browsen-asking-live-'));
+  const options = { root: join(sandbox, 'bridge'), namespace: randomUUID(), helperPath: process.platform === 'win32' ? join(sandbox, 'bridge.exe') : '' };
+  vi.stubEnv('BROWSEN_RECIPES_DIR', join(sandbox, 'recipes'));
+  try {
+    if (process.platform === 'win32') await compileWindowsHelper(options.helperPath);
+    vi.spyOn(RecipeStore.prototype, 'load').mockResolvedValue({
+      id: 'report', url: 'https://site.test/report', params: { name: { type: 'string' } },
+      steps: [{ do: 'fill', find: { role: 'textbox', name: 'Name' }, value: '{{name}}' }, { do: 'click', find: { role: 'button', name: 'Save' } }],
+    });
+    const daemon = await startDaemon(options);
+    try {
+      const cli = await openPeer(options);
+      const command = async (args: object) => {
+        await cli.send({ type: 'cli:tool', requestId: randomUUID(), name: 'browsen_recipe_run', arguments: args, mode: 'interactive' });
+        return receive(cli);
+      };
+      const extension = await openPeer(options, 'extension');
+      const ids = { connectionId: randomUUID(), panicId: '' };
+      await extension.send({ type: 'extension:hello', ...ids });
+      await expect.poll(async () => {
+        await cli.send({ type: 'cli:status', requestId: randomUUID() });
+        return receive(cli);
+      }, { timeout: 10_000 }).toMatchObject({ result: { connectedExtensions: 1 } });
+      const { result: { jobId } } = await command({ recipeId: 'report', items: [{ name: 'Ana' }, { name: 'Luis' }] });
+      const opening = await receive(extension);
+      expect(opening).toMatchObject({ action: 'tabs.open' });
+      await extension.send({ type: 'extension:exec-result', ...ids, requestId: opening.requestId, ok: true, result: { id: 8 } });
+      const { requestId, ...run } = await receive(extension);
+      expect(run).toMatchObject({ action: 'tab.run', args: { __daemon: { item: '1/2' } } });
+      await extension.send({ type: 'extension:pdf', ...ids, requestId, step: 1, on: true });
+      await expect.poll(() => command({ jobId })).toMatchObject({ result: { status: 'running', waitingFor: 'approval' } });
+      if (approved) await extension.send({ type: 'extension:pdf', ...ids, requestId, step: 1, on: false });
+      const stopped = { ...ids, panicId: randomUUID() };
+      const messages = [{ type: 'extension:panic', ...stopped }, { type: 'extension:exec-result', ...stopped, requestId, ok: false, error: 'PANIC_ACTIVE' }];
+      for (const message of answersFirst ? messages.reverse() : messages) await extension.send(message);
+      await extension.send({ type: 'extension:resume', ...ids });
+      await expect.poll(() => command({ jobId })).toMatchObject({ result: expected });
+      expect((await command({ jobId })).result).not.toHaveProperty('waitingFor');
+    } finally { await daemon.close(); }
+  } finally {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
     await rm(sandbox, { recursive: true, force: true });
@@ -1012,6 +1086,17 @@ it.skipIf(process.platform !== 'win32')('signs in with the Windows vault and kee
       await step('tab.act', click, { ok: false, error: 'CROSS_ORIGIN_FORM_ACTION' });
       expect(await receive(cli)).toEqual({ type: 'cli:result', requestId: originChangeId, ok: true, result: {
         status: 'handover_required', reason: 'origin_changed', url,
+      } });
+
+      // Found by the tester on 2026-12-25: "Datos incorrectos" on a page without the form counted as being inside.
+      const refusedId = randomUUID();
+      await cli.send({ ...login, requestId: refusedId, mode: 'interactive', args: tab });
+      await step('tab.snapshot', tab, { ...page, hasLoginForm: true, inputs: [{ selector: '#password', type: 'password' }] });
+      await step('tab.act', fill('#password', password), { ok: true });
+      await step('tab.act', click, { ok: true });
+      await step('tab.snapshot', tab, { ...page, hasLoginForm: false, textSummary: 'Datos incorrectos. Volver' });
+      expect(await receive(cli)).toEqual({ type: 'cli:result', requestId: refusedId, ok: true, result: {
+        status: 'handover_required', reason: 'login_not_completed', url,
       } });
 
       const captchaId = randomUUID();

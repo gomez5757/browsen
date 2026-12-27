@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { recordingName, recordingRole } from '../src/page/recipe.js';
+import { liveRecordingSchema, recordedSteps } from '../../relay-bridge/src/recipes/recorder.js';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -43,6 +44,9 @@ function debuggerMock(pageLabels: string[][] = []) {
   };
 }
 
+/** The extension writes down what happens and the daemon works out the steps. */
+const stepsOf = ({ url, steps }: { url: string; steps: object[] }) => recordedSteps(liveRecordingSchema.shape.steps.parse(JSON.parse(JSON.stringify(steps))), url);
+
 it('holds one authorised tab, captures main-frame navigation and seals the draft from the badge', async () => {
   const { emit, sendCommand, detach } = debuggerMock();
   const { startRecording, stopRecording, discardRecording, recordingActive, recordingNavigation } = await import('../src/mv3/recipe-recording.js');
@@ -64,10 +68,13 @@ it('holds one authorised tab, captures main-frame navigation and seals the draft
   emit('Runtime.bindingCalled', { ...binding, payload: 'stop' });
   expect(recordingActive(3)).toBe(false);
   emit('Runtime.bindingCalled', { ...binding, payload: JSON.stringify(step) });
-  expect(await stopRecording(3)).toEqual({ recipeId: 'draft', url: 'https://a.test/', steps: [
+  const capture = await stopRecording(3);
+  expect(capture).toMatchObject({ recipeId: 'draft', url: 'https://a.test/' });
+  expect(JSON.stringify(capture)).not.toContain('private');
+  expect(stepsOf(capture)).toEqual([
     step, { do: 'wait', load: true },
     secret, { do: 'goto', url: 'https://a.test/next' },
-  ] });
+  ]);
   expect(detach).toHaveBeenCalledExactlyOnceWith({ tabId: 3 });
   await discardRecording(3);
   await expect(stopRecording(3)).rejects.toThrow('RECORDING_NOT_FOUND');
@@ -78,7 +85,7 @@ it('records the address only when the user did not get there by a press', async 
   const { startRecording, stopRecording, recordingNavigation } = await import('../src/mv3/recipe-recording.js');
   await startRecording(3, 'https://a.test/', {}, { attachedTabs: new Set<number>() });
   const binding = sendCommand.mock.calls.find(([, method]) => method === 'Runtime.addBinding')?.[2];
-  const fill = { do: 'fill', find: { role: 'textbox', name: 'City' }, value: 'Vigo' }, click = { do: 'click', find: { role: 'button', name: 'Go' } }, check = { do: 'check', find: { role: 'checkbox', name: 'Offers' }, checked: true };
+  const fill = { do: 'fill', find: { role: 'textbox', name: 'City' }, secret: false }, click = { do: 'click', find: { role: 'button', name: 'Go' } }, check = { do: 'check', find: { role: 'checkbox', name: 'Offers' }, secret: false, checked: true };
   const now = vi.spyOn(Date, 'now').mockReturnValue(100_000);
   emit('Runtime.bindingCalled', { ...binding, payload: JSON.stringify(fill) });
   recordingNavigation(3, 'https://a.test/typed', 'typedfrom_address_bar');
@@ -92,9 +99,29 @@ it('records the address only when the user did not get there by a press', async 
   recordingNavigation(3, 'https://a.test/by-hand', 'typedfrom_address_bar');
   now.mockReturnValue(106_000);
   recordingNavigation(3, 'https://a.test/later');
-  expect((await stopRecording(3)).steps).toEqual([fill, { do: 'goto', url: 'https://a.test/typed' }, check, { do: 'wait', load: true }, click, { do: 'wait', load: true },
+  expect(stepsOf(await stopRecording(3))).toEqual([fill, { do: 'goto', url: 'https://a.test/typed' }, check, { do: 'wait', load: true }, click, { do: 'wait', load: true },
     { do: 'goto', url: 'https://a.test/typed' }, { do: 'goto', url: 'https://a.test/by-hand' }, { do: 'goto', url: 'https://a.test/later' }]);
   now.mockRestore();
+});
+
+// Found by the tester on 2026-12-25: a recorded download was replayed as a click and left the file loose in Downloads.
+it('records a press that downloads a file as a download', async () => {
+  const { emit, sendCommand } = debuggerMock();
+  const { startRecording, stopRecording, discardRecording } = await import('../src/mv3/recipe-recording.js');
+  await startRecording(3, 'https://a.test/', {}, { attachedTabs: new Set<number>() });
+  const binding = sendCommand.mock.calls.find(([, method]) => method === 'Runtime.addBinding')?.[2];
+  const find = { role: 'link', name: 'CSV' }, press = () => emit('Runtime.bindingCalled', { ...binding, payload: JSON.stringify({ do: 'click', find }) });
+  const now = vi.spyOn(Date, 'now').mockReturnValue(100_000);
+  press();
+  emit('Page.downloadWillBegin', { url: 'https://a.test/x.csv' }, 4);
+  press();
+  emit('Page.downloadWillBegin', { url: 'https://a.test/x.csv' });
+  press();
+  now.mockReturnValue(106_000);
+  emit('Page.downloadWillBegin', { url: 'https://a.test/later.csv' });
+  expect(stepsOf(await stopRecording(3))).toEqual([{ do: 'click', find }, { do: 'download', find }, { do: 'click', find }]);
+  now.mockRestore();
+  await discardRecording(3);
 });
 
 it('captures the initial and final heading and title', async () => {
@@ -113,7 +140,7 @@ it('never keeps what was typed, and leaves out a heading that repeats it', async
   const binding = sendCommand.mock.calls.find(([, method]) => method === 'Runtime.addBinding')?.[2];
   const step = { do: 'fill', find: { role: 'textbox', name: 'Busca' }, secret: false };
   emit('Runtime.bindingCalled', { ...binding, payload: JSON.stringify({ ...step, typed: 'Mesa Álta' }) });
-  expect((await stopRecording(3)).steps).toEqual([step]);
+  expect(stepsOf(await stopRecording(3))).toEqual([step]);
   expect(sendCommand.mock.calls.filter(([, , args]) => args?.expression?.includes('.title')).at(-1)?.[2]?.expression).toContain('Mesa Álta');
   await discardRecording(3);
   const { pageHeading } = await import('../src/page/text.js');
@@ -154,6 +181,6 @@ it('records going back as a step, so the search is done again with the new value
   // A view of the same document.
   const view = press('View'); recordingNavigation(3, 'https://a.test/r?q=one#view', 'link', true);
   recordingNavigation(3, 'https://a.test/r?q=one', 'linkforward_back', true);
-  expect((await stopRecording(3)).steps).toEqual([search, load, first, load, { do: 'back' }, second, load, back, load, view, { do: 'wait', idle: true }, { do: 'back' }]);
-  await discardRecording(3);
+  expect(stepsOf(await stopRecording(3))).toEqual([search, load, first, load, { do: 'back' }, second, load, back, load, view, { do: 'wait', idle: true }, { do: 'back' }]);
+  await expect(stopRecording(3)).rejects.toThrow('RECORDING_NOT_FOUND');
 });

@@ -11,6 +11,9 @@
   "permissionPending": {
     "message": "Oczekujące uprawnienia"
   },
+  "permissionQuotes": {
+    "message": "«»"
+  },
   "permissionSiteNoExpiry": {
     "message": "Bezterminowo"
   },
@@ -40,6 +43,9 @@
   },
   "recipeDone": {
     "message": "Zaplanowany przepis zakończony"
+  },
+  "recordNow": {
+    "message": "Nagrywanie zadania: kliknij tutaj i wykonaj je raz"
   },
   "recipeFailed": {
     "message": "Zaplanowany przepis niezakończony"
@@ -175,15 +181,6 @@
   "logTime": {
     "message": "Godzina"
   },
-  "logSite": {
-    "message": "Witryna"
-  },
-  "logSummary": {
-    "message": "Co zrobił"
-  },
-  "logOutcome": {
-    "message": "Wynik"
-  },
   "logPrevious": {
     "message": "Poprzednia"
   },
@@ -196,9 +193,6 @@
   "logEmpty": {
     "message": "Tego dnia brak aktywności."
   },
-  "logSuccess": {
-    "message": "Sukces"
-  },
   "logBefore": {
     "message": "Przed"
   },
@@ -207,6 +201,9 @@
   },
   "logUnavailable": {
     "message": "Nie udało się otworzyć dziennika. Sprawdź połączenie w menu Browsen i odśwież."
+  },
+  "logRecipesUnavailable": {
+    "message": "Nie udało się wczytać przepisów i zadań. Sprawdź połączenie w menu Browsen i odśwież."
   },
   "languageTag": {
     "message": "pl"
@@ -294,6 +291,9 @@
   },
   "spacesHeading": {
     "message": "Przestrzenie agenta"
+  },
+  "defaultSpace": {
+    "message": "agent"
   },
   "closeSpace": {
     "message": "Zamknij"
@@ -469,6 +469,9 @@
   "logNoMatch": {
     "message": "Nic nie pasuje do wyszukiwania."
   },
+  "logNoneOfKind": {
+    "message": "Tego dnia nie było działań tego rodzaju."
+  },
   "logByYou": {
     "message": "Twoja zgoda"
   },
@@ -489,5 +492,102 @@
   },
   "copied": {
     "message": "Skopiowano."
+  },
+  "profileCleared": {
+    "message": "Nazwa usunięta."
+  },
+  "logSiteBlocked": {
+    "message": "Witryna zablokowana"
+  },
+  "logInterrupted": {
+    "message": "Przerwano w połowie; sprawdź na stronie, czy się udało"
+  },
+  "sharedTabsHeading": {
+    "message": "Udostępniane karty"
+  },
+  "unshareTabShort": {
+    "message": "Przestań udostępniać"
+  },
+  "unshareAllTabs": {
+    "message": "Przestań udostępniać wszystkie"
+  },
+  "logClearFilters": {
+    "message": "Wyczyść filtry"
+  },
+  "permissionAllow24h": {
+    "message": "Zezwól na 24 godz. (w tym płatności)"
+  },
+  "recordingActive": {
+    "message": "Recording recipe on $one$ · $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "recordingStepOne": {
+    "message": "1 step"
+  },
+  "recordingStepsMany": {
+    "message": "$one$ steps",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "recordingStop": {
+    "message": "Stop"
+  },
+  "logTabActivity": {
+    "message": "Aktywność"
+  },
+  "logTabRecipes": {
+    "message": "Przepisy i zadania"
+  },
+  "logSchedulesHeading": {
+    "message": "Zaplanowane zadania"
+  },
+  "logRecipesHeading": {
+    "message": "Zapisane przepisy"
+  },
+  "logRecipesAllEmpty": {
+    "message": "Nie masz jeszcze przepisów ani zaplanowanych zadań. Poproś asystenta o nagranie powtarzalnego zadania."
+  },
+  "logSchedulesEmpty": {
+    "message": "Brak zaplanowanych zadań."
+  },
+  "logRecipesEmpty": {
+    "message": "Brak zapisanych przepisów."
+  },
+  "logRecipeDelete": {
+    "message": "Usuń"
+  },
+  "logScheduleRemove": {
+    "message": "Usuń"
+  },
+  "logRecipeConfirmDelete": {
+    "message": "Usunąć ten przepis i jego zaplanowane zadania?"
+  },
+  "logScheduleConfirmRemove": {
+    "message": "Usunąć to zaplanowane zadanie?"
+  },
+  "logScheduleNext": {
+    "message": "Następne:"
+  },
+  "logScheduleNoNext": {
+    "message": "Brak kolejnego uruchomienia"
+  },
+  "logScheduleLastOk": {
+    "message": "OK"
+  },
+  "logScheduleLastFail": {
+    "message": "Błąd"
+  },
+  "logRecipeInvalid": {
+    "message": "Nieprawidłowy plik"
   }
 }

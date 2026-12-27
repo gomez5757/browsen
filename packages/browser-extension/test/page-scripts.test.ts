@@ -47,4 +47,8 @@ it('reads what a field holds, but not a password or a card', async () => {
   expect(read({ value: '4111', autocomplete: 'cc-number' })).toBe('[REDACTED]');
   expect(read({ tagName: 'SELECT', selectedOptions: [{ text: 'España' }] })).toBe('España');
   expect(read({ tagName: 'P', innerText: 'Hola' })).toBe('Hola');
+  const typed = (values: object) => readText.call(field(values) as never, ' Ana\n García ');
+  expect(typed({ name: 'nombre' })).toBe('Ana García');
+  expect(typed({ tagName: 'DIV', type: undefined })).toBe('Ana García');
+  for (const values of [{ type: 'password' }, { autocomplete: 'cc-number' }, { labels: [{ textContent: 'Clave de acceso' }] }]) expect(typed(values)).toBe('');
 });

@@ -27,17 +27,42 @@ it('lists, normalizes, adds and removes local rules using atomic file replacemen
     await main(['remove', 'example.es'], root);
     expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({ allow: [], block: [] });
     const contents = await readFile(path, 'utf8');
-    await expect(main(['block', 'https://example.es/a'], root)).rejects.toThrow('Patrón inválido');
+    await expect(main(['block', 'https://exa mple.es/a'], root)).rejects.toThrow('Patrón inválido');
+    await expect(main(['block', 'banco'], root)).rejects.toThrow('banco.es');
     expect(await readFile(path, 'utf8')).toBe(contents);
     expect(await readdir(root)).toEqual(['sites.json']);
     await mkdir(path + '.lock');
-    await expect(main(['allow', 'other.es'], root)).rejects.toThrow('otra edición');
+    await expect(main(['allow', 'other.es'], root)).rejects.toThrow('otro cambio de reglas');
     expect(await readFile(path, 'utf8')).toBe(contents);
     await rm(path + '.lock', { recursive: true });
     await writeFile(path, '{invalid');
     await expect(main(['block', 'example.es'], root)).rejects.toThrow('sites.json no es válido');
     expect(await readFile(path, 'utf8')).toBe('{invalid');
     expect(await readdir(root)).toEqual(['sites.json']);
+  } finally {
+    log.mockRestore();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('says that an allowed site is still blocked and how to open it, and takes a pasted address', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'browsen-sites-'));
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const said = () => log.mock.calls.splice(0).map(([line]) => String(line)).join('\n');
+  try {
+    await main(['block', 'https://otro.es/cuenta?x=1'], root);
+    expect(said()).toBe('Bloqueo guardado: https://otro.es');
+    await main(['block', '*.banco.es'], root);
+    said();
+    for (const [site, rule] of [['https://otro.es/', 'https://otro.es'], ['otro.es', 'https://otro.es'], ['app.banco.es', '*.banco.es'], ['*.banco.es', '*.banco.es']] as const) {
+      await main(['allow', site], root);
+      expect(said()).toMatch(new RegExp(`^Permiso guardado: .*\nPero sigue bloqueado.*browsen sites remove ${rule.replace('*', '\\*')}$`));
+    }
+    await main(['allow', 'libre.es'], root);
+    expect(said()).toBe('Permiso guardado: libre.es');
+    expect(JSON.parse(await readFile(join(root, 'sites.json'), 'utf8')).block).toEqual(['https://otro.es', '*.banco.es']);
+    await main(['remove', 'https://otro.es/cuenta'], root);
+    expect(said()).toBe('Regla retirada: https://otro.es');
   } finally {
     log.mockRestore();
     await rm(root, { recursive: true, force: true });
@@ -106,8 +131,9 @@ it('supports batch URL checking and atomic clear in text and JSON modes', async 
     await main(['clear'], root);
     expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({ allow: [], block: [] });
     await mkdir(path + '.lock');
-    await expect(main(['clear'], root)).rejects.toThrow('otra edición');
+    await expect(main(['clear'], root)).rejects.toThrow('otro cambio de reglas');
     await rm(path + '.lock', { recursive: true });
+    await expect(main([], root)).rejects.toThrow(/Uso: browsen sites <comando>\n  list \[--json\]/);
   } finally {
     log.mockRestore();
     await rm(root, { recursive: true, force: true });

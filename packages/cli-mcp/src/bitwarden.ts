@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { bitwardenCommand, bitwardenEnv } from '@browsen/relay-bridge';
+import { bitwardenCommand, bitwardenEnv } from '@browsen/relay-bridge/bitwarden';
 import { requestBridge } from './bridge.js';
 
 /** Runs bw without a shell. Interactive runs share the user's terminal for the master password prompt. */

@@ -15,4 +15,5 @@ export * from './pii/patterns.js';
 export * from './recipes/recorder.js';
 export * from './recipes/webhooks.js';
 export { clearSitePolicy, daemonDataRoot, editSitePolicy, readSitePolicy } from './site-policy.js';
+export { scheduleDamage } from './recipes/schedules.js';
 export { ActivityLog, localLogDay, shownOutcome } from './activity-log.js';

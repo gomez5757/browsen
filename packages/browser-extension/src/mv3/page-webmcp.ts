@@ -1,4 +1,4 @@
-import { debuggerLost, E_DEADLINE, E_HAND, E_ORIGIN, evaluate, fail, frameTree, interruptible, isBool, isErr, isFin, isHandedOver, isNum, isRecord, isStr, jParse, jStr, max, min, nop, now, pageCall, quiet, sleep, type LiveExecContext, type TabSession } from './cdp-session.js';
+import { debuggerLost, E_DEADLINE, E_DOC, E_HAND, E_ORIGIN, evaluate, fail, frameTree, interruptible, isBool, isErr, isFin, isHandedOver, isNum, isRecord, isStr, jParse, jStr, max, min, nop, now, pageCall, quiet, S_NAV, S_WR, sleep, type LiveExecContext, type TabSession } from './cdp-session.js';
 import { pageScript } from './page-scripts.js';
 import { approveAction, classifyAction, readLevel, requireWrite } from './permissions.js';
 import { redactJson } from './page-network.js';
@@ -6,10 +6,10 @@ import { REDACTED, redactSensitiveText } from './redact-sensitive.js';
 import type { WebmcpCallResult, WebmcpListResult } from '../page/webmcp.js';
 
 type Scope = { expectedOrigin?: string };
-const W = 'WEBMCP_', E_FAIL = W + 'FAILED', E_DOC = 'DOCUMENT_CHANGED';
+const W = 'WEBMCP_', E_FAIL = W + 'FAILED';
 
 async function discover(s: TabSession, expectedOrigin?: string, name?: string) {
-  const expr = pageCall(`async (e,n)=>e!==null&&location.origin!==e?null:{url:location.href,timeOrigin:performance.timeOrigin,list:await(${await pageScript('webmcp')})(undefined,undefined,undefined,undefined,n)}`, expectedOrigin ?? null, name ?? null);
+  const expr = pageCall(await pageScript('webmcp'), null, expectedOrigin ?? null, 0, 0, name ?? null);
   const read = async () => {
     s.check();
     const res = await evaluate(s.root, expr).catch(e => { if (debuggerLost(e)) throw e; fail(E_FAIL); }) as { url: string; timeOrigin: number; list: WebmcpListResult } | null;
@@ -49,7 +49,7 @@ export async function callWebmcpTool(
   const level = await readLevel();
   requireWrite(level);
   if (isHandedOver(s.tabId)) fail(E_HAND);
-  await auth?.(s.tabId, 'write', { origin });
+  await auth?.(s.tabId, S_WR, { origin });
   s.check();
   await approveAction(level, 'webmcp', {
     url: frame.url, delicate: true, label: name, ...(kind && { kind, force: true }),
@@ -61,7 +61,7 @@ export async function callWebmcpTool(
   s.check();
   if (isHandedOver(s.tabId)) fail(E_HAND);
   const timeoutMs = min(30_000, s.left()), deadline = now() + timeoutMs;
-  const expr = pageCall(`(n,j,t,g)=>(${script})(n,JSON.parse(j),t,g)`, name, json, timeoutMs,
+  const expr = pageCall(script, name, json, timeoutMs,
     { url, timeOrigin, fingerprint: tool.fingerprint });
   const trust = { untrusted: true as const, ...(ann.untrustedContentHint !== undefined && { untrustedContentHint: ann.untrustedContentHint }) };
   let res: WebmcpCallResult;
@@ -71,13 +71,13 @@ export async function callWebmcpTool(
     s.check();
     if (isErr(e, E_DEADLINE)) fail(W + 'TIMEOUT');
     if (e instanceof Error && /execution context was destroyed|cannot find context/i.test(e.message) && (await quiet(frameTree(s.root)))?.frame.loaderId !== cur.loaderId) {
-      return { status: 'navigated' as const, ...trust };
+      return { status: S_NAV, ...trust };
     }
     fail(E_FAIL);
   }
   if (!res) fail(E_FAIL);
   if (res.status === 'error') fail(/^(?:WEBMCP_(?:TIMEOUT|UNAVAILABLE|TOOL_(?:NOT_FOUND|CHANGED))|DOCUMENT_CHANGED)$/.test(res.error) ? res.error : E_FAIL);
-  if (res.status === 'navigated') return { status: res.status, ...trust };
+  if (res.status === S_NAV) return { status: res.status, ...trust };
   const clean = cleanOutput(res.output);
   return { status: res.status, output: clean.slice(0, 20_000), truncated: clean.length > 20_000, ...trust };
 }

@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFile, cp, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,7 +37,16 @@ try {
   await bundle.write({ dir: output, format: 'esm', comments: false, minify: { compress: true, mangle: { toplevel: true } } });
   await mkdir(resolve(output, 'popup'), { recursive: true });
   await copyFile(resolve(root, 'src/mv3/handover-card.css'), resolve(output, 'mv3/handover-card.css'));
-  await cp(resolve(root, '_locales'), resolve(output, '_locales'), { recursive: true });
+  const firefoxOnlyKeys = new Set([
+    'firefoxDescription', 'firefoxIntro', 'firefoxShare', 'firefoxPermissionDenied',
+    'firefoxDelivered', 'firefoxDeliveryFailed', 'firefoxTabUnavailable',
+  ]);
+  for (const locale of await readdir(resolve(root, '_locales'))) {
+    const data = JSON.parse(await readFile(resolve(root, '_locales', locale, 'messages.json'), 'utf8'));
+    for (const key of firefoxOnlyKeys) delete data[key];
+    await mkdir(resolve(output, '_locales', locale), { recursive: true });
+    await writeFile(resolve(output, '_locales', locale, 'messages.json'), JSON.stringify(data));
+  }
   for (const asset of ['popup.html', 'popup.css']) {
     await copyFile(resolve(root, 'src/popup', asset), resolve(output, 'popup', asset));
   }

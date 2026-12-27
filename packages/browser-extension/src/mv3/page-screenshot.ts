@@ -1,5 +1,5 @@
 import { withoutGlow } from './activity-glow.js';
-import { all, b64Decode, b64Len, callPage, clampNumber, DOM_BOX, DOM_SCR, domObject, evaluate, fail, floor, frameTree, interruptible, isFin, isNum, isStr, isolatedWorld, jStr, layoutMetrics, max, min, pageCall, pageFunction, PG_SHOT, quiet, releaseGroup, round, send, sendNode, sendQ, trackLoading, urlOrigin, uuid, type TabSession } from './cdp-session.js';
+import { all, b64Decode, b64Len, callPage, clampNumber, DOM_BOX, DOM_DOC, DOM_SCR, domObject, E_DOC, evaluate, fail, floor, frameTree, interruptible, isFin, isNum, isStr, isolatedWorld, jStr, layoutMetrics, max, min, pageCall, pageFunction, PG_SHOT, PG_STOP_CAST, quiet, releaseGroup, round, send, sendNode, sendQ, trackLoading, urlOrigin, uuid, type TabSession } from './cdp-session.js';
 import { pageScript } from './page-scripts.js';
 import { findElement, listTabRefs, lookupRef, readPageTree, type FindQuery } from './page-tree.js';
 import { opaqueVisual, secretNameSource, screenshotValueSource } from './redact-sensitive.js';
@@ -16,16 +16,16 @@ export interface ScreenshotResult {
   annotatedCount?: number; clipped?: true; downgraded?: true; trimmed?: true;
   scale?: number; offset?: { x: number; y: number };
 }
-export type Decorations = { attribute: string; mask: boolean; refs: string[]; closedCount?: number; maxWidth?: number };
+export type Decorations = { attribute: string; mask: boolean; refs: string[]; closedCount?: number; maxWidth?: number; inView?: boolean };
 export type DecoratedPage = { count: number; annotatedCount: number; url: string; vw?: number; vh?: number; sx?: number; sy?: number; dpr?: number };
 type Clip = { x: number; y: number; width: number; height: number; scale: number };
 type Layout = { cssContentSize: { x: number; y: number; width: number; height: number }; cssVisualViewport: { pageX: number; pageY: number } };
 type Rect = { x: number; y: number; width: number; height: number };
 
 const MAX_BASE64 = 700_000, MAX_FULLPAGE_AREA = 16_000_000, TRIM_TOL = 24, TRIM_PAD = 8, TRIM_MAX = 0.8;
-const toB64 = (Uint8Array.prototype as unknown as { toBase64?: () => string }).toBase64;
 function bytesToB64(b: Uint8Array): string {
-  if (toB64) return toB64.call(b);
+  const fn = (b as unknown as { toBase64?: () => string }).toBase64;
+  if (fn) return fn.call(b);
   let bin = '';
   for (let i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode(...b.subarray(i, i + 0x8000));
   return btoa(bin);
@@ -40,27 +40,21 @@ export function contentBounds(rgba: ArrayLike<number>, width: number, height: nu
     : new Int32Array(new Uint8Array(rgba).buffer, 0, total);
   const bg = a[0]!, maxArea = TRIM_MAX * total;
   const hit = (p: number) => (((p & 255) - r0) >>> 0) > span || ((((p >>> 8) & 255) - g0) >>> 0) > span || ((((p >>> 16) & 255) - b0) >>> 0) > span;
-  const fwd = (i: number, end: number) => {
-    while (i + 3 < end && ((a[i]! ^ bg) | (a[i + 1]! ^ bg) | (a[i + 2]! ^ bg) | (a[i + 3]! ^ bg)) === 0) i += 4;
-    while (i < end) { const p = a[i]!; if (p !== bg && hit(p)) return i; i++; }
+  const scan = (i: number, end: number, d: number) => {
+    for (; d > 0 ? i < end : i >= end; i += d) if (a[i]! !== bg && hit(a[i]!)) return i;
     return -1;
   };
-  const bwd = (i: number, lo: number) => {
-    while (i - 3 >= lo && ((a[i]! ^ bg) | (a[i - 1]! ^ bg) | (a[i - 2]! ^ bg) | (a[i - 3]! ^ bg)) === 0) i -= 4;
-    while (i >= lo) { const p = a[i]!; if (p !== bg && hit(p)) return i; i--; }
-    return -1;
-  };
-  const fi = fwd(0, total);
+  const fi = scan(0, total, 1);
   if (fi < 0) return;
   let top = (fi / width) | 0, left = fi - top * width, right = left;
-  const bj = bwd(total - 1, top * width);
+  const bj = scan(total - 1, top * width, -1);
   const bottom = (bj / width) | 0, bx = bj - bottom * width;
   if (bx < left) left = bx;
   if (bx > right) right = bx;
   const boxH = min(height, bottom + 1 + TRIM_PAD) - max(0, top - TRIM_PAD);
   if (left > TRIM_PAD) {
     for (let y = top; y <= bottom; y++) {
-      const row = y * width, k = fwd(row, row + left);
+      const row = y * width, k = scan(row, row + left, 1);
       if (k >= 0 && (left = k - row) <= TRIM_PAD) break;
     }
   }
@@ -68,7 +62,7 @@ export function contentBounds(rgba: ArrayLike<number>, width: number, height: nu
   if (right < rightStop) {
     const padLeft = max(0, left - TRIM_PAD);
     for (let y = top; y <= bottom; y++) {
-      const row = y * width, k = bwd(row + width - 1, row + right + 1);
+      const row = y * width, k = scan(row + width - 1, row + right + 1, -1);
       if (k >= 0) {
         right = k - row;
         if (right >= rightStop || (min(width, right + 1 + TRIM_PAD) - padLeft) * boxH > maxArea) break;
@@ -125,7 +119,7 @@ export async function whilePainting<T>(root: TabSession['root'], work: () => Pro
   const rel = await quiet(acquireScreencast(root, { id: 'painter' + ++painters as 'painter', maxWidth: 32, maxHeight: 32, quality: 10, autoAck: true }));
   try { return await work(); } finally {
     if (rel) await rel();
-    else if (root.tabId === undefined || !hasViewerScreencast(root.tabId)) await sendQ(root, 'Page.stopScreencast');
+    else if (root.tabId === undefined || !hasViewerScreencast(root.tabId)) await sendQ(root, PG_STOP_CAST);
   }
 }
 
@@ -155,7 +149,7 @@ export async function captureTabScreenshot(session: TabSession, options: Screens
   session.check();
   const { root, tabId, signal } = session;
   const frameId = await interruptible(signal, () => trackLoading(session)), navs = session.navs;
-  const changed = (): never => fail('DOCUMENT_CHANGED'), maskFail = (): never => fail('SCREENSHOT_MASK_FAILED');
+  const changed = (): never => fail(E_DOC), maskFail = (): never => fail('SCREENSHOT_MASK_FAILED');
   const checkDoc = () => { session.check(); if (session.navs !== navs) changed(); };
   const run = async <T>(work: () => Promise<T>) => { checkDoc(); const r = await interruptible(signal, work); checkDoc(); return r; };
 
@@ -197,12 +191,12 @@ export async function captureTabScreenshot(session: TabSession, options: Screens
       world = await run(() => isolatedWorld(root, frameId));
       if (!world) maskFail();
       const cands = nodeRefs.filter(r => !r.fk && (!r.frameId || r.frameId === frameId)).slice(0, 60);
-      const hosts = mask ? maskHosts((await run(() => send<{ root?: DocumentNode }>(root, 'DOM.getDocument', { depth: -1, pierce: true }).catch(maskFail)))?.root) : [];
+      const hosts = mask ? maskHosts((await run(() => send<{ root?: DocumentNode }>(root, DOM_DOC, { depth: -1, pierce: true }).catch(maskFail)))?.root) : [];
       if (cands.length || hosts.length) objectGroup = attribute;
       const resObj = (id: number) => quiet(domObject(root, id, world!, objectGroup));
       const nodes = (await run(() => all(cands.map(async ({ ref, backendNodeId }) => { const objectId = await resObj(backendNodeId); return objectId ? { ref, objectId } : undefined; })))).filter(n => !!n);
       const closed = await run(() => all(hosts.map(async id => ({ objectId: await resObj(id) || maskFail() }))));
-      const config: Decorations = { attribute, mask, refs: nodes.map(n => n.ref), ...(closed.length && { closedCount: closed.length }), ...(!clip && !region && maxWidth > 0 && { maxWidth }) };
+      const config: Decorations = { attribute, mask, refs: nodes.map(n => n.ref), ...(closed.length && { closedCount: closed.length }), ...(!clip && { inView: true, ...(!region && maxWidth > 0 && { maxWidth }) }) };
       const decorate = pageFunction(await pageScript(1), '1', secretNameSource(), screenshotValueSource(await pageScript('screenshotMatcher')));
       const { result } = await run(() => callPage<DecoratedPage>(root, { executionContextId: world! }, decorate, [{ value: config }, ...nodes.map(({ objectId }) => ({ objectId })), ...closed]));
       const dec = result?.value;

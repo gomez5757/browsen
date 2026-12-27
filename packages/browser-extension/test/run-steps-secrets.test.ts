@@ -39,7 +39,7 @@ function page(level: string, copied = KEY) {
         if (fn.includes('clipboard')) return { result: { value: copied } };
         if (fn.includes('setter')) return { result: { value: args[0]?.value } };
         if (fn.includes('this.readOnly')) return { result: { value: { kind: 'input', focused: true } } };
-        if (fn.includes('selectedOptions')) return { result: { value: 'page text' } };
+        if (fn.includes('selectedOptions')) return { result: { value: args[0]?.value ?? 'page text' } };
         if (fn.includes('TEXTAREA')) return { result: { value: 'own-value-from-input' } };
         if (fn.includes('input?.form')) return { result: { value: false } };
         return { result: { value: { x: 10, y: 20, top: true } } };
@@ -50,7 +50,7 @@ function page(level: string, copied = KEY) {
   vi.stubGlobal('chrome', {
     debugger: { sendCommand },
     storage: { local: { get: async () => ({ permissionLevel: level }) } },
-    i18n: { getMessage: (key: string, values?: string[]) => [key, ...(values ?? [])].join('|') },
+    i18n: { getMessage: (key: string, values?: string[]) => key === 'permissionQuotes' ? '«»' : [key, ...(values ?? [])].join('|') },
   });
   const methods = () => sendCommand.mock.calls.map(([, method, params]) =>
     method === 'Runtime.callFunctionOn' && String((params as Params).functionDeclaration).includes('clipboard') ? 'capture' : method);
@@ -110,6 +110,14 @@ it('reads the own value of a marked read step and names the site for fromEnv and
     'permissionRequest|permissionAction_fill| «STRIPE_KEY -> app.test»|app.test',
     'permissionRequest|permissionAction_fill| «Copiar»|app.test',
   ]);
+});
+
+it('shows what goes into a field before asking, but not a value that looks like a key', async () => {
+  const { session } = page('ask_all');
+  await runSteps(session, { snapshot: false, steps: [{ do: 'fill', ref: 'e3', value: 'Ana García' }, { do: 'fill', ref: 'e3', value: KEY }] });
+  const [first, second] = vi.mocked(handover).mock.calls.map(([args]) => args.message);
+  expect(first).toBe('permissionRequest|permissionAction_fill| «Copiar: Ana García»|app.test');
+  expect(second).not.toContain(KEY);
 });
 
 it('takes clipboard writes and copy commands without touching the real clipboard, then restores both', async () => {

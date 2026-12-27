@@ -57,6 +57,7 @@ export function watchOpenedTabs(): void {
     if (runs.has(tab.openerTabId!)) adopt(tab, tab.openerTabId!);
     else if (runs.size && tab.id !== undefined) fresh.set(tab.id, tab);
   });
+  chrome.tabs.onRemoved?.addListener(id => { delete kids[id]; delete pressedAt[id]; delete clickedAt[id]; });
 }
 
 function adopt(tab: chrome.tabs.Tab, src: number) {

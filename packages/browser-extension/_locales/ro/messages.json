@@ -11,6 +11,9 @@
   "permissionPending": {
     "message": "Permisiuni în așteptare"
   },
+  "permissionQuotes": {
+    "message": "«»"
+  },
   "permissionSiteNoExpiry": {
     "message": "Fără expirare"
   },
@@ -40,6 +43,9 @@
   },
   "recipeDone": {
     "message": "Rețeta programată s-a încheiat"
+  },
+  "recordNow": {
+    "message": "Se înregistrează o sarcină: apasă aici și fă-o o dată"
   },
   "recipeFailed": {
     "message": "Rețeta programată nu s-a încheiat"
@@ -175,15 +181,6 @@
   "logTime": {
     "message": "Ora"
   },
-  "logSite": {
-    "message": "Site"
-  },
-  "logSummary": {
-    "message": "Ce a făcut"
-  },
-  "logOutcome": {
-    "message": "Rezultat"
-  },
   "logPrevious": {
     "message": "Anterior"
   },
@@ -196,9 +193,6 @@
   "logEmpty": {
     "message": "Nicio activitate în această zi."
   },
-  "logSuccess": {
-    "message": "Succes"
-  },
   "logBefore": {
     "message": "Înainte"
   },
@@ -207,6 +201,9 @@
   },
   "logUnavailable": {
     "message": "Jurnalul nu s-a putut deschide. Verifică în meniul Browsen dacă este conectat și actualizează."
+  },
+  "logRecipesUnavailable": {
+    "message": "Rețetele și sarcinile nu s-au putut încărca. Verifică în meniul Browsen dacă este conectat și actualizează."
   },
   "languageTag": {
     "message": "ro"
@@ -294,6 +291,9 @@
   },
   "spacesHeading": {
     "message": "Spațiile agentului"
+  },
+  "defaultSpace": {
+    "message": "agent"
   },
   "closeSpace": {
     "message": "Închide"
@@ -469,6 +469,9 @@
   "logNoMatch": {
     "message": "Nimic nu corespunde căutării."
   },
+  "logNoneOfKind": {
+    "message": "În acea zi nu au existat acțiuni de acest tip."
+  },
   "logByYou": {
     "message": "Ai permis tu"
   },
@@ -489,5 +492,102 @@
   },
   "copied": {
     "message": "Copiat."
+  },
+  "profileCleared": {
+    "message": "Nume șters."
+  },
+  "logSiteBlocked": {
+    "message": "Site blocat"
+  },
+  "logInterrupted": {
+    "message": "Întrerupt la jumătate; verifică pe site dacă s-a realizat"
+  },
+  "sharedTabsHeading": {
+    "message": "File pe care le partajezi"
+  },
+  "unshareTabShort": {
+    "message": "Oprește partajarea"
+  },
+  "unshareAllTabs": {
+    "message": "Oprește tot"
+  },
+  "logClearFilters": {
+    "message": "Șterge filtrele"
+  },
+  "permissionAllow24h": {
+    "message": "Permite 24 h (incl. plăți)"
+  },
+  "recordingActive": {
+    "message": "Recording recipe on $one$ · $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "recordingStepOne": {
+    "message": "1 step"
+  },
+  "recordingStepsMany": {
+    "message": "$one$ steps",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "recordingStop": {
+    "message": "Stop"
+  },
+  "logTabActivity": {
+    "message": "Activitate"
+  },
+  "logTabRecipes": {
+    "message": "Rețete și sarcini"
+  },
+  "logSchedulesHeading": {
+    "message": "Sarcini programate"
+  },
+  "logRecipesHeading": {
+    "message": "Rețete salvate"
+  },
+  "logRecipesAllEmpty": {
+    "message": "Nu ai încă rețete sau sarcini programate. Cere-i asistentului să înregistreze o sarcină repetitivă."
+  },
+  "logSchedulesEmpty": {
+    "message": "Nu există sarcini programate."
+  },
+  "logRecipesEmpty": {
+    "message": "Nu există rețete salvate."
+  },
+  "logRecipeDelete": {
+    "message": "Șterge"
+  },
+  "logScheduleRemove": {
+    "message": "Elimină"
+  },
+  "logRecipeConfirmDelete": {
+    "message": "Ștergi această rețetă și sarcinile ei programate?"
+  },
+  "logScheduleConfirmRemove": {
+    "message": "Elimini această sarcină programată?"
+  },
+  "logScheduleNext": {
+    "message": "Următoarea:"
+  },
+  "logScheduleNoNext": {
+    "message": "Fără rulare următoare"
+  },
+  "logScheduleLastOk": {
+    "message": "OK"
+  },
+  "logScheduleLastFail": {
+    "message": "Eșuat"
+  },
+  "logRecipeInvalid": {
+    "message": "Fișier nevalid"
   }
 }

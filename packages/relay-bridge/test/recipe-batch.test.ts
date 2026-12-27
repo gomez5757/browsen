@@ -169,7 +169,7 @@ it('previews a selected collection without running it, then executes the frozen 
     sample: { columns: ['_row', 'date', 'text'], rows: [
       [1, '2026-12-01', expect.stringContaining('Post 1')],
       [3, '2026-12-03', expect.stringContaining('Post 3')],
-    ] }, approvals: { level: 'ask_sensitive', prompts: 1 }, etaMin: 0,
+    ] }, approvals: { level: 'ask_sensitive', prompts: 1 }, etaMin: 1,
   });
   expect(call.mock.calls.map(([action]) => action)).toEqual(['permissions.get']);
   ctx.tables.append(snapshotId, [{ key: '1800000000000000004', values: { text: 'Added after preview' } }]);
@@ -189,6 +189,25 @@ it('previews a selected collection without running it, then executes the frozen 
   expect(await invoke(call, { planId: preview.planId })).toMatchObject({ result: { ok: false, error: 'PLAN_UNKNOWN' } });
   const visible = JSON.stringify([preview, started]);
   for (const raw of [...keys, 'mock-batch-secret']) expect(visible).not.toContain(raw);
+});
+
+// Found by the tester on 2026-12-25: a Spanish column could not be a parameter, and the approval said "_row = 1".
+it('fills a parameter from a column with spaces and says in the approval which row and addresses it touches', async () => {
+  const call = extension();
+  const bills = ctx.tables.createCollection(21, origin);
+  ctx.tables.append(bills, ['104', '105'].map(number => ({ key: `row ${number}`, values: { 'Nº factura': number, Proveedor: 'Luz Demo' } })));
+  const recipe = (url: string) => ({ url, steps: [{ do: 'click', find: { role: 'button', name: 'Pagar' } }] });
+  const preview = contents(await invoke(call, { dryRun: true, paceMs: 0, from: { snapshotId: bills }, recipe: recipe(`${origin}/f/{{n_factura}}`) }));
+  expect(preview.sample).toEqual({ columns: ['_row', 'Nº factura', 'Proveedor'], rows: [[1, '104', 'Luz Demo'], [2, '105', 'Luz Demo']] });
+  await ctx.jobs?.settle();
+  const summary = async (planId: unknown) => {
+    const { jobId } = contents(await invoke(call, { planId, wait: 0 }));
+    await ctx.jobs!.wait(String(jobId));
+    return record(call.mock.calls.filter(([action]) => action === 'permissions.batch').at(-1)![1]).summary;
+  };
+  expect(await summary(preview.planId)).toBe('2 filas · Datos: n_factura = 104 · De /f/104 a /f/105 · Abrir la página · Pulsar «Pagar»');
+  const byRow = contents(await invoke(call, { dryRun: true, paceMs: 0, from: { snapshotId: bills }, recipe: recipe(`${origin}/f?fila={{_row}}`) }));
+  expect(await summary(byRow.planId)).toBe('2 filas · Datos: Nº factura = 104, Proveedor = Luz Demo · De /f?fila=1 a /f?fila=2 · Abrir la página · Pulsar «Pagar»');
 });
 
 // Found by the tester on 2026-12-17: a batch waiting for the user's approval looked stuck in "running", and extra
@@ -289,7 +308,7 @@ it.each([
     const requests = call.mock.calls.filter(([action]) => action === 'permissions.batch').map(([, args]) => record(args));
     expect(requests).toHaveLength(prompts);
     for (const [index, request] of requests.entries()) {
-      expect(request).toMatchObject({ origin, planId: preview.planId, summary: expect.stringMatching(/^(?:Quedan \d de )?3 filas(?: · Datos: .+)? · Abrir la página · Pulsar «More» · Pulsar «Delete»$/) });
+      expect(request).toMatchObject({ origin, planId: preview.planId, summary: expect.stringMatching(/^(?:Quedan \d de )?3 filas(?: · Datos: .+)? · (?:En|De) \/status\/\S+(?: a \/status\/\S+)? · Abrir la página · Pulsar «More» · Pulsar «Delete»$/) });
       if (level === 'ask_all') expect(request.row).toBe(index + 1);
       else expect(request).not.toHaveProperty('row');
     }
@@ -432,6 +451,29 @@ it('does not repeat a row when the browser is lost during its final check', asyn
     failed: [{ item: 0, error: 'RECIPE_ITEM_UNCERTAIN' }] });
 });
 
+it('stops the batch when the permission level changes and leaves the row to do', async () => {
+  let revoked = true;
+  const call = extension('no_ask', async action => action === 'tab.run' && revoked ? { ok: false, error: 'MODE_REVOKED' } : passed);
+  const preview = contents(await plan(call));
+  const { jobId } = contents(await invoke(call, { planId: preview.planId, wait: 0 }));
+  expect(await ctx.jobs!.wait(String(jobId))).toMatchObject({ status: 'stopped', reason: 'MODE_REVOKED', done: 0, failed: [] });
+  expect(call.mock.calls.filter(([action]) => action === 'tab.run')).toHaveLength(1);
+  revoked = false;
+  await invoke(call, { jobId, resume: true });
+  expect(await ctx.jobs!.wait(String(jobId))).toMatchObject({ status: 'done', done: 3, ok: 3 });
+});
+
+it('says that the file of a batch is damaged and that part of it may be done', async () => {
+  const call = extension('no_ask');
+  const { planId } = contents(await plan(call));
+  const { jobId } = contents(await invoke(call, { planId, wait: 0 }));
+  await ctx.jobs!.wait(String(jobId));
+  await writeFile(join(dir, `.job-${jobId}.json`), '{"cut');
+  delete ctx.jobs;
+  expect(await invoke(call, { jobId, resume: true, wait: 0 })).toMatchObject({ result: { ok: false, error: 'RECIPE_JOB_STORAGE_FAILED',
+    next: expect.stringMatching(/damaged.*may already be done/) } });
+});
+
 it('refuses to guess whether 12.345 means thousands before writing it', async () => {
   snapshotId = ctx.tables.createCollection(21, origin);
   ctx.tables.append(snapshotId, [{ key: keys[0]!, values: { amount: '12.345' } }]);
@@ -439,4 +481,95 @@ it('refuses to guess whether 12.345 means thousands before writing it', async ()
     steps: [{ do: 'fill', find: { role: 'textbox', name: 'Amount' }, value: '{{amount}}' }] });
   const reply = await plan(extension('no_ask'), { recipe: undefined, recipeId: 'amounts' });
   expect(JSON.stringify(reply)).toContain('NUMBER_AMBIGUOUS');
+});
+
+it('plans and runs a batch from an extracted table snapshot on the same origin', async () => {
+  const table = ctx.tables.put({
+    tabId: 21, origin, frameUrl: `${origin}/invoices`,
+    headers: ['Factura', 'Importe'],
+    rows: [['F-101', '120'], ['F-102', '250'], ['F-103', '310']],
+  });
+  const tableRecipe = {
+    url: `${origin}/invoices/{{factura}}`,
+    steps: [{ do: 'click', find: { role: 'button', name: 'Aprobar {{factura}}' } }],
+  };
+  const opened: string[] = [];
+  const call = extension('no_ask', async (action, args) => {
+    if (action === 'tabs.open') opened.push(String(record(args).url));
+    return passed;
+  });
+  const preview = contents(await invoke(call, {
+    recipe: tableRecipe, from: { snapshotId: table.snapshotId, rows: [1, 3] }, dryRun: true, paceMs: 0,
+  }));
+  expect(preview).toMatchObject({ sample: { rows: expect.any(Array) } });
+  expect(record(preview.sample).rows).toHaveLength(2);
+  const started = contents(await invoke(call, { planId: preview.planId, wait: 0 }));
+  expect(await ctx.jobs!.wait(String(started.jobId))).toMatchObject({ status: 'done', done: 2, ok: 2 });
+  expect(opened).toEqual([`${origin}/invoices/F-101`, `${origin}/invoices/F-103`]);
+});
+
+it('rejects an extracted table snapshot from a different origin', async () => {
+  const foreign = ctx.tables.put({
+    tabId: 22, origin: 'https://other.example', frameUrl: 'https://other.example/invoices',
+    headers: ['Factura'],
+    rows: [['F-999']],
+  });
+  const reply = await invoke(extension('no_ask'), {
+    recipe: { url: `${origin}/invoices/{{factura}}`, steps: [{ do: 'click', find: { role: 'button', name: 'OK' } }] },
+    from: { snapshotId: foreign.snapshotId }, dryRun: true, paceMs: 0,
+  });
+  expect(reply).toMatchObject({ result: { ok: false, error: 'RECIPE_ORIGIN_MISMATCH' } });
+});
+
+it('names the missing parameter and available snapshot columns on RECIPE_PARAM_MISSING', async () => {
+  const table = ctx.tables.put({
+    tabId: 21, origin, frameUrl: `${origin}/invoices`,
+    headers: ['Factura', 'Importe'],
+    rows: [['F-101', '120'], ['F-102', '250']],
+  });
+  const reply = await invoke(extension('no_ask'), {
+    recipe: {
+      url: `${origin}/invoices/{{numero_de_factura}}`,
+      steps: [{ do: 'click', find: { role: 'button', name: 'Aprobar' } }],
+    },
+    from: { snapshotId: table.snapshotId }, dryRun: true, paceMs: 0,
+  });
+  expect(reply).toMatchObject({
+    result: {
+      ok: false,
+      error: 'RECIPE_PARAM_MISSING',
+      next: expect.stringMatching(/numero_de_factura.*Factura, Importe/),
+    },
+  });
+});
+
+it('combines values constants and {{Column}} mappings with from rows', async () => {
+  const table = ctx.tables.put({
+    tabId: 21, origin, frameUrl: `${origin}/invoices`,
+    headers: ['Factura', 'Importe'],
+    rows: [['F-101', '120'], ['F-102', '250']],
+  });
+  const opened: string[] = [];
+  const filled: string[] = [];
+  const call = extension('no_ask', async (action, args) => {
+    if (action === 'tabs.open') opened.push(String(record(args).url));
+    if (action === 'tab.run') {
+      const steps = record(args).steps as Record<string, unknown>[];
+      filled.push(String(steps[0]?.value));
+    }
+    return passed;
+  });
+  const preview = contents(await invoke(call, {
+    recipe: {
+      url: `${origin}/invoices/{{numero_de_factura}}`,
+      steps: [{ do: 'fill', find: { role: 'textbox', name: 'Nota' }, value: '{{empresa}} {{importe}}' }],
+    },
+    from: { snapshotId: table.snapshotId },
+    values: { numero_de_factura: '{{Factura}}', empresa: 'ACME' },
+    dryRun: true, paceMs: 0,
+  }));
+  const started = contents(await invoke(call, { planId: preview.planId, wait: 0 }));
+  expect(await ctx.jobs!.wait(String(started.jobId))).toMatchObject({ status: 'done', done: 2, ok: 2 });
+  expect(opened).toEqual([`${origin}/invoices/F-101`, `${origin}/invoices/F-102`]);
+  expect(filled).toEqual(['ACME 120', 'ACME 250']);
 });

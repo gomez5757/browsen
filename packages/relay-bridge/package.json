@@ -1,12 +1,16 @@
 {
   "name": "@browsen/relay-bridge",
-  "version": "0.3.0",
+  "version": "0.3.3",
   "license": "MIT",
   "type": "module",
   "exports": {
     ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
     "./daemon": { "types": "./dist/daemon.d.ts", "import": "./dist/daemon.js" },
-    "./auth": { "types": "./dist/auth/password-managers.d.ts", "import": "./dist/auth/password-managers.js" }
+    "./auth": { "types": "./dist/auth/password-managers.d.ts", "import": "./dist/auth/password-managers.js" },
+    "./site-policy": { "types": "./dist/site-policy.d.ts", "import": "./dist/site-policy.js" },
+    "./secrets": { "types": "./dist/secrets.d.ts", "import": "./dist/secrets.js" },
+    "./activity-log": { "types": "./dist/activity-log.d.ts", "import": "./dist/activity-log.js" },
+    "./bitwarden": { "types": "./dist/auth/bitwarden.d.ts", "import": "./dist/auth/bitwarden.js" }
   },
   "files": ["dist"],
   "scripts": {
@@ -14,8 +18,8 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@browsen/core-protocol": "^0.3.0",
-    "@browsen/native-host": "^0.3.0",
+    "@browsen/core-protocol": "^0.3.1",
+    "@browsen/native-host": "^0.3.1",
     "zod": "^4.0.0"
   }
 }

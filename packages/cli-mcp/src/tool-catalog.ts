@@ -177,7 +177,7 @@ export const toolCatalog = {
     readOnly: false,
   },
   browsen_collect: {
-    description: "Collect API/DOM rows. jobId to wait, stop or resume. items{path,key,fields}, until{count,before,idle,minutes}, more{name,role}.",
+    description: "Collect rows. jobId: wait/stop/resume. items{path,key,fields},until{count,before,idle,minutes},more{name,role}.",
     inputSchema: objectSchema({
       url: str,
       tabId: int,
@@ -205,7 +205,7 @@ export const toolCatalog = {
     readOnly: false,
   },
   browsen_run: {
-    description: "1–50 steps or flow (if, loop≤5, read retry≤3, depth≤3). eval only no_ask. Set expectedOrigin for mutations. Default diff (full unless an earlier browsen_tree had no filter, interactiveOnly or scope). A last step {do:\"tree\",interactiveOnly:true} replaces it. CSS at{x,y}. capture{full:true} for network. saveSecret{name,envFile} writes .env.",
+    description: "≤50 steps/flow; loop≤5, retry≤3, depth≤3. eval: no_ask. Set expectedOrigin. Default diff (full unless an earlier browsen_tree had no filter, interactiveOnly or scope); last step {do:\"tree\",interactiveOnly:true} replaces it. CSS at{x,y}; capture{full:true}:network; saveSecret{name,envFile}: .env.",
     inputSchema: objectSchema({
       tabId: int,
       steps: array(objectSchema({
@@ -247,6 +247,7 @@ export const toolCatalog = {
         dialog: { type: ["string", "object"] },
         id: str,
         saveSecret: object,
+        saveResult: bool,
         fromEnv: object,
         newPassword: object,
         samePassword: bool
@@ -401,7 +402,7 @@ export function listTools(mode: AuthorityMode, catalogMode: 'normal' | 'compact'
     .map(([name, { description, inputSchema, readOnly }]) => ({
       name, description: ['browsen_spaces', 'browsen_accessibility', 'browsen_timings', 'browsen_page_cursor', 'browsen_reconcile_preview'].includes(name)
         ? undefined : catalogMode === 'compact' && name === 'browsen_run'
-        ? '1–50 steps or flow (if, loop≤5, read retry≤3, depth≤3). eval{code,world?} only no_ask. Set expectedOrigin for mutations.'
+        ? '≤50 steps/flow; loop≤5, retry≤3, depth≤3. eval{code,world?} only no_ask. Set expectedOrigin.'
         : description,
       inputSchema: catalogMode === 'compact' && name !== 'browsen_network' ? compactSchema(inputSchema, readOnly) : structuredClone(inputSchema),
       ...(readOnly ? { annotations: { readOnlyHint: true } } : {}),

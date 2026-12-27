@@ -11,6 +11,9 @@
   "permissionPending": {
     "message": "הרשאות ממתינות"
   },
+  "permissionQuotes": {
+    "message": "«»"
+  },
   "permissionSiteNoExpiry": {
     "message": "ללא תפוגה"
   },
@@ -40,6 +43,9 @@
   },
   "recipeDone": {
     "message": "המתכון המתוזמן הסתיים"
+  },
+  "recordNow": {
+    "message": "הקלטת משימה: לחצו כאן ובצעו אותה פעם אחת"
   },
   "recipeFailed": {
     "message": "המתכון המתוזמן לא הסתיים"
@@ -175,15 +181,6 @@
   "logTime": {
     "message": "שעה"
   },
-  "logSite": {
-    "message": "אתר"
-  },
-  "logSummary": {
-    "message": "מה הוא עשה"
-  },
-  "logOutcome": {
-    "message": "תוצאה"
-  },
   "logPrevious": {
     "message": "הקודם"
   },
@@ -196,9 +193,6 @@
   "logEmpty": {
     "message": "אין פעילות ביום הזה."
   },
-  "logSuccess": {
-    "message": "הצלחה"
-  },
   "logBefore": {
     "message": "לפני"
   },
@@ -207,6 +201,9 @@
   },
   "logUnavailable": {
     "message": "לא הצלחנו לפתוח את היומן. יש לבדוק את החיבור בתפריט Browsen ולרענן."
+  },
+  "logRecipesUnavailable": {
+    "message": "לא הצלחנו לטעון את המתכונים והמשימות. יש לבדוק את החיבור בתפריט Browsen ולרענן."
   },
   "languageTag": {
     "message": "he"
@@ -294,6 +291,9 @@
   },
   "spacesHeading": {
     "message": "מרחבי הסוכן"
+  },
+  "defaultSpace": {
+    "message": "סוכן"
   },
   "closeSpace": {
     "message": "סגירה"
@@ -469,6 +469,9 @@
   "logNoMatch": {
     "message": "אין תוצאות לחיפוש הזה."
   },
+  "logNoneOfKind": {
+    "message": "לא היו פעולות מסוג זה באותו יום."
+  },
   "logByYou": {
     "message": "אישרת את זה"
   },
@@ -489,5 +492,102 @@
   },
   "copied": {
     "message": "הועתק."
+  },
+  "profileCleared": {
+    "message": "השם נמחק."
+  },
+  "logSiteBlocked": {
+    "message": "האתר חסום"
+  },
+  "logInterrupted": {
+    "message": "נקטע באמצע; בדוק באתר אם הפעולה הושלמה"
+  },
+  "sharedTabsHeading": {
+    "message": "כרטיסיות שאתה משתף"
+  },
+  "unshareTabShort": {
+    "message": "הפסק שיתוף"
+  },
+  "unshareAllTabs": {
+    "message": "הפסק שיתוף הכול"
+  },
+  "logClearFilters": {
+    "message": "נקה מסננים"
+  },
+  "permissionAllow24h": {
+    "message": "לאפשר ל-24 שעות (כולל תשלומים)"
+  },
+  "recordingActive": {
+    "message": "Recording recipe on $one$ · $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "recordingStepOne": {
+    "message": "1 step"
+  },
+  "recordingStepsMany": {
+    "message": "$one$ steps",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "recordingStop": {
+    "message": "Stop"
+  },
+  "logTabActivity": {
+    "message": "פעילות"
+  },
+  "logTabRecipes": {
+    "message": "מתכונים ומשימות"
+  },
+  "logSchedulesHeading": {
+    "message": "משימות מתוזמנות"
+  },
+  "logRecipesHeading": {
+    "message": "מתכונים שמורים"
+  },
+  "logRecipesAllEmpty": {
+    "message": "עדיין אין מתכונים או משימות מתוזמנות. בקש מהעוזר להקליט משימה חוזרת."
+  },
+  "logSchedulesEmpty": {
+    "message": "אין משימות מתוזמנות."
+  },
+  "logRecipesEmpty": {
+    "message": "אין מתכונים שמורים."
+  },
+  "logRecipeDelete": {
+    "message": "מחיקה"
+  },
+  "logScheduleRemove": {
+    "message": "הסרה"
+  },
+  "logRecipeConfirmDelete": {
+    "message": "למחוק את המתכון הזה ואת המשימות המתוזמנות שלו?"
+  },
+  "logScheduleConfirmRemove": {
+    "message": "להסיר את המשימה המתוזמנת הזו?"
+  },
+  "logScheduleNext": {
+    "message": "הבאה:"
+  },
+  "logScheduleNoNext": {
+    "message": "אין הרצה קרובה"
+  },
+  "logScheduleLastOk": {
+    "message": "תקין"
+  },
+  "logScheduleLastFail": {
+    "message": "נכשל"
+  },
+  "logRecipeInvalid": {
+    "message": "קובץ לא תקין"
   }
 }

@@ -25,7 +25,7 @@ type Status = 'running' | 'waiting' | 'done' | 'stopped' | 'failed';
 type Connection = { call: CallExtension; signal?: AbortSignal | undefined; browser?: string | undefined };
 type Job = {
   id: string; tabId: number; origin: string; list: string; browser: string | undefined; args: CollectArgs;
-  controller: AbortController; status: Status; started: number; pages: number; added: number;
+  controller: AbortController; status: Status; started: number; lastUsed: number; pages: number; added: number;
   endpoint?: string; endReason?: string; error?: string; resumeAt?: number; task?: Promise<void>;
   fresh: boolean; preset: string; dom: Map<string, ExtractedRow>; domBytes: number; initial: number;
   consecutive: number; idle: number; notify: Set<() => void>;
@@ -99,6 +99,7 @@ export class CollectJobs {
         const found = this.jobs.get(args.jobId);
         if (!found) return failure('COLLECT_UNKNOWN');
         job = found;
+        job.lastUsed = Date.now();
         // stop on a job that already ended frees its collection: the agent's only way out of COLLECT_LIMIT.
         if (args.stop && !job.task) {
           this.tables.releaseCollection(job.id);
@@ -120,14 +121,18 @@ export class CollectJobs {
           this.launch(job, connection, finished);
         }
       } else {
-        if (args.into !== undefined) this.snapshot(args.into, this.ownerId);
+        if (args.into !== undefined) {
+          this.snapshot(args.into, this.ownerId);
+          const existing = this.jobs.get(args.into);
+          if (existing) existing.lastUsed = Date.now();
+        }
         // Continuing a list without repeating how to read it: the same fields, or the columns would split in two.
         const before = args.into === undefined || args.items || args.preset ? undefined : this.jobs.get(args.into)?.args;
         if (before) args = { ...args, ...(before.items && { items: before.items }), ...(before.preset && { preset: before.preset }) };
         validateItems(args.items ?? {});
         if (this.active() >= 3) return failure('COLLECT_BUSY', undefined, 'Three collections are running, which is the most at once: wait for one or stop it with jobId');
         if (!args.into) {
-          this.tables.requireCollectionCapacity(this.reservedCollections);
+          this.ensureCollectionCapacity();
           this.reservedCollections++;
         }
         this.starting++;
@@ -162,7 +167,8 @@ export class CollectJobs {
           if (!/^https?:/.test(origin)) return failure('TAB_NOT_AUTHORIZED');
           if (args.into && origin !== this.snapshot(args.into, this.ownerId)) return failure('COLLECT_ORIGIN_MISMATCH');
           const id = args.into ?? this.tables.createCollection(tabId, origin);
-          job = { id, tabId, origin, list: listOf(pathname, search, hash), browser, args, controller: new AbortController(), status: 'running', started: Date.now(),
+          const now = Date.now();
+          job = { id, tabId, origin, list: listOf(pathname, search, hash), browser, args, controller: new AbortController(), status: 'running', started: now, lastUsed: now,
             pages: 0, added: 0, idle: 0, consecutive: 0, cursor: {}, lists: {}, notify: new Set(), dom: new Map(), domBytes: 0,
             fresh: !readOnly && (args.fresh ?? !shared), initial: this.tables.describe(id).rowCount,
             preset: args.preset && args.preset !== 'auto' ? args.preset : /^(?:www\.)?(?:x|twitter)\.com$/.test(hostname) ? 'x_posts' : 'none',
@@ -200,9 +206,34 @@ export class CollectJobs {
     return this.result(job, args.previewRows ?? job.args.previewRows);
   }
 
-  private active() { return this.starting + [...this.jobs.values()].filter(job => job.task).length; }
+  private ensureCollectionCapacity() {
+    while (true) {
+      try {
+        this.tables.requireCollectionCapacity(this.reservedCollections);
+        return;
+      } catch (error) {
+        if (!(error instanceof Error) || error.message !== 'COLLECT_LIMIT') throw error;
+        let oldest: Job | undefined;
+        for (const candidate of this.jobs.values()) {
+          if (candidate.task || candidate.status === 'running' || candidate.status === 'waiting') continue;
+          if (!this.tables.hasCollection(candidate.id)) {
+            this.jobs.delete(candidate.id);
+            continue;
+          }
+          if (!oldest || candidate.lastUsed < oldest.lastUsed || (candidate.lastUsed === oldest.lastUsed && candidate.started < oldest.started)) {
+            oldest = candidate;
+          }
+        }
+        if (!oldest) throw error;
+        this.tables.releaseCollection(oldest.id);
+        this.jobs.delete(oldest.id);
+      }
+    }
+  }
+
+  private active() { return this.starting + [...this.jobs.values()].filter(job => job.task && (job.status === 'running' || job.status === 'waiting')).length; }
   private busy(browser: string | undefined, tabId: number) {
-    return [...this.jobs.values()].some(job => job.task && job.browser === browser && job.tabId === tabId);
+    return [...this.jobs.values()].some(job => job.task && (job.status === 'running' || job.status === 'waiting') && job.browser === browser && job.tabId === tabId);
   }
 
   private launch(job: Job, connection: Connection,
@@ -317,15 +348,16 @@ export class CollectJobs {
         if (chunk.skippedLarge) diag.skippedLarge++;
         if (chunk.dom) {
           diag.domRows += chunk.dom.length;
-          const dom = chunk.dom.map(row => ({ key: row.key, ...(row.cells && { onScreen: true }), values: row.cells ? cellValues(row.cells, row.date) : { text: row.text, date: isoDate(row.date) ?? null } }));
-          if (args.source === 'dom') append(dom);
+          const toRow = (raw: NonNullable<CollectChunk['dom']>[number]) => ({ key: raw.key, ...(raw.cells && { onScreen: true }), values: raw.cells ? cellValues(raw.cells, raw.date) : { text: raw.text, date: isoDate(raw.date) ?? null } });
+          if (args.source === 'dom') append(chunk.dom.map(toRow));
           else if (!job.endpoint) {
-            for (const row of dom) {
-              const bytes = Buffer.byteLength(JSON.stringify(row));
+            for (const raw of chunk.dom) {
               if (job.dom.size >= count) break;
-              if (!job.dom.has(row.key)) {
-                if (job.domBytes + bytes > collectionByteLimit) { append([...job.dom.values()]); if (!job.endReason) finish('limit'); break; }
-                job.dom.set(row.key, row); job.domBytes += bytes; }
+              if (job.dom.has(raw.key)) continue;
+              const row = toRow(raw);
+              const bytes = Buffer.byteLength(JSON.stringify(row));
+              if (job.domBytes + bytes > collectionByteLimit) { append([...job.dom.values()]); if (!job.endReason) finish('limit'); break; }
+              job.dom.set(row.key, row); job.domBytes += bytes;
             }
             // Found in the real phase on 2026-12-18: Open Library has no list API, and scrolling the whole page
             // for rows already on screen took 26 s. Without a preset or match, enough page rows end the job.
@@ -374,11 +406,27 @@ export class CollectJobs {
         }
         if (denied || pauseUntil || job.status === 'done') tranche.abort();
       };
-      const result = await call('tab.collect', {
+      const callPromise = call('tab.collect', {
         tabId: job.tabId, expectedOrigin: job.origin, jobId: id, cursor: job.cursor, fresh: job.fresh, source: args.source ?? 'auto',
         idle: args.until?.idle ?? 5, ...(args.more && { more: { name: args.more.name, ...(args.more.role && { role: args.more.role }) } }),
         ...(args.match ? { match: args.match } : preset === 'x_posts' ? { match: '/graphql/' } : {}),
       }, Math.min(118_000, Math.max(7500, end - Date.now())), { signal, onChunk });
+      const result = await new Promise<Awaited<typeof callPromise> | undefined>((resolve, reject) => {
+        if (signal.aborted) {
+          void callPromise.catch(() => undefined);
+          resolve(undefined);
+          return;
+        }
+        const onAbort = () => {
+          void callPromise.catch(() => undefined);
+          resolve(undefined);
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+        callPromise.then(
+          res => { signal.removeEventListener('abort', onAbort); resolve(res); },
+          err => { signal.removeEventListener('abort', onAbort); reject(err); },
+        );
+      });
       tranche.abort();
       if (lifetime.aborted) return;
       job.fresh = false;
@@ -388,6 +436,7 @@ export class CollectJobs {
         if (job.consecutive >= 3) { finish('limit'); return; }
         return pauseUntil;
       }
+      if (!result) return;
       if (!result.ok) throw new Error(result.error);
       const data = asRecord(result.result);
       const stats = asRecord(data.diag);

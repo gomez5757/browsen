@@ -1,5 +1,5 @@
 import { EMULATION_METHODS } from './protocol.js';
-import { E_UNSUP, cDbg, dataEval, EM_CLR_DEV, EM_SET_DEV, fail, interruptible, isBool, isFin, isInt, isRecord, mp, nop, offDebugger, onAbort, onDebugger, res, send, st, trackNetwork, type TabSession, type Target, unsupported } from './cdp-session.js';
+import { E_UNSUP, TGT_ATT, cDbg, dataEval, EM_CLR_DEV, EM_SET_DEV, fail, interruptible, isBool, isFin, isInt, isRecord, mp, nop, offDebugger, onAbort, onDebugger, res, send, st, trackNetwork, type TabSession, type Target, unsupported } from './cdp-session.js';
 import { reapplyViewerViewport } from './viewer.js';
 
 type Spec = Record<string, unknown>;
@@ -12,15 +12,14 @@ export function checkEmulation(id: number, spec: unknown) {
   if (active.has(id)) fail('EMULATION_BUSY');
   if (dirty.has(id) && !(isRecord(spec) && spec.reset === true)) fail(quarantine);
   const { width, height, mobile, colorScheme, reducedMotion, network, geolocation, cpuRate } = isRecord(spec) ? spec : {};
-  const custom = isRecord(network) ? network : undefined;
-  const geo = geolocation as Spec | undefined, okDim = (v: unknown) => v === undefined || (isInt(v) && v >= 200 && v <= 4000);
-  if (!okDim(width) || !okDim(height) || (mobile !== undefined && !isBool(mobile)) ||
+  const custom = isRecord(network) ? network : undefined, geo = geolocation as Spec | undefined;
+  const okDim = (v: unknown) => v === undefined || (isInt(v) && v >= 200 && v <= 4000);
+  const okBool = (v: unknown) => v === undefined || isBool(v);
+  if (!okDim(width) || !okDim(height) || !okBool(mobile) || !okBool(reducedMotion) ||
       (colorScheme !== undefined && colorScheme !== 'dark' && colorScheme !== 'light') ||
-      (reducedMotion !== undefined && !isBool(reducedMotion)) ||
       (cpuRate !== undefined && ![1, 2, 4, 6].includes(cpuRate as number)) ||
-      (custom ? (![custom.latencyMs, custom.downBps, custom.upBps].every(v => isFin(v) && Number(v) >= 0) ||
-        (custom.offline !== undefined && !isBool(custom.offline))) :
-        network !== undefined && network !== 'offline' && network !== 'slow3g' && network !== 'fast3g') ||
+      (custom ? (![custom.latencyMs, custom.downBps, custom.upBps].every(v => isFin(v) && Number(v) >= 0) || !okBool(custom.offline))
+        : network !== undefined && !/^(?:offline|slow3g|fast3g)$/.test(String(network))) ||
       (geo !== undefined && !(Math.abs(Number(geo.latitude)) <= 90 && Math.abs(Number(geo.longitude)) <= 180))) fail('INVALID_EMULATION');
   return { width, height, mobile, colorScheme, reducedMotion, network, geo, cpuRate, custom };
 }
@@ -63,14 +62,14 @@ export async function withEmulation<T>(tab: TabSession, spec: unknown, work: () 
     const cpu = EMULATION_METHODS[0]!, net = EMULATION_METHODS[1]!;
     if (cpuRate) await apply(cpu, { rate: cpuRate }, cpu, { rate: 1 }, frame);
     if (network) {
-      const [latency, downloadThroughput, uploadThroughput] = custom ? [custom.latencyMs, custom.downBps, custom.upBps] : NET[String(network)] ?? [0, -1, -1];
-      await apply(net, { offline: custom?.offline ?? network === 'offline', latency, downloadThroughput, uploadThroughput },
-        net, { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }, frame);
+      const mkNet = (offline: unknown, latency: unknown, downloadThroughput: unknown, uploadThroughput: unknown) => ({ offline, latency, downloadThroughput, uploadThroughput });
+      const [l, d, u] = custom ? [custom.latencyMs, custom.downBps, custom.upBps] : NET[String(network)] ?? [0, -1, -1];
+      await apply(net, mkNet(custom?.offline ?? network === 'offline', l, d, u), net, mkNet(false, 0, -1, -1), frame);
     }
   };
   const attached = (src: Target, method: string, params?: object) => {
     const info = (params as { targetInfo?: { type: string; targetId: string } })?.targetInfo;
-    if (src.tabId === tabId && method === 'Target.attachedToTarget' && info?.type === 'iframe')
+    if (src.tabId === tabId && method === TGT_ATT && info?.type === 'iframe')
       children = children.then(() => throttle(info.targetId)).catch(e => { childError = e; stop(); });
   };
   active.add(tabId);

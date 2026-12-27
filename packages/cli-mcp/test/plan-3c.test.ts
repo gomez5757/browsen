@@ -105,6 +105,8 @@ it('checks independent pin and payload before publication, including dry runs', 
   const { options, intact, active, stable, manifest, registration } = await fixture();
   await expect(update({ root: options.root })).rejects.toThrow(/sha256/);
   await expect(update({ ...options, sha256: '0'.repeat(64) })).rejects.toThrow(/SHA-256/);
+  await expect(update({ ...options, sha256: 'abc' })).rejects.toThrow('64 cifras');
+  await expect(update({ ...options, sha256: options.sha256.toUpperCase(), dryRun: true })).resolves.toMatchObject({ state: 'dry-run' });
   expect(await update({ ...options, dryRun: true })).toMatchObject({ state: 'dry-run' });
   await intact();
   const file = join(options.offline, 'native-host', 'node.exe');

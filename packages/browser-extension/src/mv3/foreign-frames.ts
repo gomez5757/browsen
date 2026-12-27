@@ -3,8 +3,17 @@ import { sharedOrigin } from './ownership.js';
 
 type Frames = typeof import('../page/frames.js');
 /** Runs one of the functions of page/frames.js, which stay out of the worker. Only that packaged file is injected. */
+const MISS = '__BROWSEN_NO_FRAMES__';
 async function inFrames<K extends keyof Frames>(target: chrome.scripting.InjectionTarget, name: K, ...args: Parameters<Frames[K]>) {
   const { scripting } = chrome, now = { target, injectImmediately: true };
+  const first = await scripting.executeScript({
+    ...now, args: [name, args as unknown[]],
+    func: (n: string, a: unknown[]) => {
+      const f = (globalThis as unknown as { __browsenFrames?: Record<string, (...a: unknown[]) => unknown> }).__browsenFrames;
+      return f ? f[n]!(...a) : '__BROWSEN_NO_FRAMES__';
+    },
+  }).catch(() => null);
+  if (first?.length && first.every(r => r.result !== MISS)) return first;
   // Chrome reads the file from disk, so a call sent right behind it could arrive first and find nothing.
   await scripting.executeScript({ ...now, files: ['page/frames.js'] }).catch(nop);
   return scripting.executeScript({ ...now, args: [name, args as unknown[]], func: (n: string, a: unknown[]) => (globalThis as unknown as { __browsenFrames?: Record<string, (...a: unknown[]) => unknown> }).__browsenFrames?.[n]!(...a) });

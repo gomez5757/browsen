@@ -199,7 +199,9 @@ function initialLanguage() {
   const requested = new URLSearchParams(location.search).get('lang');
   if (requested === 'es' || requested === 'en') return requested;
   try {
-    return sessionStorage.getItem(languageKey) === 'en' ? 'en' : 'es';
+    const saved = sessionStorage.getItem(languageKey);
+    if (saved === 'es' || saved === 'en') return saved;
+    return (navigator.languages ?? []).some(language => /^(?:es|ca|gl|eu)\b/i.test(language)) ? 'es' : 'en';
   } catch {
     return 'es';
   }

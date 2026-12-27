@@ -133,7 +133,32 @@ export function auditAccessibility(limit: number) {
 }
 
 /** What a trace says about the page: time by kind of work, without counting nested tasks twice, and its longest tasks. */
-export function summarizeTrace(_op: number, events: { s: number; e: number; c: number; t: boolean; u?: string }[], truncated: boolean) {
+export function summarizeTrace(
+  _op: number,
+  traced: { s: number; e: number; n: string; u?: string; p?: number; d?: number }[],
+  truncated: boolean,
+  pid?: number | null,
+  threadEntries?: [number, number][],
+  framePidList?: number[],
+) {
+  let list = traced;
+  if (threadEntries) {
+    const threads = new Map(threadEntries);
+    if (pid == null) {
+      const renderers = [...threads.keys()], framePids = new Set(framePidList), own = renderers.filter(p => framePids.has(p));
+      pid = renderers.length === 1 ? renderers[0] : own.length === 1 ? own[0] : undefined;
+    }
+    const tid = threads.get(pid!);
+    if (tid === undefined) return null;
+    list = traced.filter(e => e.p === pid && e.d === tid);
+  }
+  const events = list.map(({ s, e, n, u }) => {
+    const c = /^(Paint|Raster|Composite|Commit|Layerize|PrePaint)/.test(n) ? 3
+      : /^(Layout|UpdateLayoutTree|RecalculateStyles|UpdateLayerTree)/.test(n) ? 2
+      : /^(EvaluateScript|FunctionCall|EventDispatch|RunMicrotasks|TimerFire|FireAnimationFrame|CompileScript|V8\.|v8\.)/.test(n) ? 1 : 0;
+    const t = n === 'RunTask' || n === 'ThreadControllerImpl::RunTask';
+    return { s, e, c, t, u: c === 1 || t ? u : undefined };
+  });
   const categories = ['other', 'scripting', 'rendering', 'painting'] as const;
   const bounds = events.flatMap(({ s, e, c }) => [[s, c, 1] as const, [e, c, -1] as const]).sort((a, b) => a[0] - b[0]);
   const categoryMs = { scripting: 0, rendering: 0, painting: 0, other: 0 }, active = [0, 0, 0, 0];

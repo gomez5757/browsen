@@ -1,4 +1,4 @@
-import { jStr, E_SITE, DONE, E_NAV, E_FOCUS, normSp, E_CHG, errMsg, all, assign, callPage, clampNumber as clamp, debuggerLost, DOM_BOX, DOM_DESC, DOM_QUAD, domObject, E_DENIED, E_NOMATCH, E_ORIGIN, evaluate, evaluateIsolated, fail, floor, frameTree, getTab, INP_KEY, INP_MOUSE, INP_TXT as S_INS, interruptible, isArr, isBool, isFin, isHandedOver, isInt, isNum, isRecord, isStr, isolatedWorld, listTabFrames, max, min, mp, nonEmpty, nop as ignore, now, offDebugger, onDebugger, pageCall, PG_ADD_DOC, PG_NAV, PG_REM_DOC, quiet as q, race, releaseGroup, res, RT_CALL, RT_EVAL, RT_PROPS, send, sendNode, sendQ, settleDialog, sleep, tabRequestStarts, trackDialogs, trackLoading, trackNetwork, trunc, urlOrigin, uuid, type TabSession } from './cdp-session.js';
+import { jStr, E_SITE, E_CANCEL, DONE, E_NAV, E_FOCUS, E_FOC_FR, E_MORE_DEL, E_VIS, E_WAIT, INP_DRAG, S_ACC, S_NAV, normSp, E_CHG, errMsg, all, assign, callPage, clampNumber as clamp, debuggerLost, DOM_BOX, DOM_DESC, DOM_QUAD, domObject, E_DENIED, E_NOMATCH, E_ORIGIN, evaluate, evaluateIsolated, fail, floor, frameTree, getTab, INP_KEY, INP_MOUSE, INP_TXT as S_INS, interruptible, isArr, isBool, isFin, isHandedOver, isInt, isNum, isRecord, isStr, isolatedWorld, listTabFrames, max, min, mp, nonEmpty, nop as ignore, now, offDebugger, onDebugger, pageCall, PG_ADD_DOC, PG_NAV, PG_REM_DOC, quiet as q, race, releaseGroup, res, RT_CALL, RT_EVAL, RT_PROPS, send, sendNode, sendQ, settleDialog, sleep, tabRequestStarts, trackDialogs, trackLoading, trackNetwork, trunc, urlOrigin, uuid, type TabSession } from './cdp-session.js';
 import { findElement, frameAt, hasTree, invalidateTreeCache, lookupRef, normalizeName, popupOptions, readFrameOrigin, readPageTree, type FindQuery } from './page-tree.js';
 import { glowMark } from './activity-glow.js';
 import { freeJs } from './free-js.js';
@@ -10,7 +10,7 @@ import { ask, asksToStay, guardForeignFrames } from './foreign-frames.js';
 import { sharedOrigin } from './ownership.js';
 import { redactUrl } from './urls.js';
 import { clickedAt, pressedAt, trackOpenedTabs } from './opened-tabs.js';
-import { approvalImage, approveAction, approveNavigation, batchApproval, classifyAction, isDelicate, readLevel, requireWrite } from './permissions.js';
+import { approvalImage, approveAction, approveNavigation, batchApproval, classifyAction, isDelicate, readLevel, requireWrite, riskyLink } from './permissions.js';
 import { redactSensitiveText } from './redact-sensitive.js';
 import { printPdf, type PdfPayload } from './page-pdf.js';
 import { isWeb, downloadFolder } from './protocol.js';
@@ -44,7 +44,7 @@ const markC = (run: StepRun, pt: Point) => run.v ? q(run.v.c(pt)) : res();
 const MV = 'mouseMoved', MP = 'mousePressed', MR = 'mouseReleased', LFT = 'left';
 const E_CHOOSE = 'CHOOSE_FAILED', E_GOTO = 'GOTO_OTHER_ORIGIN';
 const E_KEY = 'UNSUPPORTED_KEY', E_STALE = 'REF_STALE', E_RATE = 'RATE_LIMIT', E_PROBE = 'PROBE_STOPPED';
-const S_SEL = 'selectOption', S_HREF = 'location.href', FRAME_RE = /^I?FRAME$/;
+const S_SEL = 'selectOption', S_COND = 'elementCondition', S_GUARD = 'siteGuard', S_HREF = 'location.href', FRAME_RE = /^I?FRAME$/;
 
 const KEYS: Record<string, number> = {
   Enter: 13, Tab: 9, Escape: 27, Backspace: 8, Delete: 46, Space: 32,
@@ -63,10 +63,10 @@ async function pause(tab: TabSession, ms: number) { tab.check(); await sleep(max
 const str = (step: JsonRecord, key: string): string => { const v = step[key]; return nonEmpty(v) ? v : fail(`MISSING_${key.toUpperCase()}`); };
 function parseDialog(d: unknown): TabSession['onDlg'] {
   if (!def(d)) return;
-  if (d === 'accept' || d === 'dismiss') return { action: d };
+  if (d === S_ACC || d === 'dismiss') return { action: d };
   if (isRecord(d)) {
     const { action, promptText } = d;
-    if ((action === 'accept' || action === 'dismiss') && (!def(promptText) || isStr(promptText))) {
+    if ((action === S_ACC || action === 'dismiss') && (!def(promptText) || isStr(promptText))) {
       return { action, ...(def(promptText) && { promptText }) };
     }
   }
@@ -224,8 +224,8 @@ function modifierBits(names: unknown): number {
   return names.reduce<number>((bits, n) => bits | (MODIFIERS[(n as string).toLowerCase?.()] ?? inv('MODIFIERS')), 0);
 }
 
-const failPoint: (pt: { c: string } | { h: 1 }) => never = pt => 'c' in pt ? fail('NOT_CLICKABLE', { coveredBy: pt.c }) : fail('NOT_VISIBLE');
-const visiblePoint = (pt: PointResult): Point => 'x' in pt ? pt : fail('NOT_VISIBLE');
+const failPoint: (pt: { c: string } | { h: 1 }) => never = pt => 'c' in pt ? fail('NOT_CLICKABLE', { coveredBy: pt.c }) : fail(E_VIS);
+const visiblePoint = (pt: PointResult): Point => 'x' in pt ? pt : fail(E_VIS);
 async function atPoint(run: StepRun, raw: unknown): Promise<Point> {
   const { x, y } = isRecord(raw) ? raw : {}, { t: tab } = run;
   if (!isNum(x) || !isNum(y) || !(x >= 0) || !(y >= 0)) inv('POINT');
@@ -348,7 +348,7 @@ async function drag(run: StepRun, step: JsonRecord, origin?: string): Promise<Js
     await guard?.();
     checkInput(tab);
     data = tab.dragData;
-    if (data) for (const type of ['dragEnter', 'dragOver', 'drop']) await send(target, 'Input.dispatchDragEvent', { type, x: to.x, y: to.y, data });
+    if (data) for (const type of ['dragEnter', 'dragOver', 'drop']) await send(target, INP_DRAG, { type, x: to.x, y: to.y, data });
     await release(to.x, to.y); pressed = false;
   } finally {
     delete tab.dragData;
@@ -448,7 +448,7 @@ async function choiceOptions(run: StepRun, control: Resolved, baseline: string):
 export const optionRisk = (text: string) => classifyAction('', 'menuitem', text) ?? (isDelicate('button', text) ? 'delicate' : '');
 
 async function choose(run: StepRun, ref: string, option: string, origin?: string): Promise<JsonRecord> {
-  const { t: tab } = run, wanted = normalizeName(option);
+  const { t: tab } = run, norm = normalizeName, wanted = norm(option);
   if (!wanted) fail('MISSING_OPTION');
   const control = await resolve(run, ref, origin), cv = (el: Resolved) => callScript<ChoiceValue | null>(el, 'choiceValue');
   const native = await callScript<JsonRecord>(control, S_SEL, [option, true]);
@@ -469,13 +469,13 @@ async function choose(run: StepRun, ref: string, option: string, origin?: string
   }
   const partial: string[] = [], names: string[] = [];
   let match: [Resolved, string] | undefined;
-  const ranked = options.map(o => { const n = normalizeName(o.name); return { ...o, r: n === wanted ? 0 : n.includes(wanted) ? 1 : 2 }; }).sort((a, b) => a.r - b.r);
+  const ranked = options.map(o => { const n = norm(o.name); return { ...o, r: n === wanted ? 0 : n.includes(wanted) ? 1 : 2 }; }).sort((a, b) => a.r - b.r);
   for (const { backendNodeId, name, r } of ranked) {
     if (r === 2 && (match || names.length === 20)) break;
     checkInput(tab);
     const oid = await domObject(control.t, backendNodeId, undefined, run.g);
     const el = oid ? { ...control, o: oid } : undefined;
-    if (!el || !await callScript(el, 'elementCondition', ['visible'])) continue;
+    if (!el || !await callScript(el, S_COND, ['visible'])) continue;
     if (r === 0) { match = [el, name]; break; }
     if (r === 1) { match ??= [el, name]; partial.push(clip(name)); if (partial.length === 20) break; }
     else names.push(clip(name));
@@ -485,22 +485,22 @@ async function choose(run: StepRun, ref: string, option: string, origin?: string
   const [mEl, mName] = match, short = clip(mName);
   if (optionRisk(mName) !== optionRisk(option)) optFail('NEEDS_FULL_NAME', [short]);
   if ((await destinationsOf(mEl)).some(u => classifyAction(u))) optFail('NEEDS_CLICK', [short]);
-  if (await callScript(mEl, 'elementCondition', ['disabled'])) fail('ELEMENT_DISABLED', { options: [short] });
+  if (await callScript(mEl, S_COND, ['disabled'])) fail('ELEMENT_DISABLED', { options: [short] });
   const selected = await cv(mEl), opened = await cv(control);
   if (!selected || !opened) fail(E_CHOOSE);
   const nav = tab.navs;
   await click(run, mEl, {}, origin);
-  const labels = [mName, selected.value, selected.text].map(normalizeName).filter(Boolean), chosen = labels[0]!;
+  const labels = [mName, selected.value, selected.text].map(norm).filter(Boolean), chosen = labels[0]!;
   const verifyUntil = now() + min(1000, tab.left());
   for (;;) {
     checkInput(tab);
-    const after = tab.navs !== nav ? 'navigated' : await cv(control).catch((e: unknown) => {
-      if (tab.navs !== nav || /context|navigated|destroyed/i.test(errMsg(e))) return 'navigated' as const;
+    const after = tab.navs !== nav ? S_NAV : await cv(control).catch((e: unknown) => {
+      if (tab.navs !== nav || /context|navigated|destroyed/i.test(errMsg(e))) return S_NAV;
       throw e;
     });
-    if (after === 'navigated') return { selected: short, navigated: true };
+    if (after === S_NAV) return { selected: short, navigated: true };
     if (after && ((selected.id && after.active === selected.id && opened.active !== after.active) ||
-      (['value', 'text'] as const).some(k => { const l = normalizeName(after[k]); return l !== normalizeName(before[k]) && (labels.includes(l) || l.includes(chosen)); }))) {
+      (['value', 'text'] as const).some(k => { const l = norm(after[k]); return l !== norm(before[k]) && (labels.includes(l) || l.includes(chosen)); }))) {
       return { selected: short };
     }
     if (!after || now() >= verifyUntil) fail(E_CHOOSE);
@@ -535,7 +535,7 @@ async function pinFocus(run: StepRun, target: Target) {
 
 async function verifyKey(el: Resolved, explicit: boolean, origin?: string) {
   const ok = await callScript(el, 'keyReceiver', [explicit, origin ?? null]);
-  if (ok === 'frame') fail(origin ? E_ORIGIN : 'FOCUS_IN_FRAME');
+  if (ok === 'frame') fail(origin ? E_ORIGIN : E_FOC_FR);
   if (!ok) fail(E_FOCUS);
   return ok !== 'text';
 }
@@ -616,7 +616,7 @@ async function waitForIdle(tab: TabSession, step: JsonRecord, deadline: number):
   tab.check();
   // A recipe goes on with a page that never rests: its next step looks for its element.
   if (step.__daemon) return {};
-  fail('WAIT_TIMEOUT');
+  fail(E_WAIT);
 }
 
 function hasRecentRequest(starts: Iterable<number>, time: number): boolean {
@@ -651,7 +651,7 @@ function elementWait(run: StepRun, step: JsonRecord) {
     }
     if (target) {
       try {
-        if (await callScript(await resolve(run, target), 'elementCondition', [state, ...(def(vc) ? [vc] : [])])) return { matched: true, ref: target };
+        if (await callScript(await resolve(run, target), S_COND, [state, ...(def(vc) ? [vc] : [])])) return { matched: true, ref: target };
         return;
       } catch (e) { if (errMsg(e) !== E_STALE) throw e; }
     }
@@ -710,7 +710,7 @@ async function waitFor(tab: TabSession, step: JsonRecord, nav?: Navigation, elem
     }
     await pause(tab, fast ? min(250, deadline - now()) : 300);
   }
-  fail('WAIT_TIMEOUT');
+  fail(E_WAIT);
 }
 
 const waitLoad = (tab: TabSession, nav?: Navigation) => waitFor(tab, { load: true, timeoutMs: 20_000 }, nav);
@@ -724,7 +724,7 @@ const unsaved = { type: 'beforeunload', message: '' };
 // A move inside the same document asks nothing and loses nothing, so the page must stay as it is.
 async function leaving(tab: TabSession, stays?: unknown) {
   // Accepting empties the page before it moves. What the user typed in a tab they shared is not the agent's to drop.
-  if (stays || !await asksToStay(tab.tabId, tab.onDlg?.action === 'accept' && !sharedOrigin(tab.tabId))) return;
+  if (stays || !await asksToStay(tab.tabId, tab.onDlg?.action === S_ACC && !sharedOrigin(tab.tabId))) return;
   tab.popup = unsaved;
   checkDialog(tab);
 }
@@ -743,30 +743,30 @@ const E_SHARED = 'SHARED_TAB_SITE';
 const guards: Record<number, number> = {};
 /** While the agent acts on a tab the user shared, no link, form or script may take it to another site: the request never leaves, so the page stays. */
 export async function keepSite<T>(tab: TabSession, fn: () => Promise<T>): Promise<T> {
-  const site = sharedOrigin(tab.tabId);
+  const { tabId, root } = tab, site = sharedOrigin(tabId);
   if (!site) return fn();
   tab.keepsDraft = true;
-  const main = (await frameTree(tab.root)).frame.id;
-  const end = async () => evaluate(tab.root, pageCall(await pageScript('siteGuard'), false));
+  const main = (await frameTree(root)).frame.id;
+  const end = async () => evaluate(root, pageCall(await pageScript(S_GUARD), false));
   let identifier: string | undefined, passed: string | undefined;
   const stopped = (away: unknown = true) => { tab.popup = away === 'draft' ? unsaved : { type: '', message: '', away: true }; };
   const guard = (src: chrome.debugger.DebuggerSession, method: string, params?: object) => {
-    if (src.tabId !== tab.tabId || method !== 'Fetch.requestPaused') return;
+    if (src.tabId !== tabId || method !== 'Fetch.requestPaused') return;
     const { requestId, frameId, request, redirectedRequestId } = params as { requestId: string; frameId: string; redirectedRequestId?: string; request: { url: string; headers?: Record<string, string> } };
     // When the agent pressed nothing, a move from this page or from none (the address bar) is the user's, and so is what it redirects to.
-    const from = request.headers?.Referer, out = !isHandedOver(tab.tabId) && frameId === main && originOf(request.url) !== site,
-      away = out && (redirectedRequestId ? redirectedRequestId !== passed : now() - pressedAt[tab.tabId]! < 1000 || (from && originOf(from) !== site));
+    const from = request.headers?.Referer, out = !isHandedOver(tabId) && frameId === main && originOf(request.url) !== site,
+      away = out && (redirectedRequestId ? redirectedRequestId !== passed : now() - pressedAt[tabId]! < 1000 || (from && originOf(from) !== site));
     if (away) stopped(); else if (out) passed = requestId;
-    void q(send(tab.root, away ? 'Fetch.failRequest' : 'Fetch.continueRequest', { requestId, ...(away && { errorReason: 'Aborted' }) }));
+    void q(send(root, away ? 'Fetch.failRequest' : 'Fetch.continueRequest', { requestId, ...(away && { errorReason: 'Aborted' }) }));
   };
   onDebugger(guard);
-  guards[tab.tabId] = (guards[tab.tabId] ?? 0) + 1;
+  guards[tabId] = (guards[tabId] ?? 0) + 1;
   try {
     // A letter or a release adds nothing to what the press before it found.
-    presses[tab.tabId] = async (p = {}) => q(evaluate(tab.root, pageCall(await pageScript('siteGuard'), 'press', ...(/^[^ ]$/.test(p.key as string) || /[RU]/.test(String(p.type)) ? [] : [await ask(tab.tabId, null, 1000) !== false]))));
-    await send(tab.root, 'Fetch.enable', { patterns: [{ resourceType: 'Document' }] });
+    presses[tabId] = async (p = {}) => q(evaluate(root, pageCall(await pageScript(S_GUARD), 'press', ...(/^[^ ]$/.test(p.key as string) || /[RU]/.test(String(p.type)) ? [] : [await ask(tabId, null, 1000) !== false]))));
+    await send(root, 'Fetch.enable', { patterns: [{ resourceType: 'Document' }] });
     // The page now open and each one that follows it on the same site.
-    ({ identifier } = await send<{ identifier: string }>(tab.root, PG_ADD_DOC, { source: pageCall(await pageScript('siteGuard'), true), runImmediately: true }));
+    ({ identifier } = await send<{ identifier: string }>(root, PG_ADD_DOC, { source: pageCall(await pageScript(S_GUARD), true), runImmediately: true }));
     const res = await fn();
     // A click answers before the page asks for the next one.
     await sleep(300);
@@ -782,8 +782,8 @@ export async function keepSite<T>(tab: TabSession, fn: () => Promise<T>): Promis
   } finally {
     offDebugger(guard);
     // A cancelled action may end after the next one began, which still needs the guard. An open dialog would keep the page from answering.
-    void sendQ(tab.root, PG_REM_DOC, { identifier });
-    if (!--guards[tab.tabId]!) { delete presses[tab.tabId]; void q(end()); await q(send(tab.root, 'Fetch.disable')); }
+    void sendQ(root, PG_REM_DOC, { identifier });
+    if (!--guards[tabId]!) { delete presses[tabId]; void q(end()); await q(send(root, 'Fetch.disable')); }
   }
 }
 
@@ -842,7 +842,7 @@ async function scroll(run: StepRun, step: JsonRecord): Promise<JsonRecord> {
 }
 
 async function runStep(run: StepRun, step: JsonRecord, maxChars: number, origin?: string): Promise<JsonRecord> {
-  const { t: tab } = run, ref = () => str(step, 'ref'), dm = isRecord(step.__daemon);
+  const { t: tab } = run, ref = () => str(step, 'ref'), dm = isRecord(step.__daemon), el = () => resolve(run, ref(), origin);
   switch (step.do) {
     case 'tree': return { ...await readPageTree(tab, {
       maxChars, ...(nonEmpty(step.scope) && { scope: step.scope }),
@@ -850,8 +850,8 @@ async function runStep(run: StepRun, step: JsonRecord, maxChars: number, origin?
     }) };
     case 'click': {
       if (dm) {
-        const el = await resolve(run, ref(), origin), copied = q(callScript<string>(el, 'captureCopy'));
-        await click(run, el, step, origin);
+        const node = await el(), copied = q(callScript<string>(node, 'captureCopy'));
+        await click(run, node, step, origin);
         return { text: await copied || fail('SECRET_NOT_COPIED') };
       }
       return click(run, def(step.at) ? await atPoint(run, step.at) : ref(), step, origin);
@@ -870,15 +870,15 @@ async function runStep(run: StepRun, step: JsonRecord, maxChars: number, origin?
       if (pw && nonEmpty(done.origin)) run.pw = done.origin;
       return done;
     }
-    case 'select': return select(tab, await resolve(run, ref(), origin), str(step, 'value'));
+    case 'select': return select(tab, await el(), str(step, 'value'));
     case 'choose': return choose(run, ref(), str(step, 'option'), origin);
     case 'check': {
-      const el = await resolve(run, ref(), origin), want = step.checked !== false;
-      const state = await callScript(el, 'checkState');
+      const node = await el(), want = step.checked !== false;
+      const state = await callScript(node, 'checkState');
       if (state === null) fail('NOT_CHECKABLE');
       if (state === want) return { checked: want, changed: false };
-      const clicked = await click(run, el, { force: step.force }, origin);
-      if (await callScript(el, 'checkState') !== want) fail('CHECK_FAILED');
+      const clicked = await click(run, node, { force: step.force }, origin);
+      if (await callScript(node, 'checkState') !== want) fail('CHECK_FAILED');
       return { ...clicked, checked: want, changed: true };
     }
     case 'press': return press(run, str(step, 'key'), isStr(step.ref) ? step.ref : undefined, origin, step.holdMs);
@@ -938,20 +938,20 @@ async function inspectAction(run: StepRun, step: JsonRecord, origin?: string, ba
   const url = frame?.securityOrigin ?? '';
   const typed = act === 'type' ? str(step, 'text') : '';
   const key = act === 'press' ? parseKey(str(step, 'key')).key : typed.includes('\n') ? 'Enter' : typed.includes(' ') ? ' ' : '';
-  const enter = key === 'Enter', actLike = flag(act, 32);
-  const oauth = enter || key === ' ' || actLike ? classifyAction(frame?.url ?? '') : undefined;
+  const enter = key === 'Enter', actLike = flag(act, 32), keyed = /^(?:Enter| |Delete|Backspace|#)$/.test(key);
+  const oauth = keyed || actLike ? classifyAction(frame?.url ?? '') : undefined;
   const node = hit ?? ref, point = node && !target.sessionId ? { backendNodeId: node.backendNodeId } : undefined;
   const identity = [target.sessionId, node?.backendNodeId, frame?.loaderId, frame?.url];
-  const base = (delicate: boolean, extra?: { kind?: typeof oauth; label?: string | undefined; canvas?: boolean; verb?: unknown }) => ({ url, point, kind: oauth, delicate, identity, ...extra });
+  const base = (delicate: boolean, extra?: { kind?: typeof oauth; label?: string | undefined; canvas?: boolean; verb?: unknown }) => ({ url, point, kind: oauth, identity, ...extra, delicate: delicate || /accept/.test(jStr(step.dialog)) });
   if (def(step.at) && !hit?.objectId) return typed ? fail(E_FOCUS) : base(true);
   if (typed && hit?.objectId) {
-    if (target.sessionId) fail('FOCUS_IN_FRAME');
+    if (target.sessionId) fail(E_FOC_FR);
     run.focus ??= rawEl(target, hit.objectId);
   }
   if (hit?.canvas) return base(!!oauth, { canvas: true });
   const ch = hit && !typed ? undefined : await choiceRisk(run, step, origin);
   if (ch) return base(true, { kind: oauth ?? riskKind(ch[1]), label: clip(redactSensitiveText(ch[0])) });
-  if (enter || key === ' ' || hit || actLike) {
+  if (keyed || hit || actLike) {
     s.set(target.sessionId ?? '', target);
     const oid = hit?.objectId ?? el?.o ?? run.focus?.o ?? await focusedObject(run, target);
     if (oid) {
@@ -959,26 +959,28 @@ async function inspectAction(run: StepRun, step: JsonRecord, origin?: string, ba
       identity.push(...dests);
       if (origin && batch && dests[0] && originOf(dests[0]) !== origin) fail(E_GOTO);
       const btn = enter ? await callObj(run, target, oid, 'defaultButton') : undefined;
-      const [submits, seen, ax] = await all([callScript<boolean | string>(where, 'submission', [enter, key === ' ', enter && typed.indexOf('\n') > 0]), typed ? '' : q(callScript(btn ? rawEl(target, btn) : where, 'shownText')), partialAX(target, { objectId: btn ?? oid })]);
-      const [shown, which] = (isStr(seen) ? seen : '').split('\0');
-      if (submits === 'frame') fail('FOCUS_IN_FRAME');
+      const [submits, seen, ax] = await all([callScript<boolean | string>(where, 'submission', [enter, key === ' ', enter && typed.indexOf('\n') > 0, key, step.key, !!btn]), typed ? '' : q(callScript(btn ? rawEl(target, btn) : where, 'shownText')), partialAX(target, { objectId: btn ?? oid })]);
+      const [shown, which, differs] = (isStr(seen) ? seen : '').split('\0');
+      if (submits === 'frame') fail(E_FOC_FR);
       let n = ax?.nodes?.[0];
       while (n?.parentId && !/^(button|link|menuitem\w*|checkbox|switch|radio|option)$/.test(n.role?.value ?? '')) {
         n = ax.nodes?.find(c => c.nodeId === n?.parentId);
       }
       // Outside any button, the field itself and not the title of the page.
       if (!n?.parentId) n = ax?.nodes?.[0];
-      const name = n?.name?.value, found = n?.role?.value, role = shown && /^(?:RootWebArea|generic|none)?$/.test(found ?? '') ? 'button' : found, chRole = /^(checkbox|switch|radio|option)$/.test(role ?? '') ? 'menuitem' : role;
+      const name = n?.name?.value, found = n?.role?.value ?? '';
       // Found by the tester on 2026-12-24: "Pagar 900 € ahora" whose accessible name said "Cancelar" was pressed without asking.
-      const label = shown && (classifyAction('', chRole, shown) || isDelicate(chRole === 'menuitem' ? 'button' : role, shown)) ? shown : name;
-      const kind = oauth ?? dests.map(u => classifyAction(u)).find(Boolean) ?? classifyAction('', chRole, label);
-      return base(!!kind || isDelicate(role?.startsWith('menuitem') || role === 'option' ? 'button' : role, label, submits === true), { kind, verb: submits && 'click', label: label && redactSensitiveText(which ? label + ' · ' + which : label) });
+      const risky = shown && optionRisk(shown), label = risky || differs && !optionRisk(name ?? '') ? shown : name;
+      const role = risky || shown && /^(?:RootWebArea|generic|none)?$/.test(found) || /^(?:option$|menuitem)/.test(found) ? 'button' : found;
+      const kind = oauth ?? dests.map(u => classifyAction(u)).find(Boolean) ?? classifyAction('', /^(?:checkbox|switch|radio)$/.test(role) ? 'button' : role, label);
+      return base(!!kind || isDelicate(role, label, submits === true || dests.some(u => riskyLink(u, act === 'download'))), { kind, verb: submits && 'click', label: label && redactSensitiveText(which ? label + ' · ' + which : label) });
     }
     if (enter) return base(true);
   }
   // Which field it fills, so the person knows what they allow.
   const name = ref && (await q(partialAX(target, { backendNodeId: ref.backendNodeId })))?.nodes?.[0]?.name?.value;
-  return base(!!oauth, { label: redactSensitiveText(name ?? step.key as string ?? key) });
+  const value = el && act === 'fill' && !step.dialog && !daemonOf(step).password ? await q(callScript(el, 'readText', [step.value])) : '';
+  return base(!!oauth, { label: redactSensitiveText([name ?? step.key ?? key, value].filter(Boolean).join(': ')) });
 }
 
 export function tryParseFind(raw: unknown): FindQuery | undefined {
@@ -1055,10 +1057,10 @@ function parseCapture(v: unknown): NetworkCapture | undefined {
   return { ...(def(urlContains) && { urlContains: urlContains as string }), ...(def(maxChars) && { maxChars: maxChars as number }), ...(full === true && { full }) };
 }
 
-export async function runSteps(tab: TabSession, args: JsonRecord, sendPdf?: (step: number, pdf: PdfPayload) => boolean,
+export async function runSteps(tab: TabSession, args: JsonRecord, sendPdf?: (step: number, pdf: PdfPayload | { on: boolean }) => boolean,
   more?: { approvedLabel?: string }): Promise<JsonRecord> {
-  const objectGroup = uuid(), targets = mp<string, Target>(), readOnly = args.readOnly === true;
-  const opened = readOnly ? undefined : trackOpenedTabs(tab.tabId), daemon = daemonOf(args);
+  const { tabId, root } = tab, objectGroup = uuid(), targets = mp<string, Target>(), readOnly = args.readOnly === true;
+  const opened = readOnly ? undefined : trackOpenedTabs(tabId), daemon = daemonOf(args);
   const run: StepRun = { t: tab, g: objectGroup, s: targets, f: daemon.folder };
   try {
     const result: JsonRecord = await withEmulation(tab, args.emulate, async () => {
@@ -1068,13 +1070,13 @@ export async function runSteps(tab: TabSession, args: JsonRecord, sendPdf?: (ste
         const maxChars = clamp(Number(args.maxChars) || 15_000, 500, 100_000), { expectedOrigin } = args;
         if (def(expectedOrigin) && !isStr(expectedOrigin)) inv('ORIGIN');
         const origin = def(expectedOrigin) ? originOf(expectedOrigin as string) : undefined;
-        const curOrigin = async () => origin ?? await readFrameOrigin(tab.root) ?? '';
+        const curOrigin = async () => origin ?? await readFrameOrigin(root) ?? '';
         const batchOk = (l: Awaited<ReturnType<typeof readLevel>>, u: string) => batchApproval(l, u, daemon);
         const results: JsonRecord[] = [], stepResults: JsonRecord[] = [], records = steps.map(r => isRecord(r) ? r : {});
         const hasStep = (fn: (s: JsonRecord) => boolean) => records.some(fn);
         const recipe = daemon.recipe === true, batch = isStr(daemon.planId), probe = daemon.probe === true, evidence = daemon.evidence !== false && !probe;
         if (probe) requireWrite(await readLevel());
-        const probeOrigin = probe ? origin ?? await readFrameOrigin(tab.root) : undefined;
+        const probeOrigin = probe ? origin ?? await readFrameOrigin(root) : undefined;
         if (readOnly && hasStep(s => s.do !== 'wait' || def(s.dialog))) fail(E_DENIED);
         const includeSteps = isBool(args.continueOnError) || hasStep(s => isStr(s.id) || def(s.find) || def(s.toFind) || def(s.urlContains) || s.idle === true);
         await all([
@@ -1117,15 +1119,16 @@ export async function runSteps(tab: TabSession, args: JsonRecord, sendPdf?: (ste
           let before: Awaited<ReturnType<typeof image>> = undefined, pdf: PdfPayload | undefined, navAtAction = tab.navs;
           const bound = flag(name, 8) ? origin : undefined;
           delete tab.dlg; delete tab.popup;
+          if (daemon.item) { tab.item = ` (${daemon.item})`; tab.ask = on => { if (!sendPdf?.(index, { on })) fail(E_CANCEL); }; }
           try {
             tab.check();
-            const policy = parseDialog(step.dialog), mark = daemonOf(step), secret = isStr(mark.secret) ? mark.secret : '';
+            const policy = parseDialog(step.dialog), accepts = policy?.action === S_ACC, mark = daemonOf(step), secret = isStr(mark.secret) ? mark.secret : '';
             const changes = flag(name, 3) || def(policy) || !!secret;
             const level = batch || changes || name === 'eval' || name === 'hover' || name === 'scroll' ? await readLevel() : undefined;
             if (level) requireWrite(level);
             const guard = level && tab.signal && actionGuards.get(tab.signal);
             let doc: Awaited<ReturnType<typeof frameTree>>['frame'] | undefined;
-            const onSite = () => checkOrigin(tab.root, origin, undefined, flag(name, 2));
+            const onSite = () => checkOrigin(root, origin, undefined, flag(name, 2));
             await onSite();
             if (batch && level && !probe) batchOk(level, await curOrigin());
             if (probe && (flag(name, 128) || policy || secret || mark.password || def(step.fromEnv) || def(step.saveSecret) || def(step.newPassword) || step.samePassword)) fail(E_PROBE);
@@ -1137,18 +1140,18 @@ export async function runSteps(tab: TabSession, args: JsonRecord, sendPdf?: (ste
             for (let i = 0; step.load === true && i < (recipe ? 15 : 6) && seqBefore === (tab.navs ?? 0); i++) await pause(tab, 100);
 
             const execute = async (located: JsonRecord) => {
-              if (located !== step) await checkOrigin(tab.root, bound);
+              if (located !== step) await checkOrigin(root, bound);
               approval = {};
               run.focus = undefined;
               if ((name === 'press' && !located.ref || name === 'type') && !def(located.at)) {
-                run.focus = isStr(located.ref) ? await resolve(run, located.ref, origin) : await pinFocus(run, tab.root);
+                run.focus = isStr(located.ref) ? await resolve(run, located.ref, origin) : await pinFocus(run, root);
               }
-              const scheduled = daemon.approval === 'schedule';
+              const scheduled = daemon.approval === 'schedule', allowSrc = (u: string) => batch && !probe ? batchOk(level!, u) : probe || scheduled;
               if (level && name === 'goto') {
-                const from = await q(readFrameOrigin(tab.root));
-                const approvedBy = await approveNavigation(level, gotoUrl, from, tab, batch && !probe ? batchOk(level, gotoUrl) : probe || scheduled);
+                const from = await q(readFrameOrigin(root));
+                const approvedBy = await approveNavigation(level, gotoUrl, from, tab, allowSrc(gotoUrl), accepts);
                 if (approvedBy === 'user') approval = { delicate: true, approvedBy };
-              } else if (level && changes && (batch || probe || level === 'ask_all' || secret || def(located.at) || flag(name, 32) || name === 'press'
+              } else if (level && changes && (batch || probe || level === 'ask_all' || secret || accepts || def(located.at) || flag(name, 32) || name === 'press'
                 || (name === 'type' && /[\n ]/.test((located.text ?? '') as string)) || await choiceRisk(run, located, origin))) {
                 const inspect = async () => {
                   const judge = (at: JsonRecord) => inspectAction(run, at, origin, batch || probe || def(more));
@@ -1165,8 +1168,8 @@ export async function runSteps(tab: TabSession, args: JsonRecord, sendPdf?: (ste
                 };
                 const info = await inspect();
                 if (probe && (info.delicate || info.canvas)) fail(E_PROBE);
-                if (more && (info.delicate || !info.label || info.url !== origin || isDelicate('button', info.label))) fail('MORE_CONTROL_DELICATE');
-                const src = batch && !probe ? batchOk(level, info.url) : probe || scheduled || (def(more) && more!.approvedLabel === info.label);
+                if (more && (info.delicate || !info.label || info.url !== origin || isDelicate('button', info.label))) fail(E_MORE_DEL);
+                const src = allowSrc(info.url) || (def(more) && more!.approvedLabel === info.label);
                 // The log also says which button the user refused.
                 if (info.delicate) approval = { delicate: true, label: info.label };
                 const approvedBy = await approveAction(level, info.verb ? 'click' : name, info, tab, src, async () => {
@@ -1184,13 +1187,13 @@ export async function runSteps(tab: TabSession, args: JsonRecord, sendPdf?: (ste
               if (level) {
                 // A step that only waits or reads may find the page that the click before it opened.
                 if (guard && doc) {
-                  await guard(tab.tabId);
-                  const current = (await frameTree(tab.root)).frame;
+                  await guard(tabId);
+                  const current = (await frameTree(root)).frame;
                   if (doc.loaderId !== current.loaderId || doc.securityOrigin !== current.securityOrigin) fail(E_CHG);
                   await onSite();
                 }
                 if (level !== await readLevel()) fail(E_CHG);
-                if (batch && !probe) batchOk(level, await readFrameOrigin(tab.root) ?? '');
+                if (batch && !probe) batchOk(level, await readFrameOrigin(root) ?? '');
               }
               tab.check();
               if (limiter?.current()) fail(E_RATE);
@@ -1202,7 +1205,7 @@ export async function runSteps(tab: TabSession, args: JsonRecord, sendPdf?: (ste
 
             const find = async (until: number): Promise<JsonRecord> => {
               // The page the element is found in, which may not be the one the step before left.
-              doc = guard && changes ? (await frameTree(tab.root)).frame : undefined;
+              doc = guard && changes ? (await frameTree(root)).frame : undefined;
               try { return await locate(tab, step); } catch (e) {
                 // The page may still be drawing what the step before opened. A recipe goes much faster than the person who recorded it.
                 if (now() >= until || !def(step.find) || !/^FIND_NO_MATCH$|^REF_STALE|context|navigated/i.test(errMsg(e))) throw e;
@@ -1220,19 +1223,23 @@ export async function runSteps(tab: TabSession, args: JsonRecord, sendPdf?: (ste
             if (pdf && !sendPdf?.(index, pdf)) fail('PDF_SAVE_FAILED');
             const dialog = dialogResult(tab);
             if (approval.delicate && evidence) {
-              for (let i = 0; i < 10 && tab.navs === navAtAction; i++) await pause(tab, 100);
+              for (let i = 0; i < 10 && tab.navs === navAtAction; i++) {
+                await pause(tab, 100);
+                if (i >= 1 && tab.navs === navAtAction && !tab.reqs.size) break;
+              }
               if (tab.navs !== navAtAction) await q(waitFor(tab, { load: true, timeoutMs: 5000 }));
             }
-            await checkOrigin(tab.root, origin);
+            await checkOrigin(root, origin);
             const after = (approval.delicate || shot) && !secret ? await image() : undefined;
             results.push({ ...base, ok: true, ...dialog, ...(action === 'tree' ? { tree: res }
               : { ...res, ...approval, ...(repairedFind && { repairedFind }), ...((before || after) && { evidence: { before, after } }) }) });
             stepResults.push({ ...entry, ok: true, ...(action === 'read' && { value: res.text }), ...dialog, ...approval });
           } catch (e) {
-            if (probe && errMsg(e) === E_PROBE) { probeStop = index; break; }
+            const em = errMsg(e);
+            if (probe && em === E_PROBE) { probeStop = index; break; }
             const lost = debuggerLost(e);
-            if (lost) void q(guardForeignFrames(tab.tabId));
-            const code = lost ? 'TAB_DISCONNECTED' : /^\{.*context/.test(errMsg(e)) ? 'PAGE_CHANGED' : errMsg(e) || 'STEP_FAILED';
+            if (lost) void q(guardForeignFrames(tabId));
+            const code = lost ? 'TAB_DISCONNECTED' : /^\{.*context/.test(em) ? 'PAGE_CHANGED' : em || 'STEP_FAILED';
             stopped = lost || /^(?:CANCELLED|RUN_DEADLINE|APPROVAL_TA|TAB_NOT_AUTHORIZED|TAB_CLOSED|BATCH_APPROVAL|RATE_LIMIT|ORIGIN_CHANGED|SITE_BLOCKED)/.test(code);
             if (!stopped) await settleDialog(tab);
             const unexpected = stopped ? undefined : dialogError(tab), detail = ((unexpected ?? e) as { detail?: JsonRecord } | null)?.detail;
@@ -1250,7 +1257,7 @@ export async function runSteps(tab: TabSession, args: JsonRecord, sendPdf?: (ste
           }
         }
         if (probe && probeOrigin) {
-          try { run.focus = undefined; requireWrite(await readLevel()); tab.check(); await checkOrigin(tab.root, probeOrigin); await press(run, 'Escape', undefined, probeOrigin); } catch { /* Cleanup best effort. */ }
+          try { run.focus = undefined; requireWrite(await readLevel()); tab.check(); await checkOrigin(root, probeOrigin); await press(run, 'Escape', undefined, probeOrigin); } catch { /* Cleanup best effort. */ }
         }
         const rateLimit = limiter?.current(), rateFailure = !!rateLimit && (rateLimit.status === 429 || results.length < records.length || !ok);
         limiter?.stop();
@@ -1281,7 +1288,7 @@ export async function runSteps(tab: TabSession, args: JsonRecord, sendPdf?: (ste
     if (newTabs?.length && daemon.probe !== true) result.newTabs = newTabs;
     return result;
   } finally {
-    if (run.h) await q(mouseEv(tab.root, MR, { x: -1, y: -1, button: BTN_BY_BIT[run.h & -run.h], buttons: 0 }));
+    if (run.h) await q(mouseEv(root, MR, { x: -1, y: -1, button: BTN_BY_BIT[run.h & -run.h], buttons: 0 }));
     opened?.stop();
     if (targets.size) await all([...targets.values()].map(t => releaseGroup(t, objectGroup)));
   }

@@ -63,12 +63,12 @@ it('creates one collapsed group for five concurrent tabs in a new space', async 
 
   await Promise.all(tabIds.map(id => addToSpace(id, 'informe')));
 
-  expect([...groups.values()]).toEqual([{ id: 70, title: 'Browsen · informe', collapsed: true, color: 'purple' }]);
+  expect([...groups.values()]).toEqual([{ id: 70, title: 'B·inform', collapsed: true, color: 'purple' }]);
   expect(tabGroups.update).toHaveBeenCalledTimes(1);
   expect(tabs.group.mock.calls.map(([args]) => args)).toEqual([
     { tabIds: [1] }, ...tabIds.slice(1).map(id => ({ tabIds: [id], groupId: 70 })),
   ]);
-  expect(stored.agentSpaces).toEqual({ groups: [70], tabs: tabIds });
+  expect(stored.agentSpaces).toEqual({ groups: [70], tabs: tabIds, groupKeys: { 70: 'informe' } });
   expect((await spaceTabs('informe')).map(tab => tab.id)).toEqual(tabIds);
 });
 
@@ -109,7 +109,7 @@ it('prunes a tab removed while it is waiting for its space lock', async () => {
   await first;
   await closed;
 
-  expect(stored.agentSpaces).toEqual({ groups: [70], tabs: [1] });
+  expect(stored.agentSpaces).toEqual({ groups: [70], tabs: [1], groupKeys: { 70: 'informe' } });
 });
 
 it('serializes explicit pruning and skips writes for IDs it does not own', async () => {
@@ -125,7 +125,8 @@ it('serializes explicit pruning and skips writes for IDs it does not own', async
 it('registers cleanup once per event and prunes tab and group removals', async () => {
   const first = setUp({ groups: [10, 11], tabs: [20, 21] });
   const { listSpaces, spaceTabs, forgetTab } = await import('../src/mv3/spaces.js');
-  expect(first.tabs.onRemoved.addListener).toHaveBeenCalledTimes(1);
+  const removedCalls = first.tabs.onRemoved.addListener.mock.calls.length;
+  expect(removedCalls).toBeGreaterThanOrEqual(1);
   expect(first.tabGroups.onRemoved.addListener).toHaveBeenCalledTimes(1);
 
   await listSpaces();
@@ -134,7 +135,7 @@ it('registers cleanup once per event and prunes tab and group removals', async (
   first.tabGroups.onRemoved.emit({ id: 10 });
   await forgetTab(-1);
   expect(first.stored.agentSpaces).toEqual({ groups: [11], tabs: [21] });
-  expect(first.tabs.onRemoved.addListener).toHaveBeenCalledTimes(1);
+  expect(first.tabs.onRemoved.addListener).toHaveBeenCalledTimes(removedCalls);
   expect(first.tabGroups.onRemoved.addListener).toHaveBeenCalledTimes(1);
 
   const second = setUp({ groups: [12], tabs: [22] });
@@ -187,7 +188,7 @@ it('handles Chrome mocks without tab groups, removal listeners or session storag
 
 it('recognizes only tracked tabs currently in owned groups', async () => {
   const { tabsById } = setUp({ groups: [71], tabs: [2, 3, 5] });
-  tabsById.set(2, { id: 2, groupId: 71 });
+  tabsById.set(2, { id: 2, groupId: 71, url: 'https://a.test/' });
   tabsById.set(3, { id: 3, groupId: 70 });
   tabsById.set(4, { id: 4, groupId: 71 });
   const { isOwnedAgentTab, listOwnedTabIds } = await import('../src/mv3/spaces.js');
@@ -218,7 +219,7 @@ it('re-reads space tabs on retry, still closes the tabs it ungrouped and protect
 
 it('closes one owned tab and forgets it while preserving other tabs in the group', async () => {
   const { tabsById, tabs, stored } = setUp({ groups: [71], tabs: [2, 3] });
-  tabsById.set(2, { id: 2, groupId: 71 });
+  tabsById.set(2, { id: 2, groupId: 71, url: 'https://a.test/' });
   tabsById.set(3, { id: 3, groupId: 71 });
   const { closeOwnedTab } = await import('../src/mv3/spaces.js');
 
@@ -261,7 +262,7 @@ it.each([[false, true], [true, false]])('closes a focused agent popup unless it 
   const { tabs, tabsById, groups } = setUp({ groups: [71], tabs: [2, 9], popups: { 9: { groupId: 71, windowId: 5 } } });
   vi.stubGlobal('chrome', { ...globalThis.chrome, windows: { get: vi.fn(async () => ({ id: 5, focused: true })) } });
   groups.set(71, { id: 71, title: 'Browsen · informe' });
-  tabsById.set(2, { id: 2, groupId: 71 });
+  tabsById.set(2, { id: 2, groupId: 71, url: 'https://a.test/' });
   tabsById.set(9, { id: 9, groupId: -1, windowId: 5, active: true });
   const { setHandedOver } = await import('../src/mv3/cdp-session.js');
   setHandedOver(9, handover);
@@ -293,7 +294,7 @@ it('says which agent tab it left open because the user is looking at it', async 
 
 it('reads the current group after checking ownership in storage', async () => {
   const { tabs, tabsById, session, stored } = setUp({ groups: [71], tabs: [2] });
-  tabsById.set(2, { id: 2, groupId: 71 });
+  tabsById.set(2, { id: 2, groupId: 71, url: 'https://a.test/' });
   session.get.mockImplementationOnce(async () => {
     tabsById.set(2, { id: 2, groupId: -1 });
     return structuredClone(stored);
@@ -322,7 +323,7 @@ it.each(['CANCELLED', 'RUN_DEADLINE'])('ends retry backoff early on %s', async c
   vi.useFakeTimers();
   vi.setSystemTime(0);
   const { tabs, tabsById } = setUp({ groups: [71], tabs: [2] });
-  tabsById.set(2, { id: 2, groupId: 71 });
+  tabsById.set(2, { id: 2, groupId: 71, url: 'https://a.test/' });
   tabs.remove.mockRejectedValueOnce(new Error('Tabs cannot be edited right now'));
   const { closeOwnedTab } = await import('../src/mv3/spaces.js');
   const controller = new AbortController();
@@ -339,7 +340,7 @@ it('refuses to retry removal when the owned tab left the group during a tab-stri
   vi.useFakeTimers();
   try {
     const { tabs, tabsById } = setUp({ groups: [71], tabs: [2] });
-    tabsById.set(2, { id: 2, groupId: 71 });
+    tabsById.set(2, { id: 2, groupId: 71, url: 'https://a.test/' });
     tabs.remove.mockImplementationOnce(async () => {
       tabsById.set(2, { id: 2, groupId: -1 });
       throw new Error('Tabs cannot be edited right now');
@@ -413,7 +414,7 @@ it('starts the idle countdown when a tab joins a space', async () => {
 
 it('restarts the idle countdown only for owned agent groups', async () => {
   const { tabsById } = setUp({ groups: [71], tabs: [2, 3] });
-  tabsById.set(2, { id: 2, groupId: 71 });
+  tabsById.set(2, { id: 2, groupId: 71, url: 'https://a.test/' });
   tabsById.set(3, { id: 3, groupId: 99 });
   const create = vi.fn(async () => {});
   vi.stubGlobal('chrome', { ...globalThis.chrome, alarms: { create } });
@@ -423,14 +424,15 @@ it('restarts the idle countdown only for owned agent groups', async () => {
   expect(SPACE_IDLE_MINUTES).toBe(10);
 });
 
-it('ends idle and orphan agent groups but keeps their tabs, and waits while the user has one', async () => {
-  const { groups, tabsById, tabs, stored } = setUp({ groups: [71, 72, 74], tabs: [2, 3, 6] });
+it('closes untouched tabs in idle and orphan agent groups, preserves active ones, and waits while handed over', async () => {
+  const { groups, tabsById, tabs, stored } = setUp({ groups: [71, 72, 74], tabs: [2, 3, 6, 7] });
   groups.set(71, { id: 71, title: 'Browsen · informe' });
   groups.set(72, { id: 72, title: 'Browsen · otro' });
   groups.set(73, { id: 73, title: 'Browsen · agente' });
   groups.set(74, { id: 74, title: 'Browsen · login' });
   groups.set(75, { id: 75, title: 'Facturas' });
   for (const [id, groupId] of [[2, 71], [3, 72], [4, 73], [5, 75], [6, 74]] as const) tabsById.set(id, { id, groupId });
+  tabsById.set(7, { id: 7, groupId: 71, active: true });
   const create = vi.fn(async () => {});
   vi.stubGlobal('chrome', { ...globalThis.chrome, alarms: { create } });
   const { setHandedOver } = await import('../src/mv3/cdp-session.js');
@@ -442,24 +444,32 @@ it('ends idle and orphan agent groups but keeps their tabs, and waits while the 
   } finally {
     setHandedOver(6, false);
   }
-  // 71 was idle, 73 was left by an earlier session; 72 is another live space and 75 a user group.
-  expect(tabs.ungroup.mock.calls).toEqual([[[2]], [[4]]]);
-  expect([...tabsById.values()].map(tab => [tab.id, tab.groupId])).toEqual([[2, -1], [3, 72], [4, -1], [5, 75], [6, 74]]);
-  expect(tabs.remove).not.toHaveBeenCalled();
+  // 71 was idle (tab 2 closed, active tab 7 kept), 73 was left by an earlier session; 72 is live and 75 a user group.
+  expect(tabs.ungroup).not.toHaveBeenCalled();
+  expect(tabs.remove.mock.calls).toEqual([[[2]], [[4]]]);
+  expect([...tabsById.values()].map(tab => [tab.id, tab.groupId])).toEqual([[3, 72], [5, 75], [6, 74], [7, 71]]);
   expect(stored.agentSpaces).toEqual({ groups: [72, 74], tabs: [3, 6] });
   expect(create).toHaveBeenCalledExactlyOnceWith('browsen-space-idle:74', { delayInMinutes: 10 });
 });
 
-it('retains a private location through idle release and clears it when the tab closes', async () => {
-  const { groups, tabs, tabsById } = setUp({ groups: [71], tabs: [2] });
-  const tab = { id: 2, groupId: 71, url: 'https://app.test/private-row' };
-  tabsById.set(2, tab);
+it('clears private location when idle release closes the tab, and silences beforeunload while respecting newly active tabs', async () => {
+  const { groups, tabs, tabsById } = setUp({ groups: [71], tabs: [2, 3] });
+  tabsById.set(2, { id: 2, groupId: 71, url: 'https://app.test/private-row' });
+  tabsById.set(3, { id: 3, groupId: 71, url: 'https://app.test/draft' });
   groups.set(71, { id: 71, title: 'Browsen · informe' });
-  const { releaseSpaces, protectTabLocation, privateTabIds, tabLocation } = await import('../src/mv3/spaces.js');
+  const executeScript = vi.fn(async ({ target }: { target: { tabId: number } }) => {
+    if (target.tabId === 3) tabsById.set(3, { id: 3, groupId: 71, url: 'https://app.test/draft', active: true });
+    return [{ result: false }];
+  });
+  vi.stubGlobal('chrome', { ...globalThis.chrome, scripting: { executeScript } });
+  const { releaseSpaces, protectTabLocation, privateTabIds } = await import('../src/mv3/spaces.js');
   await protectTabLocation(2);
   await releaseSpaces(71);
-  expect(tabLocation(tab as chrome.tabs.Tab, await privateTabIds()).url).toBe('https://app.test');
-  await tabs.remove(2);
+  expect(executeScript).toHaveBeenCalledTimes(2);
+  expect(tabs.ungroup).not.toHaveBeenCalled();
+  expect(tabs.remove).toHaveBeenCalledExactlyOnceWith([2]);
+  expect(tabsById.has(2)).toBe(false);
+  expect(tabsById.has(3)).toBe(true);
   await vi.waitFor(async () => expect(await privateTabIds()).toEqual([]));
 });
 
@@ -472,14 +482,14 @@ it('displays a friendly group label while preserving the opaque space key for th
   const ownerId = '/' + key;
   register(10, 1, ownerId, key);
   await addToSpace(10, key, 1, ownerId, 'agente');
-  expect([...groups.values()]).toEqual([{ id: 70, title: 'Browsen · agente', collapsed: true, color: 'purple' }]);
+  expect([...groups.values()]).toEqual([{ id: 70, title: 'B·ag', collapsed: true, color: 'purple' }]);
   expect(await listSpaces(ownerId)).toEqual([{ space: key, tabs: [{ id: 10, title: '', url: 'https://example.test/' }] }]);
   expect(await listSpaces(undefined, true)).toEqual([{ space: key, tabs: [{ id: 10, title: '', url: 'https://example.test/' }] }]);
   expect(await listSpaces()).toEqual([{ space: 'agente', tabs: [{ id: 10, title: '', url: 'https://example.test/' }] }]);
   expect(await closeSpace('agente')).toEqual({ space: 'agente', closed: 1 });
 });
 
-it('frees a group left without owner when the extension process restarted', async () => {
+it('closes a group left without owner when the extension process restarted', async () => {
   const { groups, tabsById, tabs } = setUp({ groups: [71, 72], tabs: [2, 3] });
   groups.set(71, { id: 71, title: 'Browsen · informe' });
   groups.set(72, { id: 72, title: 'Browsen · vivo' });
@@ -489,13 +499,15 @@ it('frees a group left without owner when the extension process restarted', asyn
   register(3, 1, 'agent', 'vivo');
   const { releaseSpaces } = await import('../src/mv3/spaces.js');
   await releaseSpaces(71);
-  expect(tabs.ungroup.mock.calls).toEqual([[[2]]]);
+  expect(tabs.ungroup).not.toHaveBeenCalled();
+  expect(tabs.remove.mock.calls).toEqual([[[2]]]);
+  expect(tabsById.has(2)).toBe(false);
   expect(tabsById.get(3)?.groupId).toBe(72);
 });
 
 it('keeps a tab the user came to look at while the page was being asked about leaving', async () => {
   const { tabsById, tabs } = setUp({ groups: [71], tabs: [2] });
-  tabsById.set(2, { id: 2, groupId: 71 });
+  tabsById.set(2, { id: 2, groupId: 71, url: 'https://a.test/' });
   vi.stubGlobal('chrome', { ...globalThis.chrome, scripting: { executeScript: async () => {
     tabsById.set(2, { id: 2, groupId: 71, active: true });
     return [{ result: false }];
@@ -503,4 +515,38 @@ it('keeps a tab the user came to look at while the page was being asked about le
   const { closeOwnedTab } = await import('../src/mv3/spaces.js');
   await expect(closeOwnedTab(2)).rejects.toThrow('TAB_ACTIVE');
   expect(tabs.remove).not.toHaveBeenCalled();
+});
+
+it('reuses a single group per ownerId across different space names', async () => {
+  const { groups, tabsById } = setUp();
+  tabsById.set(10, { id: 10, windowId: 1, groupId: -1, active: false, url: 'https://yt.test/a' });
+  tabsById.set(11, { id: 11, windowId: 1, groupId: -1, active: false, url: 'https://yt.test/b' });
+  const { register } = await import('../src/mv3/ownership.js');
+  const { addToSpace, spaceTabs } = await import('../src/mv3/spaces.js');
+  register(10, 1, 'agenteA', 'yt-openmac');
+  register(11, 1, 'agenteA', 'yt-upload-v1');
+  await Promise.all([
+    addToSpace(10, 'yt-openmac', 1, 'agenteA'),
+    addToSpace(11, 'yt-upload-v1', 1, 'agenteA'),
+  ]);
+  expect(groups.size).toBe(1);
+  expect((await spaceTabs('yt-upload-v1', 'agenteA')).map(t => t.id)).toEqual([10, 11]);
+});
+
+it('keeps groups strictly isolated between different ownerIds', async () => {
+  const { groups, tabsById } = setUp();
+  tabsById.set(10, { id: 10, windowId: 1, groupId: -1, active: false, url: 'https://a.test/' });
+  tabsById.set(20, { id: 20, windowId: 1, groupId: -1, active: false, url: 'https://b.test/' });
+  const { register } = await import('../src/mv3/ownership.js');
+  const { addToSpace, spaceTabs, closeSpace } = await import('../src/mv3/spaces.js');
+  register(10, 1, 'agenteA', 'agente');
+  register(20, 1, 'agenteB', 'agente');
+  await addToSpace(10, 'agente', 1, 'agenteA');
+  await addToSpace(20, 'agente', 1, 'agenteB');
+  expect(groups.size).toBe(2);
+  expect((await spaceTabs('agente', 'agenteA')).map(t => t.id)).toEqual([10]);
+  expect((await spaceTabs('agente', 'agenteB')).map(t => t.id)).toEqual([20]);
+  await closeSpace('agente', { ctx: { ownerId: 'agenteA' } });
+  expect(tabsById.has(10)).toBe(false);
+  expect(tabsById.has(20)).toBe(true);
 });

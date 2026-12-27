@@ -1,4 +1,4 @@
-import { errMsg, all, clamp, E_DEADLINE, evaluate, fail, frameTree, fromEntries, interruptible, isErr, isFin, isolatedWorld, min, mp, nop, offDebugger, onDebugger, pageCall, pageFunction, pr, quiet, send, sendQ, sleep, st, type TabSession } from './cdp-session.js';
+import { errMsg, all, clamp, E_DEADLINE, evaluate, fail, frameTree, fromEntries, interruptible, isErr, isFin, isolatedWorld, min, mp, nop, offDebugger, onDebugger, pageCall, pageFunction, PF_DIS, PF_EN, PF_MET, pr, quiet, send, sendQ, sleep, st, type TabSession } from './cdp-session.js';
 import { pageScript } from './page-scripts.js';
 import { measureUsage } from './coverage.js';
 import { redactSensitiveText } from './redact-sensitive.js';
@@ -30,13 +30,13 @@ const metricNames = st('JSHeapUsedSize,Nodes,LayoutCount,RecalcStyleCount,TaskDu
 async function readTrace(s: TabSession, traceMs: number): Promise<TraceSummary> {
   const { frame } = await within(s, () => frameTree(s.root));
   const threads = mp<number, number>(), framePids = st<number>();
-  const events: { s: number; e: number; c: number; t: boolean; u?: string; p: number; d: number }[] = [];
+  const events: { s: number; e: number; n: string; u?: string; p: number; d: number }[] = [];
   let pid: number | undefined, seen = 0, urlChars = 0, truncated = false, finish!: () => void, closed = false, started = false, ending = false;
   const completed = pr<void>(r => { finish = r; });
-  const listener = (src: TabSession['root'], method: string, params?: object) => {
+  const TR = 'Tracing.', listener = (src: TabSession['root'], method: string, params?: object) => {
     if (!started || src.tabId !== s.tabId || src.sessionId !== s.root.sessionId) return;
-    if (method === 'Tracing.tracingComplete') { truncated ||= (params as { dataLossOccurred?: boolean } | undefined)?.dataLossOccurred === true; finish(); return; }
-    if (method !== 'Tracing.dataCollected' || truncated) return;
+    if (method === TR + 'tracingComplete') { truncated ||= (params as { dataLossOccurred?: boolean } | undefined)?.dataLossOccurred === true; finish(); return; }
+    if (method !== TR + 'dataCollected' || truncated) return;
     for (const ev of (params as { value?: TraceEvent[] } | undefined)?.value ?? []) {
       if (++seen > 20_000 || events.length >= 5000 || urlChars >= 128_000) { truncated = true; break; }
       const d = ev.args?.data;
@@ -44,31 +44,22 @@ async function readTrace(s: TabSession, traceMs: number): Promise<TraceSummary> 
       else if (ev.name === 'thread_name' && ev.args?.name === 'CrRendererMain') threads.set(ev.pid, ev.tid);
       else if (d?.frame === frame.id) framePids.add(ev.pid);
       if (ev.ph === 'X' && isFin(ev.ts) && isFin(ev.dur) && ev.dur! > 0) {
-        const c = /^(Paint|Raster|Composite|Commit|Layerize|PrePaint)/.test(ev.name) ? 3
-          : /^(Layout|UpdateLayoutTree|RecalculateStyles|UpdateLayerTree)/.test(ev.name) ? 2
-          : /^(EvaluateScript|FunctionCall|EventDispatch|RunMicrotasks|TimerFire|FireAnimationFrame|CompileScript|V8\.|v8\.)/.test(ev.name) ? 1 : 0;
-        const t = ev.name === 'RunTask' || ev.name === 'ThreadControllerImpl::RunTask', raw = d?.url ?? d?.scriptName;
-        const u = raw && raw.length <= 2048 && (c === 1 || t) ? redactUrl(raw.split(/[?#]/, 1)[0]!) : '';
+        const raw = d?.url ?? d?.scriptName, u = raw && raw.length <= 2048 ? redactUrl(raw.split(/[?#]/, 1)[0]!) : '';
         urlChars += u.length;
-        events.push({ s: ev.ts, e: ev.ts + ev.dur!, c, t, p: ev.pid, d: ev.tid, ...(u && { u }) });
+        events.push({ s: ev.ts, e: ev.ts + ev.dur!, n: ev.name, p: ev.pid, d: ev.tid, ...(u && { u }) });
       }
     }
   };
-  const end = () => send(s.root, 'Tracing.end'), failT = (code: string) => (e: unknown): never => { s.check(); throw new Error(code, { cause: e }); };
+  const end = () => send(s.root, TR + 'end'), failT = (code: string) => (e: unknown): never => { s.check(); throw new Error(code, { cause: e }); };
   onDebugger(listener);
   try {
-    await within(s, () => send(s.root, 'Tracing.start', {
+    await within(s, () => send(s.root, TR + 'start', {
       transferMode: 'ReportEvents', traceConfig: { includedCategories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'toplevel'] },
     }).then(() => { started = true; if (closed) void end().catch(nop); }), 2000).catch(failT('TRACE_START_FAILED'));
     await within(s, () => sleep(traceMs, s.signal));
     await within(s, () => (ending = true, end()), 2000);
     await within(s, () => completed, 3000).catch(failT('TRACE_TIMEOUT'));
-    if (pid === undefined) {
-      const renderers = [...threads.keys()], own = renderers.filter(p => framePids.has(p));
-      pid = renderers.length === 1 ? renderers[0] : own.length === 1 ? own[0] : undefined;
-    }
-    const tid = threads.get(pid!) ?? fail('TRACE_TARGET_UNAVAILABLE');
-    return await readInPage(s, 4, events.filter(e => e.p === pid && e.d === tid), truncated);
+    return await readInPage<TraceSummary | null>(s, 4, events, truncated, pid ?? null, [...threads], [...framePids]) ?? fail('TRACE_TARGET_UNAVAILABLE');
   } finally { closed = true; offDebugger(listener); if (started && !ending) void end().catch(nop); }
 }
 
@@ -92,10 +83,10 @@ export async function readPerformance(s: TabSession, options: PerformanceOptions
   }
   if (options.metrics ?? !selected) {
     let enabled = false, closed = false;
-    const disable = () => sendQ(s.root, 'Performance.disable');
+    const disable = () => sendQ(s.root, PF_DIS);
     try {
-      await within(s, () => send(s.root, 'Performance.enable').then(() => { enabled = true; if (closed) void disable(); }), 2000);
-      const r = await within(s, () => send<{ metrics: { name: string; value: number }[] }>(s.root, 'Performance.getMetrics'), 2000);
+      await within(s, () => send(s.root, PF_EN).then(() => { enabled = true; if (closed) void disable(); }), 2000);
+      const r = await within(s, () => send<{ metrics: { name: string; value: number }[] }>(s.root, PF_MET), 2000);
       res.metrics = fromEntries(r.metrics.filter(m => metricNames.has(m.name)).map(m => [m.name, m.value]));
     } finally { closed = true; if (enabled) await quiet(within(s, disable, 1000)); }
   }

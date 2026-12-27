@@ -42,6 +42,7 @@ async function setup() {
       if (patch.active) for (const t of data.values()) t.active = false;
       return Object.assign(data.get(id)!, patch);
     }),
+    ungroup: vi.fn(async (ids: number | number[]) => { for (const id of Array.isArray(ids) ? ids : [ids]) data.get(id)!.groupId = -1; }),
     remove: vi.fn(async (ids: number[]) => { for (const id of ids) data.delete(id); }),
   };
   const messages: Data[] = [];
@@ -258,4 +259,16 @@ it('drops shared tabs on an emergency stop', async () => {
   expect(isSharedTab(10)).toBe(false);
   expect(saved.sharedTabs).toBeUndefined();
   port.onDisconnect.emit();
+});
+
+it('keeps an activated agent tab inside its group and reuses that same group for the next tab', async () => {
+  const { open, call, tabs, data } = await setup();
+  const firstId = await open();
+  const firstGroupId = data.get(firstId)!.groupId;
+  tabs.onActivated.emit({ tabId: firstId, windowId: 2 });
+  expect(tabs.ungroup).not.toHaveBeenCalled();
+  expect(data.get(firstId)!.groupId).toBe(firstGroupId);
+  expect((await call('a', 'tab.close', { tabId: firstId })).error).toBe('TAB_NOT_AUTHORIZED');
+  const secondId = ((await call('a', 'tabs.open', { url: 'https://app.test/dos', space: 'otro' })).result as Data).id as number;
+  expect(data.get(secondId)!.groupId).toBe(firstGroupId);
 });

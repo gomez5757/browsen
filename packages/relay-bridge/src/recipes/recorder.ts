@@ -57,7 +57,7 @@ export type RecordedStep = Step & { outcome: 'human' | 'applied' | 'pending' | '
 
 const findSchema = z.strictObject({ role: z.string().min(1).max(64), name: z.string().min(1).max(300) });
 const stepSchema = z.discriminatedUnion('do', [
-  z.strictObject({ do: z.literal('click'), find: findSchema }),
+  z.strictObject({ do: z.enum(['click', 'download']), find: findSchema }),
   z.strictObject({ do: z.literal('fill'), find: findSchema, secret: z.boolean() }),
   z.strictObject({ do: z.literal('select'), find: findSchema, secret: z.boolean() }),
   z.strictObject({ do: z.literal('check'), find: findSchema, secret: z.boolean(), checked: z.boolean().optional() })
@@ -67,13 +67,65 @@ const stepSchema = z.discriminatedUnion('do', [
   z.strictObject({ do: z.literal('wait'), load: z.literal(true).optional(), idle: z.literal(true).optional() }),
   z.strictObject({ do: z.literal('back') }),
 ]);
+type RecordedAction = z.infer<typeof stepSchema>;
+/** What the extension writes down as it happens. Up to 0.14.0 it sent the finished steps, without the time. */
+const eventSchema = z.looseObject({ do: z.string(), at: z.number().optional() }).transform(({ at, ...event }, ctx) => {
+  if (at !== undefined && event.do === 'nav') {
+    const nav = z.strictObject({ do: z.literal('nav'), url: z.string().max(4096), how: z.string().max(200), same: z.boolean().optional() }).safeParse(event);
+    if (nav.success) return { at, step: nav.data };
+  } else if (at !== undefined && event.do === 'download' && !('find' in event)) return { at, step: { do: 'saved' as const } };
+  else {
+    const step = stepSchema.safeParse(event);
+    if (step.success) return { at, step: step.data };
+  }
+  ctx.addIssue({ code: 'custom', message: 'Invalid recorded step' });
+  return z.NEVER;
+});
+
+export const maxRecordedSteps = 50;
+export function recordedSteps(events: z.infer<typeof eventSchema>[], url: string): RecordedAction[] {
+  const steps: RecordedAction[] = [], trail = [url];
+  let acted = 0, moved = true;
+  for (const { at = 0, step } of events) {
+    if (step.do === 'saved') {
+      // Replayed as a click, the file would land loose in Downloads and nobody would say its name.
+      const last = steps.filter(({ do: action }) => action !== 'wait').at(-1);
+      if (last?.do === 'click' && at - acted < 5000) last.do = 'download';
+    } else if (step.do === 'nav') {
+      const { url: next, how, same } = step, last = steps.at(-1)?.do;
+      // Going back or typing an address is a step of its own. What a click, a key or a changed field opened opens again when they are replayed, with the values given then.
+      // Only the first move after a click can be its doing: a button of the page may go back too.
+      const caused = at - acted < 5000 && !/bar|typed|mark/.test(how) && !(moved && /back/.test(how)) && last && last !== 'goto';
+      const back = /back/.test(how) && trail.at(-2) === next;
+      moved = true;
+      if (back) trail.pop(); else if (trail.at(-1) !== next) trail.push(next);
+      // A view of the same document loads nothing, and may keep the old fields until its data comes.
+      if (caused) { if (last !== 'wait') steps.push(same ? { do: 'wait', idle: true } : { do: 'wait', load: true }); }
+      else if (back) steps.push({ do: 'back' });
+      // A page that changes its own address asks for nothing: it may carry what the user is typing.
+      else if (!same || /bar|back|typed/.test(how)) steps.push({ do: 'goto', url: next });
+    } else {
+      acted = at; moved = false;
+      if (step.do === 'fill' && at) {
+        // One field, one step, even if the page reacted to each letter.
+        const same = (other?: RecordedAction) => JSON.stringify(other) === JSON.stringify(step);
+        if (same(steps.at(-2)) && steps.at(-1)?.do === 'wait') steps.pop();
+        if (same(steps.at(-1))) continue;
+      }
+      steps.push(step);
+    }
+  }
+  return steps.slice(0, maxRecordedSteps);
+}
+
 export const liveRecordingSchema = z.strictObject({
   recipeId: z.string().optional(), description: z.string().max(300).optional(), url: z.string().max(4096),
-  steps: z.array(stepSchema).max(50), labels: z.tuple([z.unknown(), z.unknown()]).optional(),
+  steps: z.array(eventSchema).max(300), labels: z.tuple([z.unknown(), z.unknown()]).optional(),
 });
 type LiveRecording = z.infer<typeof liveRecordingSchema>;
 
-function liveDraft(id: string, { url, description, steps, labels }: LiveRecording): LiveRecipe {
+function liveDraft(id: string, { url, description, steps: events, labels }: LiveRecording): LiveRecipe {
+  const steps = recordedSteps(events, url);
   const params = new Map<string, NonNullable<LiveRecipe['params']>[string]>();
   const parameter = (name: string, secret: boolean) => {
     const slug = name.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
@@ -90,6 +142,14 @@ function liveDraft(id: string, { url, description, steps, labels }: LiveRecordin
     if (step.do !== 'goto') return true;
     if (step.url === destination) return false;
     destination = step.url;
+    return true;
+  }).filter((step, index, kept) => {
+    // Found by the tester on 2026-12-25: going back to correct a field asked for its value twice when repeated.
+    if (step.do !== 'fill' && step.do !== 'select' && step.do !== 'check') return true;
+    for (const later of kept.slice(index + 1)) {
+      if (later.do === step.do && later.find.role === step.find.role && later.find.name === step.find.name) return false;
+      if (later.do !== 'fill' && later.do !== 'select' && later.do !== 'check') return true;
+    }
     return true;
   }).map((step): LiveRecipe['steps'][number] => {
     if (step.do === 'fill' || step.do === 'select') {

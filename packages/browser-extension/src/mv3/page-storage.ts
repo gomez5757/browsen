@@ -14,8 +14,8 @@ type Cookie = {
 type NetworkCookie = Cookie & { size: number; session: boolean; partitionKeyOpaque?: boolean };
 export type SiteSession = WebStorage & { origin: string; cookies: Cookie[] };
 
-const LIMIT = 200, E_OM = 'SESSION_ORIGIN_MISMATCH';
-const COOKIE_KEYS = 'name,value,domain,path,httpOnly,secure,sameSite,priority,sameParty,sourceScheme,sourcePort,partitionKey'.split(',');
+const LIMIT = 200, E_OM = 'SESSION_ORIGIN_MISMATCH', BASE_COOKIE = 'name,domain,path,httpOnly,secure,sameSite'.split(',');
+const COOKIE_KEYS = [...BASE_COOKIE, ...'value,priority,sameParty,sourceScheme,sourcePort,partitionKey'.split(',')];
 const pickCookie = (c: Record<string, unknown>, keys: string[]) => fromEntries(keys.map(k => [k, c[k]]));
 
 async function topPage(s: TabSession) {
@@ -48,7 +48,7 @@ const describeStorage = ({ entries, truncated }: { entries: StorageEntry[]; trun
 
 export async function readSiteStorage(s: TabSession) {
   const { origin, cookies, localStorage, sessionStorage } = await snapshot(s, LIMIT);
-  const keys = 'name,domain,path,expires,httpOnly,secure,sameSite,size'.split(',');
+  const keys = [...BASE_COOKIE, 'expires', 'size'];
   return {
     origin,
     cookies: { entries: cookies.slice(0, LIMIT).map(c => pickCookie(c, keys)), truncated: cookies.length > LIMIT },

@@ -1,5 +1,5 @@
-import { randomInt } from 'node:crypto';
-import { appendFileSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, type Dirent } from 'node:fs';
+import { createHash, randomBytes, randomInt } from 'node:crypto';
+import { appendFileSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, type Dirent } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { scrubText } from './data/scrub.js';
@@ -20,6 +20,8 @@ const fields = z.object({
   // A sensitive action: who let it through. "pending": it still waits for the person.
   approved: z.enum(['user', 'site', 'level', 'schedule', 'other']).optional(),
   pending: z.boolean().optional(),
+  // Tells one address from another without writing it down.
+  page: z.string().regex(/^[0-9a-f]{12}$/).optional(),
 });
 const evidenceFiles = z.object({
   before: z.string().regex(imageName).optional(), after: z.string().regex(imageName).optional(),
@@ -33,6 +35,8 @@ export interface Activity {
   browser?: string | undefined;
   steps?: unknown[];
   evidence: Evidence[];
+  /** The step whose approval the user has open. Nothing of that step has run. */
+  asking?: number | undefined;
 }
 
 function object(value: unknown): Record<string, unknown> {
@@ -43,7 +47,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-const short = (text: string) => text.length > 60 ? text.slice(0, 59).trimEnd() + '…' : text;
+// The words of a page never close the quotes they stand in.
+const short = (raw: string, text = raw.replace(/[«»]/g, '"')) => text.length > 60 ? text.slice(0, 59).trimEnd() + '…' : text;
 const browsers = new Set(['chrome', 'brave', 'edge', 'opera', 'vivaldi', 'firefox']);
 
 export function activityOrigin(value: unknown): string | undefined {
@@ -75,6 +80,7 @@ function safeCode(value: unknown): string {
 }
 
 const toolLabels: Record<string, string> = {
+  browsen_viewer: 'Desde el visor',
   browsen_tabs: 'Listar pestañas', browsen_spaces: 'Listar espacios', browsen_tree: 'Leer elementos',
   browsen_read: 'Leer página', browsen_timings: 'Consultar tiempos de carga', browsen_screenshot: 'Hacer una captura',
   browsen_diagnostics: 'Consultar diagnóstico', browsen_snapshot: 'Leer el estado de la página',
@@ -154,6 +160,7 @@ function describe(tool: string, input: unknown, activity: Activity, scheduled: b
   }
   // Found by the tester on 2026-12-17: these showed as "Herramienta desconocida". Site tool names stay out.
   if (tool === 'browsen_webmcp' && args.action === 'list') return 'Listar herramientas de la web';
+  if (tool === 'browsen_viewer') return `Desde el visor: ${viewerActions[String(args.action)] ?? 'otra acción'}`;
   if (tool === 'browsen_storage') {
     const storage: Record<string, string> = { list: 'Listar sesiones guardadas', save: 'Guardar sesión del sitio',
       restore: 'Restaurar sesión del sitio', delete: 'Borrar sesión guardada' };
@@ -193,6 +200,7 @@ type LogQuery = z.output<typeof logQuerySchema>;
 // What the log page writes on each row, so the search finds what people read there.
 const outcomeWords: [RegExp, string][] = [
   [/NEEDS_USER/, 'necesita tu ayuda'], [/TAB_NOT_AUTHORIZED/, 'la pestaña ya no era del agente'],
+  [/SITE_BLOCKED/, 'sitio bloqueado'],
   [/DENIED|NOT_ALLOWED|NOT_AUTHORIZED/, 'permiso denegado'], [/DEADLINE|TIMEOUT|NOT_FINISHED/, 'se agotó el tiempo'],
   [/PANIC|CANCELLED|MODE_REVOKED/, 'detenido'], [/DIALOG/, 'la página mostraba un aviso'],
   [/NO_MATCH|STALE|REF_UNKNOWN/, 'no encontró el elemento'], [/TAB_DISCONNECTED/, 'se cortó el control de la pestaña desde el navegador'],
@@ -227,8 +235,10 @@ const english: Record<string, string> = {
   'Listar recetas programadas': 'List scheduled recipes', 'Quitar receta programada': 'Remove scheduled recipe', 'Listar recetas': 'List recipes',
   'Listar herramientas de la web': 'List site tools', 'Listar sesiones guardadas': 'List saved sessions', 'Guardar sesión del sitio': 'Save site session',
   'Restaurar sesión del sitio': 'Restore site session', 'Borrar sesión guardada': 'Delete saved session', 'Herramienta desconocida': 'Unknown tool',
+  'Desde el visor': 'From the viewer', 'abrir pestaña': 'open tab', 'cerrar pestaña': 'close tab', 'traer al frente': 'bring to front', 'retroceder': 'go back', 'avanzar': 'go forward',
+  'recargar': 'reload', 'detener la carga': 'stop loading', 'ir a otra página': 'go to another page', 'usar la página': 'use the page', 'responder a un aviso': 'answer a dialog', 'otra acción': 'another action',
   'elementos': 'items', 'elemento': 'item', 'sin terminar': 'not finished', 'veces': 'times', 'caracteres': 'characters', 'carácter': 'character', 'pasos más': 'more steps', 'y': 'and',
-  'necesita tu ayuda': 'needs your help', 'la pestaña ya no era del agente': 'the tab no longer belonged to the agent', 'permiso denegado': 'permission denied',
+  'necesita tu ayuda': 'needs your help', 'la pestaña ya no era del agente': 'the tab no longer belonged to the agent', 'sitio bloqueado': 'blocked site', 'permiso denegado': 'permission denied',
   'se agotó el tiempo': 'timed out', 'detenido': 'stopped', 'la página mostraba un aviso': 'the page was showing a dialog', 'no encontró el elemento': 'element not found',
   'se cortó el control de la pestaña desde el navegador': 'tab control was cut from the browser', 'se cortó a mitad; mira en la web si llegó a hacerse': 'cut off halfway; check on the site whether it was done', 'no se hizo: Browsen no estaba en marcha a su hora': 'not done: Browsen was not running at its time',
   'el navegador no estaba conectado': 'browser not connected', 'no completado': 'not completed',
@@ -238,8 +248,20 @@ const phrases = new RegExp(`(?<!\\p{L})(?:${Object.keys(english).sort((a, b) => 
 const inEnglish = (text: string) => text.split(/(«[^»]*»)/).map((part, index) => index % 2 ? `“${part.slice(1, -1)}”` : part.replace(phrases, found => english[found]!)).join('');
 const plain = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
+const viewerActions: Record<string, string> = { new: 'abrir pestaña', close: 'cerrar pestaña', front: 'traer al frente', back: 'retroceder', forward: 'avanzar',
+  reload: 'recargar', stop: 'detener la carga', goto: 'ir a otra página', input: 'usar la página', dialog: 'responder a un aviso' };
+
 export class ActivityLog {
   #prunedDay?: string;
+  // New in each process and never saved: nobody can check from the file whether an address was visited.
+  readonly #salt = randomBytes(16);
+  readonly #cache = new Map<string, { mtimeMs: number; size: number; entries: Entry[] }>();
+
+  #page(input: unknown): string | undefined {
+    const args = object(input);
+    const urls = [args, ...(Array.isArray(args.steps) ? args.steps.map(object) : [])].flatMap(({ url }) => typeof url === 'string' ? [url] : []);
+    return urls.length ? createHash('sha256').update(this.#salt).update(JSON.stringify(urls)).digest('hex').slice(0, 12) : undefined;
+  }
 
   constructor(private readonly dir = process.env.BROWSEN_LOG_DIR ?? join(daemonDataRoot(), 'registro')) {}
 
@@ -256,7 +278,9 @@ export class ActivityLog {
       const day = entry.isFile() && entry.name.endsWith('.jsonl') ? entry.name.slice(0, -6) : entry.name;
       if ((entry.isDirectory() || (entry.isFile() && entry.name === `${day}.jsonl`)) &&
           validDay(day) && day < cutoff) {
-        rmSync(join(this.dir, entry.name), { recursive: entry.isDirectory(), force: true });
+        const target = join(this.dir, entry.name);
+        rmSync(target, { recursive: entry.isDirectory(), force: true });
+        this.#cache.delete(target);
       }
     }
     this.#prunedDay = today;
@@ -275,13 +299,14 @@ export class ActivityLog {
     const steps = Array.isArray(data.results) ? data.results.map(object) : [data];
     const by = steps.filter(step => step.delicate === true).map(step => step.approvedBy).at(-1);
     const approved = by === undefined ? undefined : by === 'user' || by === 'site' || by === 'schedule' ? by : by === 'level' ? 'level' : 'other';
+    const page = this.#page(input);
     const entry: Entry = {
       time, tool: Object.hasOwn(toolLabels, tool) ? tool : 'UNKNOWN_TOOL',
       browser: activity.browser && browsers.has(activity.browser) ? activity.browser : null,
       origin: activity.origin ?? activityOrigin(object(input).url) ?? null,
       summary: describe(tool, input, activity, scheduled, Array.isArray(data.results) ? data.results : []), outcome,
       durationMs: Math.max(0, now.getTime() - startedAt.getTime()),
-      ...(approved && { approved }),
+      ...(approved && { approved }), ...(page && { page }),
       ...(tool === 'browsen_handover' && outcome === 'ok' && data.status === 'waiting' && { pending: true }),
     };
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
@@ -309,18 +334,43 @@ export class ActivityLog {
 
   read(day: string, now = new Date()): Entry[] {
     if (!validDay(day) || day < oldestDay(now) || day > localLogDay(now)) throw new Error('INVALID_LOG_DAY');
-    let lines: string[];
-    try { lines = readFileSync(join(this.dir, `${day}.jsonl`), 'utf8').split('\n'); } catch (error) {
-      if (object(error).code === 'ENOENT') return [];
+    const file = join(this.dir, `${day}.jsonl`);
+    let mtimeMs: number;
+    let size: number;
+    try {
+      const stats = statSync(file);
+      mtimeMs = stats.mtimeMs;
+      size = stats.size;
+    } catch (error) {
+      if (object(error).code === 'ENOENT') {
+        this.#cache.delete(file);
+        return [];
+      }
       throw error;
     }
-    return lines.flatMap(line => {
+    const cached = this.#cache.get(file);
+    if (cached && cached.mtimeMs === mtimeMs && cached.size === size) return cached.entries;
+    let lines: string[];
+    try { lines = readFileSync(file, 'utf8').split('\n'); } catch (error) {
+      if (object(error).code === 'ENOENT') {
+        this.#cache.delete(file);
+        return [];
+      }
+      throw error;
+    }
+    const entries = lines.flatMap(line => {
       if (!line) return [];
       try {
         const parsed = entrySchema.safeParse(JSON.parse(line));
         return parsed.success ? [parsed.data] : [];
       } catch { return []; }
     });
+    if (!this.#cache.has(file) && this.#cache.size >= 16) {
+      const oldest = this.#cache.keys().next().value;
+      if (oldest !== undefined) this.#cache.delete(oldest);
+    }
+    this.#cache.set(file, { mtimeMs, size, entries });
+    return entries;
   }
 
   /** `before` is a position in the file of the day, which only grows: new lines never move the ones already seen. */
@@ -328,17 +378,32 @@ export class ActivityLog {
     const all = this.read(day);
     const say = lang ? inEnglish : (text: string) => text;
     const words = plain(q).split(/[\s,;]+/).filter(Boolean);
-    const found = all.map((entry, index) => ({ entry, index })).filter(({ entry }) => {
+    const indexed = all.map((entry, index) => ({ entry, index }));
+    const found = words.length ? indexed.filter(({ entry }) => {
       const text = plain(`${entry.origin ?? ''} ${entry.browser ?? ''} ${say(`${entry.summary} ${shownOutcome(entry)}`)}`);
       return words.every(word => text.includes(word));
-    });
+    }) : indexed;
     const delicate = (entry: Entry) => !!entry.approved || !!entry.evidence?.length || entry.outcome.startsWith('APPROVAL_');
     const kinds = { all: () => true, delicate, failed: (entry: Entry) => entry.outcome !== 'ok' };
     const counts = { all: found.length, delicate: found.filter(({ entry }) => kinds.delicate(entry)).length, failed: found.filter(({ entry }) => kinds.failed(entry)).length };
     // Newest first: the last thing that happened is what people open the log for.
     const rest = found.filter(({ entry, index }) => index < before && kinds[only ?? 'all'](entry)).reverse();
-    const rows = rest.slice(0, 50).map(({ entry: { evidence, tool: _tool, ...entry } }) => ({ ...entry, summary: say(entry.summary), images: evidence ?? [] }));
-    return { rows, counts, total: all.length, next: rest.length > 50 ? rest[49]!.index : null };
+    // An agent that looks at its tabs ten times in a row did one thing: one line. A page has 50 lines, whatever they took.
+    const plainRow = (entry: Entry) => !entry.approved && !entry.evidence?.length && !entry.pending && (entry.tool !== 'browsen_open' || !!entry.page);
+    const same = (a: Entry, b: Entry) => plainRow(a) && plainRow(b) &&
+      (['tool', 'summary', 'origin', 'outcome', 'browser', 'page'] as const).every(key => a[key] === b[key]);
+    const lines: { entry: Entry; index: number; times: number }[] = [];
+    let more = false;
+    for (const { entry, index } of rest) {
+      const last = lines.at(-1);
+      if (last && same(last.entry, entry)) {
+        Object.assign(last, { index, times: last.times + 1, entry: { ...last.entry, durationMs: last.entry.durationMs + entry.durationMs } });
+      } else if (lines.length === 50) { more = true; break; }
+      else lines.push({ entry, index, times: 1 });
+    }
+    const rows = lines.map(({ entry: { evidence, tool: _tool, page: _page, ...entry }, times }) =>
+      ({ ...entry, ...(times > 1 && { times }), summary: say(entry.summary), images: evidence ?? [] }));
+    return { rows, counts, total: all.length, next: more ? lines[49]!.index : null };
   }
 
   image(day: string, name: string) {

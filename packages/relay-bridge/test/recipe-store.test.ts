@@ -187,4 +187,14 @@ describe('RecipeStore', () => {
     expect(() => store.materialize({ ...recipe, url: 'https://example.test/{{absent}}' }, { absent: 'value' }))
       .toThrow(/^RECIPE_INVALID:/);
   });
+
+  it('removes a saved recipe and returns false for missing or invalid ids', async () => {
+    await store.save(recipe);
+    expect(await store.has(recipe.id)).toBe(true);
+    expect(await store.remove(recipe.id)).toBe(true);
+    expect(await store.has(recipe.id)).toBe(false);
+    expect(await store.remove(recipe.id)).toBe(false);
+    expect(await store.remove('../outside')).toBe(false);
+    expect(await store.remove('Bad-id')).toBe(false);
+  });
 });

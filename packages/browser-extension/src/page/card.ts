@@ -64,7 +64,8 @@ export function cardScript(binding: string, token: string, t: CardText, css: str
     }
     const ring = mk('div', 'ring'), sel = `[data-browsen-handover="${token}"]`, { min, max } = Math, px = (n: number) => n + 'px';
     card.append(row, hint); root.append(st, card, ring);
-    let raf = 0, spot = -1, whole = false;
+    let raf = 0, spot = -1, whole = false, cachedRects: DOMRect[] | null = null;
+    const target = doc.querySelector(sel);
     // What the person has to review: written text, fields and pictures in view.
     const content = () => {
       const out: DOMRect[] = [], walker = doc.createTreeWalker(doc.body ?? doc.documentElement, 5), range = doc.createRange();
@@ -79,7 +80,7 @@ export function cardScript(binding: string, token: string, t: CardText, css: str
     const place = () => {
       raf = 0;
       if (!host.isConnected) { if (typeof removeEventListener === 'function') { removeEventListener('scroll', sched, true); removeEventListener('resize', resized); } return; }
-      const b = doc.querySelector(sel)?.getBoundingClientRect(), iw = innerWidth, ih = innerHeight;
+      const b = (target?.isConnected ? target : doc.querySelector(sel))?.getBoundingClientRect(), iw = innerWidth, ih = innerHeight;
       const vis = b && b.width > 0 && b.height > 0 && b.bottom > 0 && b.top < ih;
       whole = !!vis && b.top >= 0 && b.bottom <= ih;
       ring.style.display = vis ? 'block' : 'none';
@@ -91,7 +92,7 @@ export function cardScript(binding: string, token: string, t: CardText, css: str
         const spots = [[b.right + 16, y], [x, b.bottom + 12], [b.left - cw - 16, y], [x, b.top - ch - 12], [right, 16], [16, 16], [16, ih - ch - 16]] as [number, number][];
         const fits = ([l, t]: [number, number]) => l >= 8 && t >= 8 && l + cw <= iw && t + ch <= ih;
         if (spot < 0 || !fits(spots[spot]!)) {
-          const rects = content(), covered = (l: number, t: number, r: DOMRect) => max(0, min(l + cw, r.right) - max(l, r.left)) * max(0, min(t + ch, r.bottom) - max(t, r.top));
+          const rects = cachedRects ??= content(), covered = (l: number, t: number, r: DOMRect) => max(0, min(l + cw, r.right) - max(l, r.left)) * max(0, min(t + ch, r.bottom) - max(t, r.top));
           let least = Infinity;
           spot = 4;
           spots.forEach((s, i) => {
@@ -105,12 +106,16 @@ export function cardScript(binding: string, token: string, t: CardText, css: str
     };
     const sched = () => { if (!raf) raf = requestAnimationFrame(place); };
     // The window shrinks when Chrome shows its bars: what was in view stays in view.
-    const resized = () => { if (whole) look(); sched(); };
+    const resized = () => { cachedRects = null; if (whole) look(); sched(); };
     // Re-arm the minimum viewing time when returning from another tab.
     doc.addEventListener('visibilitychange', reset);
     const cleanup = new MutationObserver(() => {
       if (!host.isConnected) {
         doc.removeEventListener('visibilitychange', reset);
+        if (typeof removeEventListener === 'function') {
+          removeEventListener('scroll', sched, true);
+          removeEventListener('resize', resized);
+        }
         obs?.disconnect();
         cleanup.disconnect();
       }
@@ -118,7 +123,6 @@ export function cardScript(binding: string, token: string, t: CardText, css: str
     const parent = doc.body ?? doc.documentElement;
     parent.append(host);
     cleanup.observe(parent, { childList: true });
-    const target = doc.querySelector(sel);
     // The button to review may be far below what is in view.
     const look = () => {
       const at = target?.getBoundingClientRect();
@@ -132,4 +136,10 @@ export function cardScript(binding: string, token: string, t: CardText, css: str
     }
   };
   doc.readyState === 'loading' ? doc.addEventListener('DOMContentLoaded', mount, { once: true }) : mount();
+}
+
+export function closeCard(): void {
+  const mark = 'data-browsen-handover';
+  document.querySelectorAll('browsen-handover').forEach(e => e.remove());
+  document.querySelectorAll(`[${mark}]`).forEach(e => e.removeAttribute(mark));
 }

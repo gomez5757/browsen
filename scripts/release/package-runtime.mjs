@@ -67,7 +67,7 @@ const entries = [...files.keys()].sort().map(path => {
   return { path, size: data.length, sha256: sha(data) };
 });
 files.set('manifest.json', Buffer.from(JSON.stringify({
-  format: 1, version: '0.15.0', platform: process.platform, arch: process.arch, entries,
+  format: 1, version: JSON.parse(files.get('extensions/chrome/manifest.json').toString('utf8')).version.split('.').slice(0, 3).join('.'), platform: process.platform, arch: process.arch, entries,
 })));
 const archive = zip(files);
 // The shared ZIP32 writer omits Unix metadata. Mark only the two runtime executables.

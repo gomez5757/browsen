@@ -28,14 +28,29 @@ function date(raw: string): Checked {
   return parsed.getUTCDate() === day ? valid(normalized) : invalid;
 }
 
+const currencyCodes = new Set(Intl.supportedValuesOf('currency'));
 function amount(text: string): Checked {
   const raw = text.replace(/\u2212/g, '-');
-  const match = /^([+-]?)\s*([€$£]|[A-Z]{3})?\s*(\d(?:[\d., ]*\d)?)\s*([€$£]|[A-Z]{3})?$/i.exec(raw);
-  if (!match || (match[2] && match[4])) return invalid;
-  const body = match[3]!;
-  const currency = (match[2] ?? match[4])?.toUpperCase();
+  const accounting = /^([€$£]|[A-Z]{3})?\s*\(\s*([^()]+?)\s*\)\s*([€$£]|[A-Z]{3})?$/i.exec(raw);
+  if (accounting && accounting[1] && accounting[3]) return invalid;
+  const inner = accounting ? accounting[2]! : raw;
+  const match = /^([+-]?)\s*([€$£]|[A-Z]{3})?\s*([+-]?)\s*(\d(?:[\d., ]*\d)?)\s*([€$£]|[A-Z]{3})?$/i.exec(inner);
+  if (!match) return invalid;
+  const prefixCurrency = accounting?.[1] ?? match[2];
+  const suffixCurrency = accounting?.[3] ?? match[5];
+  if ((accounting?.[1] && match[2]) || (accounting?.[3] && match[5]) || (prefixCurrency && suffixCurrency)) return invalid;
+  if (match[1] && match[3]) return invalid;
+  const explicitSign = match[1] || match[3];
+  if (accounting && explicitSign) return invalid;
+  const body = match[4]!;
+  const currency = (prefixCurrency ?? suffixCurrency)?.toUpperCase();
+  if (currency && !/^[€$£]$/.test(currency) && !currencyCodes.has(currency)) return invalid;
+  // "€1.459" with the sign first is a price per litre or a thousand and something.
+  if (prefixCurrency === '€' && /^\d{1,3}\.\d{3}$/.test(body)) return invalid;
   // "$3.459" is a price per gallon in one country and thousands in another.
   if (/^(?:[$£]|USD|GBP)$/.test(currency ?? '') && /^\d{1,3}\.\d{3}$/.test(body)) return invalid;
+  // "1,459 €" is one and a half in Spain, and "1,234" alone may be either.
+  if (/^[1-9]\d{0,2},\d{3}$/.test(body) && (!currency || /^(?:€|EUR)$/i.test(suffixCurrency ?? ''))) return invalid;
   const last = Math.max(body.lastIndexOf('.'), body.lastIndexOf(','));
   const separator = body[last];
   // A single punctuation mark with three trailing digits conventionally groups thousands.
@@ -45,8 +60,10 @@ function amount(text: string): Checked {
   const fraction = decimal ? body.slice(last + 1) : '';
   if (!/^\d+$/.test(whole) && !/^[1-9]\d{0,2}([., ])\d{3}(?:\1\d{3})*$/.test(whole)) return invalid;
   if (decimal && (!/^\d+$/.test(fraction) || whole.includes(separator))) return invalid;
-  const number = Number(match[1] + whole.replace(/[., ]/g, '') + (decimal ? '.' + fraction : ''));
-  if (!Number.isFinite(number) || Math.abs(number) > Number.MAX_SAFE_INTEGER) return invalid;
+  const sign = accounting ? '-' : explicitSign;
+  const parsed = Number(sign + whole.replace(/[., ]/g, '') + (decimal ? '.' + fraction : ''));
+  if (!Number.isFinite(parsed) || Math.abs(parsed) > Number.MAX_SAFE_INTEGER) return invalid;
+  const number = parsed === 0 ? 0 : parsed;
   return valid(currency ? { amount: number, currency: currency === '€' ? 'EUR' : currency === '£' ? 'GBP' : currency } : number);
 }
 

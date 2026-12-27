@@ -23,7 +23,7 @@ export interface LiveExecContext {
   /** Optional tab-access gate supplied by the service worker (owned agent tabs or active verified Grant). */
   auth?: (tabId: number, access: 'read' | 'write', target?: TabAuthorizationTarget) => Promise<void>;
   onTab?: (tabId: number, on?: boolean) => void;
-  sendPdf?: (step: number, pdf: PdfPayload) => boolean;
+  sendPdf?: (step: number, pdf: PdfPayload | { on: boolean }) => boolean;
   sendCollect?: (chunk: CollectChunk) => boolean;
   okSite?: (url: string) => void;
   noNew?: boolean;
@@ -70,6 +70,8 @@ export interface TabSession {
   pageTracked?: boolean;
   pend?: Promise<void>;
   navs?: number;
+  /** For an element of a batch: which one it is, and how to tell that its approval opened or ended. */
+  item?: string; ask?: (on: boolean) => void;
   lastLoaderId?: string;
 }
 
@@ -100,12 +102,14 @@ export const res = Promise.resolve.bind(Promise) as typeof Promise.resolve, race
 export const parseUrl = (raw: string) => URL.parse(raw);
 export const timer = (fn: () => void, ms?: number) => setTimeout(fn, ms);
 export const cTabs = () => chrome.tabs, cDbg = () => chrome.debugger;
-export const RT_EVAL = 'Runtime.evaluate', RT_CALL = 'Runtime.callFunctionOn', RT_PROPS = 'Runtime.getProperties', NET_REQ = 'Network.requestWillBeSent', NET_RESP = 'Network.responseReceived', NET_FIN = 'Network.loadingFinished', NET_FAIL = 'Network.loadingFailed';
-export const DOM_DESC = 'DOM.describeNode', DOM_BOX = 'DOM.getBoxModel', DOM_QUAD = 'DOM.getContentQuads', DOM_SCR = 'DOM.scrollIntoViewIfNeeded';
-export const PG_ADD_DOC = 'Page.addScriptToEvaluateOnNewDocument', PG_REM_DOC = 'Page.removeScriptToEvaluateOnNewDocument', PG_DLG = 'Page.handleJavaScriptDialog', PG_LIFE = 'Page.setWebLifecycleState', PG_NAV = 'Page.getNavigationHistory', PG_SHOT = 'Page.captureScreenshot';
-export const INP_MOUSE = 'Input.dispatchMouseEvent', INP_KEY = 'Input.dispatchKeyEvent', INP_TXT = 'Input.insertText';
+export const RT_EVAL = 'Runtime.evaluate', RT_CALL = 'Runtime.callFunctionOn', RT_PROPS = 'Runtime.getProperties', RT_BIND = 'Runtime.bindingCalled', NET_REQ = 'Network.requestWillBeSent', NET_RESP = 'Network.responseReceived', NET_FIN = 'Network.loadingFinished', NET_FAIL = 'Network.loadingFailed';
+export const DOM_DESC = 'DOM.describeNode', DOM_BOX = 'DOM.getBoxModel', DOM_QUAD = 'DOM.getContentQuads', DOM_SCR = 'DOM.scrollIntoViewIfNeeded', DOM_DOC = 'DOM.getDocument';
+export const PG_ADD_DOC = 'Page.addScriptToEvaluateOnNewDocument', PG_REM_DOC = 'Page.removeScriptToEvaluateOnNewDocument', PG_DLG = 'Page.handleJavaScriptDialog', PG_DLG_OPEN = 'Page.javascriptDialogOpening', PG_LIFE = 'Page.setWebLifecycleState', PG_NAV = 'Page.getNavigationHistory', PG_SHOT = 'Page.captureScreenshot', PG_DL = 'Page.downloadWillBegin', PG_STOP_CAST = 'Page.stopScreencast';
+export const PF_EN = 'Performance.enable', PF_DIS = 'Performance.disable', PF_MET = 'Performance.getMetrics', TGT_ATT = 'Target.attachedToTarget';
+export const INP_MOUSE = 'Input.dispatchMouseEvent', INP_KEY = 'Input.dispatchKeyEvent', INP_TXT = 'Input.insertText', INP_DRAG = 'Input.dispatchDragEvent';
 export const EM_SET_DEV = 'Emulation.setDeviceMetricsOverride', EM_CLR_DEV = 'Emulation.clearDeviceMetricsOverride';
-export const E_DEADLINE = 'RUN_DEADLINE', E_AUTH = 'TAB_NOT_AUTHORIZED', E_CHG = 'APPROVAL_TARGET_CHANGED', E_UNSUP = 'UNSUPPORTED_CAPABILITY', E_EVAL = 'EVALUATE_FAILED', E_CANCEL = 'CANCELLED', E_ORIGIN = 'ORIGIN_CHANGED', E_HAND = 'HANDOVER_IN_PROGRESS', E_NOMATCH = 'FIND_NO_MATCH', E_STALE = 'STALE_REF', E_NAV = 'NAVIGATION_FAILED', BLANK = 'about:blank', E_SITE = 'SITE_BLOCKED:', DONE = 'complete', E_CLOSED = 'TAB_CLOSED', E_FOCUS = 'FOCUS_CHANGED', E_DENIED = 'ACTION_NOT_ALLOWED';
+export const ICON_128 = '/icons/icon-128.png', S_WR = 'write' as const, S_ACC = 'accept' as const, S_ACT = 'active' as const, S_NAV = 'navigated' as const;
+export const E_DEADLINE = 'RUN_DEADLINE', E_AUTH = 'TAB_NOT_AUTHORIZED', E_CHG = 'APPROVAL_TARGET_CHANGED', E_UNSUP = 'UNSUPPORTED_CAPABILITY', E_EVAL = 'EVALUATE_FAILED', E_CANCEL = 'CANCELLED', E_ORIGIN = 'ORIGIN_CHANGED', E_HAND = 'HANDOVER_IN_PROGRESS', E_NOMATCH = 'FIND_NO_MATCH', E_STALE = 'STALE_REF', E_NAV = 'NAVIGATION_FAILED', BLANK = 'about:blank', E_SITE = 'SITE_BLOCKED:', DONE = 'complete', E_CLOSED = 'TAB_CLOSED', E_FOCUS = 'FOCUS_CHANGED', E_DENIED = 'ACTION_NOT_ALLOWED', E_DOC = 'DOCUMENT_CHANGED', E_INV = 'INVALID_REQUEST', E_VIS = 'NOT_VISIBLE', E_WAIT = 'WAIT_TIMEOUT', E_FOC_FR = 'FOCUS_IN_FRAME', E_WORLD = 'ISOLATED_WORLD_UNAVAILABLE', E_MORE_DEL = 'MORE_CONTROL_DELICATE';
 export const nop = (): undefined => undefined;
 export const quiet = <T>(p?: Promise<T>): Promise<T | undefined> => p ? p.catch(nop) : res(undefined);
 export const isStr = (v: unknown): v is string => typeof v === 'string';
@@ -434,15 +438,15 @@ function listen(): void {
       if (method === NET_REQ && p.type !== 'WebSocket' && p.type !== 'EventSource') session.reqs.set(key, now());
       else if (method === NET_FIN || method === NET_FAIL) session.reqs.delete(key);
       else if (method === 'Input.dragIntercepted') session.dragData = (params as { data?: unknown }).data;
-      else if (method === 'Page.javascriptDialogOpening' && session.dlgOn) {
+      else if (method === PG_DLG_OPEN && session.dlgOn) {
         const target = source.sessionId ? { tabId, sessionId: source.sessionId } : session.root;
         const dialog = { type: String(p.type ?? 'alert'), message: String(p.message ?? '') }, unload = dialog.type === 'beforeunload';
         // What the user typed in a tab they shared is not the agent's to drop, whatever the step that leaves.
-        const policy = unload && session.keepsDraft && session.onDlg?.action === 'accept' ? undefined : session.onDlg;
+        const policy = unload && session.keepsDraft && session.onDlg?.action === S_ACC ? undefined : session.onDlg, acc = policy?.action === S_ACC;
         if (unload) session.leaving = true;
-        const refused = policy?.action === 'accept' && !!policy.refuse?.(dialog.message);
+        const refused = acc && !!policy.refuse?.(dialog.message);
         const handling = sendQ(target, PG_DLG, {
-          accept: policy?.action === 'accept' && !refused, ...(policy?.promptText !== undefined && { promptText: policy.promptText }),
+          accept: acc && !refused, ...(policy?.promptText !== undefined && { promptText: policy.promptText }),
         }).then(async () => {
           if (!session.leaving) return;
           await sleep(200);
@@ -471,7 +475,7 @@ function listen(): void {
     }
     const sessions = childSessions.get(tabId);
     if (!sessions) return;
-    if (method === 'Target.attachedToTarget' && p.sessionId && p.targetInfo?.type === 'iframe' && p.targetInfo.targetId) {
+    if (method === TGT_ATT && p.sessionId && p.targetInfo?.type === 'iframe' && p.targetInfo.targetId) {
       sessions.set(p.targetInfo.targetId, { sessionId: p.sessionId, targetId: p.targetInfo.targetId, url: p.targetInfo.url ?? '' });
       const target = { tabId, sessionId: p.sessionId };
       track(tabId, autoAttach(target));
@@ -645,7 +649,8 @@ export async function withTabSession<T>(
   tabId: number, ctx: LiveExecContext, run: (session: TabSession) => Promise<T>,
   options: { focus?: boolean; access?: 'read' | 'write'; target?: TabAuthorizationTarget } = {},
 ): Promise<T> {
-  if (options.access === 'write' && handedOver.has(tabId)) fail(E_HAND);
+  const isWrite = options.access === S_WR;
+  if (isWrite && handedOver.has(tabId)) fail(E_HAND);
   let started = false;
   const soon = (ms: number) => ({ signal: ctx.signal, deadline: min(ctx.deadline ?? Infinity, now() + ms) });
   const once = () => withTabLock(tabId, ctx, async () => {
@@ -680,7 +685,7 @@ export async function withTabSession<T>(
     sessionsByTab.set(tabId, session);
     let beat: ReturnType<typeof setInterval> | undefined;
     try {
-      const wake = () => sendQ(root, PG_LIFE, { state: 'active' });
+      const wake = () => sendQ(root, PG_LIFE, { state: S_ACT });
       const setup = [wake(), quiet(autoAttach(root))];
       // Found by the tester on 2026-12-24: Chrome froze the tab after two seconds, and a purchase reported as timed out ran later.
       if (!focus) beat = setInterval(wake, 900);
@@ -690,11 +695,11 @@ export async function withTabSession<T>(
       if (pending) await bounded(settleAttach(tabId, pending), setupCtx);
       session.check();
       started = true;
-      if (options.access === 'write') glowStart(tabId);
+      if (isWrite) glowStart(tabId);
       return await bounded(run(session), ctx);
     } finally {
       clearInterval(beat);
-      if (options.access === 'write') glowEnd(tabId);
+      if (isWrite) glowEnd(tabId);
       const cleanCtx = soon(1000);
       await quiet(bounded(settleDialog(session), cleanCtx));
       if (sessionsByTab.get(tabId) === session) sessionsByTab.delete(tabId);
@@ -719,7 +724,7 @@ export async function withTabSession<T>(
   const recover = async (error: unknown, tries: number): Promise<T> => {
     if (!debuggerLost(error)) throw error;
     await guardForeignFrames(tabId);
-    if (started && options.access === 'write') fail('TAB_DISCONNECTED');
+    if (started && isWrite) fail('TAB_DISCONNECTED');
     if (!tries) {
       const id = await foreignExtension(tabId);
       if (id) fail(`FOREIGN_EXTENSION_FRAME:${id}`);

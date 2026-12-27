@@ -11,6 +11,9 @@
   "permissionPending": {
     "message": "الأذونات المعلقة"
   },
+  "permissionQuotes": {
+    "message": "«»"
+  },
   "permissionSiteNoExpiry": {
     "message": "بلا تاريخ انتهاء"
   },
@@ -40,6 +43,9 @@
   },
   "recipeDone": {
     "message": "اكتملت الوصفة المجدولة"
+  },
+  "recordNow": {
+    "message": "مهمة للتسجيل: انقر هنا ونفّذها مرة واحدة"
   },
   "recipeFailed": {
     "message": "لم تكتمل الوصفة المجدولة"
@@ -175,15 +181,6 @@
   "logTime": {
     "message": "الوقت"
   },
-  "logSite": {
-    "message": "الموقع"
-  },
-  "logSummary": {
-    "message": "ما الذي فعله"
-  },
-  "logOutcome": {
-    "message": "النتيجة"
-  },
   "logPrevious": {
     "message": "السابق"
   },
@@ -196,9 +193,6 @@
   "logEmpty": {
     "message": "لا يوجد نشاط في هذا اليوم."
   },
-  "logSuccess": {
-    "message": "نجاح"
-  },
   "logBefore": {
     "message": "قبل"
   },
@@ -207,6 +201,9 @@
   },
   "logUnavailable": {
     "message": "تعذّر فتح السجل. تحقق من الاتصال في قائمة Browsen ثم حدّث."
+  },
+  "logRecipesUnavailable": {
+    "message": "تعذّر تحميل الوصفات والمهام. تحقق من الاتصال في قائمة Browsen ثم حدّث."
   },
   "languageTag": {
     "message": "ar"
@@ -294,6 +291,9 @@
   },
   "spacesHeading": {
     "message": "مساحات الوكيل"
+  },
+  "defaultSpace": {
+    "message": "الوكيل"
   },
   "closeSpace": {
     "message": "إغلاق"
@@ -469,6 +469,9 @@
   "logNoMatch": {
     "message": "لا شيء يطابق هذا البحث."
   },
+  "logNoneOfKind": {
+    "message": "لم تكن هناك إجراءات من هذا النوع في ذلك اليوم."
+  },
   "logByYou": {
     "message": "سمحت به أنت"
   },
@@ -489,5 +492,102 @@
   },
   "copied": {
     "message": "تم النسخ."
+  },
+  "profileCleared": {
+    "message": "تم مسح الاسم."
+  },
+  "logSiteBlocked": {
+    "message": "موقع محظور"
+  },
+  "logInterrupted": {
+    "message": "توقفت في المنتصف؛ تحقق من الموقع لترى إن كانت قد اكتملت"
+  },
+  "sharedTabsHeading": {
+    "message": "علامات التبويب التي تشاركها"
+  },
+  "unshareTabShort": {
+    "message": "إيقاف المشاركة"
+  },
+  "unshareAllTabs": {
+    "message": "إيقاف مشاركة الكل"
+  },
+  "logClearFilters": {
+    "message": "مسح الفلاتر"
+  },
+  "permissionAllow24h": {
+    "message": "السماح لمدة 24 ساعة (بما في ذلك المدفوعات)"
+  },
+  "recordingActive": {
+    "message": "Recording recipe on $one$ · $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "recordingStepOne": {
+    "message": "1 step"
+  },
+  "recordingStepsMany": {
+    "message": "$one$ steps",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "recordingStop": {
+    "message": "Stop"
+  },
+  "logTabActivity": {
+    "message": "النشاط"
+  },
+  "logTabRecipes": {
+    "message": "الوصفات والمهام"
+  },
+  "logSchedulesHeading": {
+    "message": "المهام المجدولة"
+  },
+  "logRecipesHeading": {
+    "message": "الوصفات المحفوظة"
+  },
+  "logRecipesAllEmpty": {
+    "message": "لا توجد وصفات أو مهام مجدولة بعد. اطلب من مساعدك تسجيل مهمة متكررة."
+  },
+  "logSchedulesEmpty": {
+    "message": "لا توجد مهام مجدولة."
+  },
+  "logRecipesEmpty": {
+    "message": "لا توجد وصفات محفوظة."
+  },
+  "logRecipeDelete": {
+    "message": "حذف"
+  },
+  "logScheduleRemove": {
+    "message": "إزالة"
+  },
+  "logRecipeConfirmDelete": {
+    "message": "حذف هذه الوصفة ومهامها المجدولة؟"
+  },
+  "logScheduleConfirmRemove": {
+    "message": "إزالة هذه المهمة المجدولة؟"
+  },
+  "logScheduleNext": {
+    "message": "التالي:"
+  },
+  "logScheduleNoNext": {
+    "message": "لا يوجد تشغيل قادم"
+  },
+  "logScheduleLastOk": {
+    "message": "ناجح"
+  },
+  "logScheduleLastFail": {
+    "message": "فشل"
+  },
+  "logRecipeInvalid": {
+    "message": "ملف غير صالح"
   }
 }

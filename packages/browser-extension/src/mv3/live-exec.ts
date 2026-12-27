@@ -4,7 +4,7 @@ import type { LiveActionName as ProtocolAction } from '@browsen/core-protocol/ex
 import { checkEval, evalSteps, freeJs } from './free-js.js';
 type LiveActionName = ProtocolAction | 'tab.eval';
 import { EMULATION_METHODS, parseDocumentRef } from './protocol.js';
-import { E_HAND, isHandedOver, DONE, BLANK, E_CLOSED, E_NAV, E_STALE, E_AUTH, E_CHG, all, ch, checkContext, clamp, cTabs, E_CANCEL, E_DEADLINE, E_NOMATCH, E_ORIGIN as E_ORG_CHG, evaluate, evaluateIsolated, fail, frameTree, getTab, hasOwn, isArr, isErr, isFin, isInt, isNum, isRecord, isStr, isolatedWorld, jStr, keys, listTabFrames, max, min, nonEmpty, nop, now, onAbort, pageCall, parseUrl, pr, quiet, stopTimer, tabUrl, timer, toggleListeners, trunc, urlOrigin, uuid, withTabSession, type LiveExecContext, type TabAuthorizationTarget, type TabSession } from './cdp-session.js';
+import { E_HAND, isHandedOver, DONE, BLANK, E_CLOSED, E_NAV, E_STALE, E_AUTH, E_CHG, E_INV, E_WORLD, ICON_128, S_ACT, S_WR as WRITE, all, ch, checkContext, clamp, cTabs, E_CANCEL, E_DEADLINE, E_NOMATCH, E_ORIGIN as E_ORG_CHG, evaluate, evaluateIsolated, fail, frameTree, getTab, hasOwn, isArr, isErr, isFin, isInt, isNum, isRecord, isStr, isolatedWorld, jStr, keys, listTabFrames, max, min, nonEmpty, nop, now, onAbort, pageCall, parseUrl, pr, quiet, stopTimer, tabUrl, timer, toggleListeners, trunc, urlOrigin, uuid, withTabSession, type LiveExecContext, type TabAuthorizationTarget, type TabSession } from './cdp-session.js';
 import { readPageDiagnostics } from './page-diagnostics.js';
 import { withCssCoverage } from './coverage.js';
 import { checkEmulation, withEmulation } from './emulation.js';
@@ -32,7 +32,7 @@ type JsonRecord = Record<string, unknown>;
 const rec = (v: unknown): JsonRecord => isRecord(v) ? v : {};
 const txt = (v: unknown) => isStr(v) ? v : '';
 const HTTP_RE = /^https?:\/\//i;
-const WRITE = 'write', E_ORIGIN = 'INVALID_ORIGIN', E_FIELDS = 'INVALID_FIELDS', E_URL = 'INVALID_URL';
+const E_ORIGIN = 'INVALID_ORIGIN', E_FIELDS = 'INVALID_FIELDS', E_URL = 'INVALID_URL', K_ORG = 'expectedOrigin:s';
 const TMAP: Record<string, string> = { s: 'string', n: 'number', b: 'boolean' };
 
 function pick<T = JsonRecord>(args: JsonRecord, spec: string): T {
@@ -119,7 +119,7 @@ const addControls = (dest: JsonRecord[], src: JsonRecord[], limit: number) =>
 async function snapshotTab(session: TabSession, limit: number, pinned?: Awaited<ReturnType<typeof snapshotFrame>>) {
   const expr = pageCall(await pageScript(10), 10, limit);
   const readPinned = async ({ target, frame }: NonNullable<typeof pinned>) => {
-    const world = await isolatedWorld(target, frame.id) || fail('ISOLATED_WORLD_UNAVAILABLE');
+    const world = await isolatedWorld(target, frame.id) || fail(E_WORLD);
     session.check();
     return evaluate(target, expr, world);
   };
@@ -139,7 +139,7 @@ async function snapshotTab(session: TabSession, limit: number, pinned?: Awaited<
       if (c.textSummary) main.textSummary = (main.textSummary ? main.textSummary + ' ' + c.textSummary : c.textSummary).slice(0, limit);
       addControls(main.inputs, c.inputs, 40); addControls(main.buttons, c.buttons, 30);
       main.links.push(...c.links.slice(0, 30 - main.links.length));
-      main.hasLoginForm ||= c.hasLoginForm; main.hasTotpField ||= c.hasTotpField; main.hasCaptcha ||= c.hasCaptcha; main.hasPasskey ||= c.hasPasskey;
+      for (const k of ['hasLoginForm', 'hasTotpField', 'hasCaptcha', 'hasPasskey'] as const) main[k] ||= c[k];
     }
   }
   main.url = redactUrl(main.url);
@@ -150,7 +150,7 @@ async function snapshotTab(session: TabSession, limit: number, pinned?: Awaited<
 async function snapshotFrame(tab: TabSession, { origin, frameId, documentId }: { origin: string; frameId: number; documentId: string }) {
   const req = chrome.webNavigation?.getFrame?.({ tabId: tab.tabId, frameId }), cur = await quiet(req);
   if ((!cur && req !== undefined) || (cur && (cur.documentId !== documentId ||
-      (cur.documentLifecycle !== undefined && cur.documentLifecycle !== 'active') || urlOrigin(cur.url) !== origin))) fail(E_STALE);
+      (cur.documentLifecycle !== undefined && cur.documentLifecycle !== S_ACT) || urlOrigin(cur.url) !== origin))) fail(E_STALE);
   const tree = await frameTree(tab.root).catch(() => fail(E_STALE));
   let match = { target: tab.root, frame: tree.frame, fk: '' };
   if (frameId !== 0) {
@@ -259,11 +259,13 @@ function getHandlers(): Partial<Record<LiveActionName, LiveHandler>> {
     } catch (e) { return { approved: false, ...(isErr(e, 'APPROVAL_DENIED') && { denied: true }) }; }
   },
   async 'notify.recipe'(args) {
-    const ok = args.ok === true;
-    await chrome.notifications.create(`browsen-recipe-${uuid()}`, {
-      type: 'basic', iconUrl: '/icons/icon-128.png', contextMessage: 'Browsen',
-      title: chrome.i18n.getMessage(ok ? 'recipeDone' : 'recipeFailed'),
-      message: txt(args.recipeId),
+    const { tabId, ok } = args, both = [chrome.i18n.getMessage(tabId ? 'recordNow' : ok ? 'recipeDone' : 'recipeFailed'), txt(args.recipeId)];
+    // The system cuts a long title.
+    if (tabId) both.reverse();
+    await chrome.notifications.create(`browsen-recipe-${uuid()}#${tabId ?? ''}`, {
+      type: 'basic', iconUrl: ICON_128, contextMessage: 'Browsen',
+      title: both[0]!,
+      message: both[1]!,
     });
     return { shown: true };
   },
@@ -278,7 +280,7 @@ function getHandlers(): Partial<Record<LiveActionName, LiveHandler>> {
     }));
   },
   async 'tabs.open'(args, ctx) {
-    const level = ctx.auth ? await readLevel() : undefined;
+    const level = ctx.auth ? await readLevel() : undefined, ck = () => checkContext(ctx), tidArg = isInt(args.tabId) ? args.tabId : undefined;
     if (level) requireWrite(level);
     const url = txt(args.url), target = HTTP_RE.test(url) ? parseUrl(url) : null;
     if (!target) fail(E_URL);
@@ -286,30 +288,30 @@ function getHandlers(): Partial<Record<LiveActionName, LiveHandler>> {
     const dm = rec(args.__daemon), batch = level !== undefined && isStr(dm.planId), privUrl = batch && dm.privateUrl === true;
     const checkNav = async () => {
       if (batch) { const cur = await readLevel(); if (dm.probe === true) requireWrite(cur); else batchApproval(cur, url, dm); }
-      checkContext(ctx); ctx.okSite?.(url);
+      ck(); ctx.okSite?.(url);
     };
     if (level) {
-      if (isInt(args.tabId) && ctx.ownerId !== undefined) await ctx.auth!(args.tabId, WRITE);
-      const from = isInt(args.tabId) ? (await getTab(args.tabId))?.url : undefined;
+      if (tidArg !== undefined && ctx.ownerId !== undefined) await ctx.auth!(tidArg, WRITE);
+      const from = tidArg !== undefined ? (await getTab(tidArg))?.url : undefined;
       if (dm.probe !== true || classifyAction(url) === 'oauth') {
         await approveNavigation(level, url, from, undefined, dm.probe === true || (batch ? batchApproval(level, url, dm) : dm.approval === 'schedule'));
       }
-      checkContext(ctx);
+      ck();
     }
     const active = false, ct = cTabs(), { ownerId } = ctx;
     const space = args.reuseUserTabs === true ? undefined : spaceName(args.space);
     const newTabSpace = space ?? (ctx.auth ? spaceName(args.space) : undefined);
     let tab: chrome.tabs.Tab | undefined, reused = false, expectNavigation = false, previousUrl: string | undefined;
-    if (isInt(args.tabId)) {
-      await ctx.auth?.(args.tabId, WRITE);
+    if (tidArg !== undefined) {
+      await ctx.auth?.(tidArg, WRITE);
       // Someone may be filling it in.
-      if (isHandedOver(args.tabId)) fail(E_HAND);
-      if (await asksToStay(args.tabId, false)) fail('DIALOG_OPEN');
-      previousUrl = (await getTab(args.tabId))?.url;
+      if (isHandedOver(tidArg)) fail(E_HAND);
+      if (await asksToStay(tidArg, false)) fail('DIALOG_OPEN');
+      previousUrl = (await getTab(tidArg))?.url;
       expectNavigation = true;
-      if (privUrl) await protectTabLocation(args.tabId);
+      if (privUrl) await protectTabLocation(tidArg);
       await checkNav();
-      tab = await ct.update(args.tabId, { url, active });
+      tab = await ct.update(tidArg, { url, active });
     } else {
       // Omission keeps same-origin reuse within the owner's space. False skips lookup entirely.
       if (args.reuseExisting !== false && !privUrl) {
@@ -326,7 +328,7 @@ function getHandlers(): Partial<Record<LiveActionName, LiveHandler>> {
         const keep = args.reuseExactUrl === true && !args.fresh;
         if (existing?.id !== undefined && (keep || !await asksToStay(existing.id, false))) {
           await ctx.auth?.(existing.id, WRITE);
-          checkContext(ctx);
+          ck();
           previousUrl = existing.url;
           expectNavigation = !keep;
           await checkNav();
@@ -337,9 +339,9 @@ function getHandlers(): Partial<Record<LiveActionName, LiveHandler>> {
         }
       }
       if (!tab) {
-        checkContext(ctx);
+        ck();
         const windowId = (space ? await spaceWindowId(space, ownerId) : undefined) ?? await normalWindowId();
-        checkContext(ctx);
+        ck();
         if (ownerId !== undefined && windowId === undefined) fail('NO_BACKGROUND_TARGET');
         const startBlank = (ownerId !== undefined || privUrl || ctx.noNew) && newTabSpace !== undefined;
         await checkNav();
@@ -347,7 +349,7 @@ function getHandlers(): Partial<Record<LiveActionName, LiveHandler>> {
         if (newTabSpace && tab?.id !== undefined) {
           const tid = tab.id;
           if (ownerId !== undefined) {
-            try { checkContext(ctx); } catch (e) { await quiet(ct.remove(tid)); throw e; }
+            try { ck(); } catch (e) { await quiet(ct.remove(tid)); throw e; }
             if (tab.active || tab.windowId !== windowId) fail('NO_BACKGROUND_TARGET');
             register(tid, tab.windowId, ownerId, newTabSpace);
           }
@@ -360,7 +362,7 @@ function getHandlers(): Partial<Record<LiveActionName, LiveHandler>> {
               expectNavigation = true;
               await checkNav();
               if (ownerId !== undefined) await ctx.auth!(tid, WRITE);
-              checkContext(ctx);
+              ck();
               await ct.update(tid, { url });
             }
           } catch (e) { await discard(tab, ctx); throw e; }
@@ -427,10 +429,10 @@ function getHandlers(): Partial<Record<LiveActionName, LiveHandler>> {
       ...(keys(perf).length && { performance: await readPerformance(tab, perf) }) }));
   },
   'tab.accessibility': withPick('limit:n', auditPageAccessibility),
-  'tab.webmcp_list': withPick('expectedOrigin:s', listWebmcpTools),
+  'tab.webmcp_list': withPick(K_ORG, listWebmcpTools),
   'tab.webmcp_call': (args, ctx) => {
     if (!nonEmpty(args.name)) fail('WEBMCP_TOOL_NOT_FOUND');
-    const call = { name: args.name, input: args.input ?? {}, ...pick(args, 'expectedOrigin:s') };
+    const call = { name: args.name, input: args.input ?? {}, ...pick(args, K_ORG) };
     return withResult(args, ctx, tab => callWebmcpTool(tab, call, ctx.auth), WRITE);
   },
   'tab.storage': (args, ctx) => withResult(args, ctx, readSiteStorage),
@@ -533,14 +535,14 @@ function getHandlers(): Partial<Record<LiveActionName, LiveHandler>> {
     const tabId = tabIdOf(args);
     await ctx.auth?.(tabId, WRITE);
     return args.record === 'start' ? startRecording(tabId, tabUrl(await getTab(tabId)), args, ctx)
-      : args.record === 'stop' ? stopRecording(tabId) : fail('INVALID_REQUEST');
+      : args.record === 'stop' ? stopRecording(tabId) : fail(E_INV);
   },
   'tab.snapshot': captureSnapshot,
   async 'tab.act'(args, ctx) {
     const tabId = tabIdOf(args), { kind } = args;
     if (kind !== 'click' && kind !== 'fill' && kind !== 'submit') fail('UNSUPPORTED_ACT_KIND');
     const options: TabAction = {
-      ...pick<Partial<TabAction>>(args, 'expectedOrigin:s'), kind, selector: txt(args.selector),
+      ...pick<Partial<TabAction>>(args, K_ORG), kind, selector: txt(args.selector),
       text: kind === 'click' ? txt(args.text) : '', value: kind === 'fill' ? txt(args.value) : '', sensitive: args.sensitive === true,
     };
     const actScript = await pageScript(11), expr = pageCall(actScript, 11, options);
@@ -577,12 +579,12 @@ export async function executeLiveAction(action: string, rawArgs: unknown, ctx: L
   const h = getHandlers();
   if (!hasOwn(h, action)) fail('UNSUPPORTED_ACTION');
   await ensurePermissionRules();
-  const args = rec(rawArgs);
-  if (isInt(args.tabId) && action !== 'tab.close') checkEmulation(args.tabId,
+  const args = rec(rawArgs), tid = isInt(args.tabId) ? args.tabId : undefined, isClose = action === 'tab.close';
+  if (tid !== undefined && !isClose) checkEmulation(tid,
     action === 'tab.run' || action === 'tab.screenshot' ? args.emulate : undefined);
   for (const step of evalSteps(action, args)) await checkEval(step, tabIdOf(args), ctx.ownerId);
-  if (ctx.ownerId !== undefined && isInt(args.tabId) && !owns(args.tabId, ctx.ownerId)) fail(E_AUTH);
-  if (action !== 'tab.close' && isInt(args.tabId) && !isStr(rec(args.__daemon).planId) && (await privateTabIds()).includes(args.tabId)) fail('TAB_PRIVATE_BATCH');
+  if (ctx.ownerId !== undefined && tid !== undefined && !owns(tid, ctx.ownerId)) fail(E_AUTH);
+  if (!isClose && tid !== undefined && !isStr(rec(args.__daemon).planId) && (await privateTabIds()).includes(tid)) fail('TAB_PRIVATE_BATCH');
   if (ctx.auth && (/^(?:tab\.(?:close|fetch)|space\.close|extension\.reload)$/.test(action) ||
       (action === 'tab.screenshot' && (args.maskSensitive === false || args.emulate !== undefined)))) requireWrite(await readLevel());
   return h[action as LiveActionName]!(args, ctx);

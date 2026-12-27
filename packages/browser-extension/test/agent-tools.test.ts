@@ -333,7 +333,7 @@ it('opens agent tabs in a collapsed space and never reuses the user tabs', async
   expect(opened).toEqual({ id: 13, url: 'https://app.test/login', title: 'New', active: false, space: 'agente' });
   expect(create).toHaveBeenCalledWith({ url: 'https://app.test/login', active: false });
   expect(group).toHaveBeenCalledWith({ tabIds: [13], createProperties: { windowId: 3 } });
-  expect(update).toHaveBeenCalledWith(77, { title: 'Browsen · agente', collapsed: true, color: 'purple' });
+  expect(update).toHaveBeenCalledWith(77, { title: 'B·ag', collapsed: true, color: 'purple' });
 
   const again = await executeLiveAction('tabs.open', { url: 'https://app.test/other' }, ctx) as Params;
   expect(again).toMatchObject({ id: 13, reused: true, space: 'agente' });

@@ -34,7 +34,7 @@ it('writes one local JSON line using only allowlisted action metadata', () => {
   expect(JSON.parse(raw)).toEqual({
     time: '15:16:17.018', tool: 'browsen_run', browser: 'brave', origin: 'https://site.test',
     summary: 'Ejecutar pasos · Rellenar un campo, Pulsar, Escribir, '
-      + 'Mantener pulsado el botón del ratón, Soltar el botón del ratón', outcome: 'SITE_BLOCKED', durationMs: 150,
+      + 'Mantener pulsado el botón del ratón, Soltar el botón del ratón', outcome: 'SITE_BLOCKED', durationMs: 150, page: expect.any(String),
   });
   expect(raw).not.toMatch(/silent-password|secret-text|private|hidden|token|password/);
   expect(log.read('2026-12-08', now)).toEqual([JSON.parse(raw)]);
@@ -88,7 +88,7 @@ it('shows the newest line first', () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 8, 16) });
   const log = new ActivityLog();
   const at = (minute: number) => new Date(2026, 11, 8, 15, minute);
-  for (const minute of [1, 2, 3]) log.append({ tool: 'browsen_tabs', activity: { browser: 'chrome', evidence: [] }, input: {}, result: { ok: true, result: [] }, startedAt: at(minute) }, at(minute));
+  for (const minute of [1, 2, 3]) log.append({ tool: 'browsen_open', activity: { browser: 'chrome', evidence: [] }, input: { url: `https://site.test/${minute}` }, result: { ok: true, result: {} }, startedAt: at(minute) }, at(minute));
   const { rows } = log.page('2026-12-08');
   vi.useRealTimers();
   expect(rows.map(row => row.time)).toEqual(['15:03:00.000', '15:02:00.000', '15:01:00.000']);
@@ -104,11 +104,27 @@ it('names the button of a sensitive action and nothing else', () => {
     .toMatchObject({ summary: 'Ejecutar pasos · Rellenar un campo, Pulsar, Pulsar «Comprar ahora»', approved: 'site' });
 });
 
+// Found by the tester on 2026-12-25: a thousand equal reads left one line on the page, and two different pages read as one opened twice.
+it('fills a page with whole lines and joins only what is the same', () => {
+  vi.useFakeTimers({ now: new Date(2026, 11, 8, 16) });
+  const log = new ActivityLog(), now = new Date();
+  const add = (tool: string, input: object) => log.append({ tool, activity: { evidence: [] }, input, result: { ok: true, result: {} }, startedAt: new Date(now.getTime() - 2) }, now);
+  for (let i = 0; i < 60; i++) { add('browsen_tabs', {}); add('browsen_tabs', {}); add('browsen_read', {}); }
+  for (const path of ['a', 'b', 'b']) add('browsen_open', { url: `https://site.test/${path}?private=1` });
+  const first = log.page('2026-12-08'), second = log.page('2026-12-08', { before: first.next! });
+  vi.useRealTimers();
+  expect(first.rows.slice(0, 4)).toEqual([expect.objectContaining({ summary: 'Abrir página', times: 2, durationMs: 4 }),
+    expect.not.objectContaining({ times: expect.anything() }), expect.objectContaining({ summary: 'Leer página' }), expect.objectContaining({ summary: 'Listar pestañas', times: 2 })]);
+  expect([first.rows.length, second.rows.length, second.next]).toEqual([50, 50, expect.any(Number)]);
+  expect(first.rows[0]).not.toHaveProperty('page');
+  expect(readFileSync(join(dir, '2026-12-08.jsonl'), 'utf8')).not.toContain('private');
+});
+
 // Found by the tester on 2026-12-24: the next page repeated the rows of the one before while the agent kept working.
 it('searches, filters and goes on from the last line seen while new ones arrive', () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 8, 16) });
   const log = new ActivityLog(), now = new Date();
-  const add = (url: string, ok = true, times = 1) => { for (let i = 0; i < times; i++) log.append({ tool: 'browsen_open', activity: { evidence: [] }, input: { url }, result: ok ? { ok, result: {} } : { ok, error: 'WAIT_TIMEOUT' }, startedAt: now }, now); };
+  const add = (url: string, ok = true, times = 1) => { for (let i = 0; i < times; i++) log.append({ tool: 'browsen_open', activity: { evidence: [] }, input: { url: `${url}/${i}` }, result: ok ? { ok, result: {} } : { ok, error: 'WAIT_TIMEOUT' }, startedAt: now }, now); };
   add('https://banco.test', false); add('https://tienda.test', true, 60);
   const first = log.page('2026-12-08');
   add('https://nueva.test', true, 7);
@@ -119,11 +135,38 @@ it('searches, filters and goes on from the last line seen while new ones arrive'
   expect(log.page('2026-12-08', { only: 'failed' }).rows).toHaveLength(1);
   // The words of the row, as the page shows them.
   expect(log.page('2026-12-08', { q: 'banco, tiempo' }).counts.all).toBe(1);
+  // Blocked site outcome is searchable by "bloqueado" and "blocked".
+  log.append({ tool: 'browsen_open', activity: { evidence: [] }, input: { url: 'https://bloqueado.test/x' }, result: { ok: false, error: 'SITE_BLOCKED:https://bloqueado.test' }, startedAt: now }, now);
+  expect(log.page('2026-12-08', { q: 'bloqueado' })).toMatchObject({ counts: { all: 1, failed: 1 }, rows: [{ origin: 'https://bloqueado.test' }] });
+  expect(log.page('2026-12-08', { q: 'blocked site', lang: 'en' })).toMatchObject({ counts: { all: 1, failed: 1 } });
   // The same rows for a browser in English.
-  expect(log.page('2026-12-08', { q: 'open page, timed out', lang: 'en' })).toMatchObject({ counts: { all: 1 }, total: 68, rows: [{ summary: 'Open page' }] });
+  expect(log.page('2026-12-08', { q: 'open page, timed out', lang: 'en' })).toMatchObject({ counts: { all: 1 }, total: 69, rows: [{ summary: 'Open page' }] });
   log.append({ tool: 'browsen_recipe_run', activity: { evidence: [], steps: [{ do: 'fill' }, { do: 'fill' }, { do: 'click' }] }, input: { recipeId: 'apuntar-gasto' }, result: { ok: true, result: {} }, startedAt: now }, now);
   log.append({ tool: 'browsen_handover', activity: { evidence: [] }, input: {}, result: { ok: true, result: { status: 'waiting' } }, startedAt: now }, now);
   expect(log.page('2026-12-08').rows.slice(0, 2)).toMatchObject([{ pending: true }, { summary: 'Ejecutar receta «apuntar-gasto» · Rellenar un campo (2 veces), Pulsar' }]);
   expect(log.page('2026-12-08', { lang: 'en' }).rows[1]).toMatchObject({ summary: 'Run recipe “apuntar-gasto” · Fill a field (2 times), Click' });
   vi.useRealTimers();
+});
+
+it('caches parsed day entries and invalidates on append, overwrite or removal', () => {
+  const now = new Date(2026, 11, 8, 15, 0, 0);
+  const log = new ActivityLog();
+  log.append({ tool: 'browsen_tabs', activity: { evidence: [] }, input: {}, result: { ok: true, result: {} }, startedAt: now }, now);
+  const first = log.read('2026-12-08', now);
+  const second = log.read('2026-12-08', now);
+  expect(second).toBe(first);
+  expect(first).toHaveLength(1);
+
+  log.append({ tool: 'browsen_read', activity: { evidence: [] }, input: {}, result: { ok: true, result: {} }, startedAt: now }, now);
+  const afterAppend = log.read('2026-12-08', now);
+  expect(afterAppend).not.toBe(first);
+  expect(afterAppend).toHaveLength(2);
+
+  const file = join(dir, '2026-12-08.jsonl');
+  writeFileSync(file, `${JSON.stringify(afterAppend[0])}\n`);
+  const afterTruncate = log.read('2026-12-08', now);
+  expect(afterTruncate).toHaveLength(1);
+
+  rmSync(file);
+  expect(log.read('2026-12-08', now)).toEqual([]);
 });

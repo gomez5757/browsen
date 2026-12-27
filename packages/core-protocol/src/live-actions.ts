@@ -63,5 +63,6 @@ export function matchesBatchOrder(input: readonly BatchTreeItem[], response: Bat
 export const EvalStepSchema = ownObject(z.strictObject({
   do: z.literal('eval'), code: z.string().max(32_768).regex(/\S/),
   world: z.enum(['MAIN', 'ISOLATED']).default('ISOLATED'),
+  timeoutMs: z.int().min(1).max(30_000).optional(), saveResult: z.boolean().optional(),
 }));
 export type EvalStep = z.infer<typeof EvalStepSchema>;

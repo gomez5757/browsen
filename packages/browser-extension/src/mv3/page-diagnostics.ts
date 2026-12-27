@@ -1,4 +1,4 @@
-import { all, ch, clamp, E_CANCEL, E_DEADLINE, errStr, evaluateIsolated, fail, jStr, keys, max, min, mp, NET_FAIL, NET_FIN, NET_REQ, NET_RESP, nop, offDebugger, onAbort, onDebugger, pageCall, pr, race, round, sendQ, stopTimer, timer, type TabSession } from './cdp-session.js';
+import { all, ch, clamp, E_CANCEL, errStr, evaluateIsolated, fail, interruptible, jStr, keys, max, min, mp, NET_FAIL, NET_FIN, NET_REQ, NET_RESP, offDebugger, onDebugger, pageCall, sendQ, sleep, type TabSession } from './cdp-session.js';
 import { pageScript } from './page-scripts.js';
 import { redactSensitiveText } from './redact-sensitive.js';
 import { redactUrl } from './urls.js';
@@ -17,7 +17,7 @@ export interface PageDiagnostics {
 }
 
 const cleanText = (t: string) => redactSensitiveText(t).slice(0, 300);
-const unique = <T extends object>(items: T[]): T[] => { const m = mp<string, T>(); for (const i of items) m.set(jStr(i, keys(i).sort()), i); return [...m.values()]; };
+const unique = <T extends object>(items: T[]): T[] => [...new Map(items.map(i => [jStr(i, keys(i).sort()), i])).values()];
 
 function dedupeFailed(items: FailedRequestDiagnostic[]): FailedRequestDiagnostic[] {
   const m = mp<string, FailedRequestDiagnostic>();
@@ -30,7 +30,7 @@ function dedupeFailed(items: FailedRequestDiagnostic[]): FailedRequestDiagnostic
 
 const lastSeen = mp<number, number>(), removedWatched = new WeakSet<object>();
 
-type Snapshot = { url: string; resources: { name: string; at?: number; duration: number; initiatorType: string; responseStatus?: number; transferSize?: number }[] };
+type Snapshot = { url: string; newest: number; slow: SlowRequestDiagnostic[]; failed: FailedRequestDiagnostic[]; reqList?: DataRequestDiagnostic[] };
 type DiagEvent = {
   entry?: { level: string; text: string; source?: string; url?: string; lineNumber?: number; timestamp?: number };
   exceptionDetails?: { text: string; url?: string; lineNumber: number; exception?: { description?: string } };
@@ -41,7 +41,7 @@ type DiagEvent = {
 
 export async function readPageDiagnostics(session: TabSession, options: DiagnosticsOptions = {}): Promise<PageDiagnostics> {
   session.check();
-  const rem = ch()?.tabs?.onRemoved;
+  const { tabId, root, signal } = session, rem = ch()?.tabs?.onRemoved;
   if (rem?.addListener && !removedWatched.has(rem)) { removedWatched.add(rem); rem.addListener(id => { lastSeen.delete(id); }); }
   const listenMs = clamp(options.listenMs, 0, 5000, 350), slowMs = clamp(options.slowMs, 100, 60000, 1000), limit = clamp(options.limit, 1, 100, 25);
   const logsRaw: ConsoleDiagnostic[] = [], failedRequests: FailedRequestDiagnostic[] = [], slowRequests: SlowRequestDiagnostic[] = [];
@@ -50,8 +50,8 @@ export async function readPageDiagnostics(session: TabSession, options: Diagnost
   const setDomains = (act: 'enable' | 'disable') => all([
     'Log', ...(act === 'enable' || !session.attachedExternally ? ['Runtime'] : []),
     ...(act === 'enable' || !session.netOn ? ['Network'] : []),
-  ].map(d => sendQ(session.root, `${d}.${act}`)));
-  const since = options.sinceLastCall ? lastSeen.get(session.tabId) ?? 0 : 0, search = options.search?.toLowerCase();
+  ].map(d => sendQ(root, `${d}.${act}`)));
+  const since = options.sinceLastCall ? lastSeen.get(tabId) ?? 0 : 0, search = options.search?.toLowerCase();
   let newest = since;
   const wanted = (text: string) => !search || text.toLowerCase().includes(search);
   const addConsole = (time = 0, level: string, text: string, source?: string, url?: string, line?: number) => {
@@ -63,7 +63,7 @@ export async function readPageDiagnostics(session: TabSession, options: Diagnost
     logsRaw.push(item); times.set(item, time);
   };
   const onEvent = (src: TabSession['root'], method: string, params?: object) => {
-    if (src.tabId !== session.tabId || !collecting || closed || !params || session.signal?.aborted || session.left() <= 0) return;
+    if (src.tabId !== tabId || !collecting || closed || !params || signal?.aborted || session.left() <= 0) return;
     const p = params as DiagEvent;
     if (method === 'Log.entryAdded' && p.entry) {
       const e = p.entry;
@@ -90,50 +90,31 @@ export async function readPageDiagnostics(session: TabSession, options: Diagnost
     }
   };
 
-  let stop!: (e: Error) => void, finishListen: (() => void) | undefined, dTimer: ReturnType<typeof setTimeout> | undefined, off: () => void = nop;
-  const stopped = pr<never>((_, rej) => { stop = e => { closed = true; rej(e); finishListen?.(); }; });
   onDebugger(onEvent);
+  const run = <T>(fn: () => Promise<T>) => interruptible(signal, fn, session.left() > 0 ? { left: () => session.left(), stop: () => { closed = true; } } : undefined);
   try {
-    off = onAbort(session.signal, () => stop(new Error(E_CANCEL)));
-    const arm = () => {
-      stopTimer(dTimer);
-      const r = session.left();
-      if (r > 0 && r <= 0x7fffffff) dTimer = timer(() => stop(new Error(E_DEADLINE)), r);
-    };
-    arm();
-    const collect = (async () => {
-      await setDomains('enable');
-      if (closed || session.signal?.aborted) return;
-      stopTimer(dTimer);
+    const snap = await (async () => {
+      await run(() => setDomains('enable'));
+      if (closed || signal?.aborted) return;
       const dur = min(listenMs, session.left());
-      if (dur > 0) await pr<void>(r => {
-        const t = timer(() => { finishListen = undefined; r(); }, dur);
-        finishListen = () => { stopTimer(t); finishListen = undefined; r(); };
-      });
-      if (closed || session.signal?.aborted) return;
-      collecting = false; arm();
-      const snap = await evaluateIsolated(session, pageCall(await pageScript('resourceSnapshot'))) as Snapshot;
-      if (!closed && !session.signal?.aborted) return snap;
-    })();
-    const snap = await race([collect, stopped]).catch((e: unknown) => fail(cleanText(errStr(e))));
-    if (session.signal?.aborted) fail(E_CANCEL);
-    const resources = snap?.resources ?? [];
-    for (const { name, at = 0, duration, initiatorType, responseStatus, transferSize } of resources) {
-      if (since && at && at <= since) continue;
-      newest = max(newest, at);
-      const url = redactUrl(name), type = initiatorType ? { resourceType: initiatorType } : {};
-      if (duration >= slowMs) slowRequests.push({ url, durationMs: duration, ...type, transferSize: transferSize ?? null });
-      if (responseStatus !== undefined && responseStatus >= 400) failedRequests.push({ url, status: responseStatus, ...type });
+      if (dur > 0) await sleep(dur, signal);
+      if (closed || signal?.aborted) return;
+      collecting = false;
+      return await run(async () => evaluateIsolated(session, pageCall(await pageScript('resourceSnapshot'), since, slowMs, limit, !!options.requests)) as Promise<Snapshot>);
+    })().catch((e: unknown) => fail(cleanText(errStr(e))));
+    if (signal?.aborted) fail(E_CANCEL);
+    if (snap) {
+      newest = max(newest, snap.newest ?? 0);
+      for (const r of snap.slow ?? []) slowRequests.push({ ...r, url: redactUrl(r.url) });
+      for (const r of snap.failed ?? []) failedRequests.push({ ...r, url: redactUrl(r.url) });
     }
-    const reqList = options.requests ? resources.filter(({ initiatorType: t }) => t === 'fetch' || t === 'xmlhttprequest')
-      .map(({ name, duration, responseStatus: s, transferSize: z }) => ({ url: redactUrl(name), durationMs: round(duration), ...(s && { status: s }), ...(z && { transferSize: z }) }))
-      .slice(-limit) : undefined;
+    const reqList = snap?.reqList?.map(r => ({ ...r, url: redactUrl(r.url) }));
     const logs = unique(logsRaw), failed = dedupeFailed(failedRequests).filter(f => wanted(`${f.url} ${f.status ?? ''} ${f.errorText ?? ''}`)), slow = unique(slowRequests).sort((a, b) => b.durationMs - a.durationMs);
-    if (!search) lastSeen.set(session.tabId, logs.length > limit ? max(since, ...logs.slice(0, limit).map(i => times.get(i) ?? 0)) : newest);
+    if (!search) lastSeen.set(tabId, logs.length > limit ? max(since, ...logs.slice(0, limit).map(i => times.get(i) ?? 0)) : newest);
     return { url: redactUrl(snap?.url ?? ''), ...(reqList && { requests: reqList }), console: logs.slice(0, limit), failedRequests: failed.slice(0, limit),
       slowRequests: slow.slice(0, limit), truncated: [logs, failed, slow].some(l => l.length > limit) };
   } finally {
-    closed = true; stopTimer(dTimer); finishListen?.(); off(); offDebugger(onEvent);
+    closed = true; offDebugger(onEvent);
     await setDomains('disable');
   }
 }

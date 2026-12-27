@@ -9,7 +9,14 @@
 </head>
 <body>
   <main id="panel">
-    <h1>Browsen</h1>
+    <h1 class="brand"><img src="../icons/icon-32.png" alt="" width="20" height="20">Browsen</h1>
+    <section id="recording" aria-live="polite" hidden>
+      <p id="recording-text"></p>
+      <div class="recording-actions">
+        <button id="recording-go" type="button"></button>
+        <button id="recording-stop" type="button"></button>
+      </div>
+    </section>
     <button id="panic" class="panic" type="button">Stop now</button>
     <button id="resume" type="button" hidden>Resume</button>
     <p id="status" role="status"></p>
@@ -20,6 +27,13 @@
       <ul id="approvals-list"></ul>
     </section>
     <button id="share-tab" type="button" hidden></button>
+    <section id="shared-tabs" aria-labelledby="shared-tabs-heading" hidden>
+      <div class="section-head">
+        <h2 id="shared-tabs-heading"></h2>
+        <button id="unshare-all" type="button" hidden></button>
+      </div>
+      <ul id="shared-tabs-list"></ul>
+    </section>
     <p id="approvals-status" class="visually-hidden" role="status"></p>
     <section id="spaces" aria-labelledby="spaces-heading" hidden>
       <h2 id="spaces-heading"></h2>

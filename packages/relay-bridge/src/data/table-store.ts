@@ -63,6 +63,10 @@ interface TableQuery {
   matched: number;
   rows: Row[];
   totals?: Record<string, string>;
+  /** Rows that already were a total, and so are not in the totals. */
+  totalRowsLeftOut?: number;
+  /** The page has more rows than the ones added. */
+  totalsPartial?: true;
   cursor?: string;
 }
 
@@ -78,10 +82,12 @@ interface Reconciliation {
   matched: number;
   missingInRight: string[];
   missingInLeft: string[];
-  differences: { key: string; field: string; left: string; right: string }[];
+  differences: { key: string; field: string; left: string; right: string; oppositeSign?: true }[];
   duplicateKeys: string[];
   /** Differences that are the same amount with the other sign, such as a charge in the bank against its invoice. */
   oppositeSign?: number;
+  /** _row of the pairs that agree, and of those that only differ in the sign, ready for from.rows of a batch. */
+  rows?: Record<'matched' | 'oppositeSign', { left: number[]; right: number[] }>;
   truncated: boolean;
 }
 
@@ -89,8 +95,24 @@ interface Snapshot {
   description: TableDescription;
   rows: Row[];
   expiresAt: number;
-  collection?: { keys: Set<string>; raw: ExtractedRow[]; bytes: number; unfinished?: Set<string>; lost?: boolean };
+  totalsCache?: Map<string, ReturnType<typeof moneyTotals>>;
+  commaCache?: Map<string, Comma>;
+  collection?: {
+    keys: Set<string>;
+    raw: ExtractedRow[];
+    rawByKey: Map<string, ExtractedRow>;
+    weakValues: Map<string, Set<string>>;
+    columnCache: Map<string, { sensitive: boolean; clean: string }>;
+    columnSet: Set<string>;
+    bytes: number;
+    unfinished?: Set<string>;
+    lost?: boolean;
+  };
 }
+
+/** The page has more rows than were read. */
+const incomplete = ({ description, collection }: Snapshot) => !!collection?.unfinished?.size || collection?.lost === true || description.truncated === true || description.virtualized === true ||
+  (description.totalRows !== undefined && description.totalRows > description.rowCount);
 
 interface Cursor {
   snapshotId: string;
@@ -137,7 +159,11 @@ function commaIn(cells: string[]): Comma {
 }
 
 export function parseNumber(raw: string, comma?: Comma): number | undefined {
-  let value = raw.replace(/\u2212/g, '-').replace(/[\p{Sc}%]/gu, '').trim().replace(currencyFirst, '').trim()
+  // Accountants write a negative amount in brackets.
+  let value = raw
+    .replace(/^\s*((?:\p{Sc}|[A-Z]{3})\s*)?\(\s*([^()+-]*\d[^()]*)\)\s*((?:\p{Sc}|[A-Z]{3})?)\s*$/u,
+      (full, pre = '', inner: string, post = '') => pre && post ? full : `${pre}-${inner}${post}`)
+    .replace(/\u2212/g, '-').replace(/[\p{Sc}%]/gu, '').trim().replace(currencyFirst, '').trim()
     .replace(/^([+-])\s+/, '$1');
   if (/^[+-]?\d{1,3}(?:\s\d{3})+(?:[.,]\d+)?$/.test(value)) value = value.replace(/\s/g, '');
   if (/^[+-]?[1-9]\d{0,2}(?:(?:,\d{3})+\.\d+|(?:,\d{3}){2,})$/.test(value)) value = value.replace(/,/g, '');
@@ -150,6 +176,10 @@ export function parseNumber(raw: string, comma?: Comma): number | undefined {
   if (/^[+-]?(?:\d+|\d{1,3}(?:\.\d{3})+),\d+$/.test(value)) {
     value = value.replace(/\./g, '').replace(',', '.');
   } else if (/^[+-]?[1-9]\d{0,2}(?:\.\d{3})+$/.test(value)) {
+    // "€1.529" beside "€1.60": the point is the decimal one in that column.
+    if (comma === 'groups' && /^[^.]*\.[^.]*$/.test(value)) return Number(value);
+    // "€1.459" alone, with the sign first, may be either.
+    if (comma !== 'decimal' && /^[^.]*\.[^.]*$/.test(value) && /^[+\-\s]*€/.test(raw.trim())) return undefined;
     // "$1.234" is a price with three decimals or a thousand and something written the Spanish way.
     if (/^[^.]*\.[^.]*$/.test(value) && /^(?:USD|GBP)$/.test(unit(raw) ?? '')) return undefined;
     // Spanish tables: "1.234" is one thousand two hundred thirty-four.
@@ -160,22 +190,76 @@ export function parseNumber(raw: string, comma?: Comma): number | undefined {
   return Number.isFinite(number) ? number : undefined;
 }
 
-/** What every matched row adds up to, for the columns that hold nothing but amounts of one currency. */
-function moneyTotals(rows: Row[], columns: string[]): Record<string, string> | undefined {
-  if (rows.length < 2) return;
-  const totals: Record<string, string> = {};
-  for (const column of columns) {
-    const cells = rows.map(row => String(row[column] ?? '').trim()).filter(cell => cell && !/^[—–-]$/.test(cell));
-    const currency = unit(cells[0] ?? '');
-    // Many banks and invoice lists write the amount without its currency.
-    if (cells.length < 2 || currency === '%' || (!currency && !/^\W*(?:importes?|total(?:es)?|subtotal|precios?|cargos?|abonos?|base imponible|iva|gastos?|amounts?|prices?|charges?)\b/i.test(column))) continue;
-    let sum = 0;
-    const comma = commaIn(cells);
-    if (cells.every(cell => { const value = unit(cell) === currency ? parseNumber(cell, comma) : undefined; sum += value ?? 0; return value !== undefined; })) {
-      totals[column] = `${sum.toFixed(2)} ${currency ?? ''}`.trim();
+const plainTotal = /^(?:sub-?|gran |grand )?(?:total(?:es|s|e)?|suma|sum|summe|gesamt)(?:\s*(?:general|a pagar|del? \S+|factura))?\s*:?$/i;
+const startsAsTotal = /^(?:(?:gran|grand|importe|suma|monto|valor|precio|amount|order|invoice) )?(?:sub-?)?total(?:es|s|e)?\b|^(?:suma|sum|summe|gesamt\S*|base imponible)\b/i;
+// "Total pedido" closes a table; "Total Clean, limpiador" is something on sale.
+const closesAs = /total(?:es|s|e)?\W*(?:$|\d|(?:del?|la|el|of|the|a|con|sin|with|without|general|pagar|factura|pedido|compra|carrito|cuenta|recibo|importe|neto|bruto|iva|impuestos?|incl\S*|art[ií]culos?|productos?|unidades|mes|mensual|anual|a[ñn]o|order|invoice|amount|due|tax|vat|items?|net|gross|price|cost)(?!\p{L}))/iu;
+const namesTotal = /(?:^|\P{L})(?:sub-?)?total(?:es|s|e)?(?!\p{L})/iu;
+
+/** The first cell that says something: a row that closes a table says there that it is a total. */
+function rowLabel(row: Row): string {
+  const cell = Object.values(row).map(value => String(value ?? '').trim()).find(value => /\p{L}/u.test(value) && parseNumber(value) === undefined) ?? '';
+  return cell.length <= 60 ? cell.toLowerCase() : '';
+}
+
+/**
+ * The rows of a column that already add up others, told by their label and by their amount matching what came before.
+ * undefined when that cannot be told: "Total" may also be a kind of refund (found by the tester on 2026-12-25).
+ * In the values, undefined is an empty cell and NaN one that is not an amount.
+ */
+function closingRows(labels: string[], values: (number | undefined)[]): Set<number> | undefined {
+  const same = (one: number, other: number) => Math.abs(one - other) < 0.005;
+  const categories = new Set<string>();
+  for (;;) {
+    const closing = new Set<number>(), unmatched: number[] = [];
+    let all = 0, group = 0, count = 0, last = -1;
+    for (const [index, value] of values.entries()) {
+      const label = labels[index]!, asCategory = categories.has(label), starts = startsAsTotal.test(label);
+      if (value === undefined) continue;
+      if (!asCategory && (starts ? count > 0 : count > 1 && namesTotal.test(label)) && (same(value, all) || same(value, group))) {
+        closing.add(index);
+        group = 0;
+      } else if (starts && !asCategory && !label.startsWith('base imponible') && (count > 0 || index === values.length - 1 || closesAs.test(label) || !/^(?:sub-?)?total/.test(label))) {
+        closing.add(index);
+        unmatched.push(index);
+      } else {
+        all += value;
+        group += value;
+        count++;
+        last = index;
+      }
     }
+    const repeated = unmatched.map(index => labels[index]!).find(label => !label.startsWith('sub') && labels.indexOf(label) !== labels.lastIndexOf(label));
+    if (repeated !== undefined) { categories.add(repeated); continue; }
+    // A filtered table keeps a total that matches nothing: only one that says so plainly, and closes, is left out.
+    const clear = unmatched.every(index => same(values[index]!, all) || plainTotal.test(labels[index]!) && (index > last || labels[index]!.startsWith('sub')));
+    // Amounts after the total, such as a tax or one more refund, make it unclear what it closed.
+    const open = [...closing].some(index => !unmatched.includes(index) && !labels[index]!.startsWith('sub')) && Math.max(...closing) < last;
+    return clear && !open ? closing : undefined;
   }
-  return Object.keys(totals).length ? totals : undefined;
+}
+
+/** What every matched row adds up to, for the columns that hold nothing but amounts of one currency. */
+function moneyTotals(all: Row[], columns: string[]): { totals: Record<string, string>; totalRowsLeftOut?: number } | undefined {
+  if (all.length < 2) return;
+  const totals: Record<string, string> = {}, labels = all.map(rowLabel), leftOut = new Set<number>();
+  for (const column of columns) {
+    const written = all.map(row => String(row[column] ?? '').trim()).map(cell => /^[—–-]$/.test(cell) ? '' : cell);
+    const comma = commaIn(written.filter(Boolean));
+    const currency = unit(written.find((cell, index) => cell && !startsAsTotal.test(labels[index]!)) ?? written.find(Boolean) ?? '');
+    const values = written.map(cell => !cell ? undefined : (unit(cell) === currency ? parseNumber(cell, comma) : undefined) ?? NaN);
+    // Many banks and invoice lists write the amount without its currency.
+    if (currency === '%' || (!currency && !/^\W*(?:importes?|total(?:es)?|subtotal|precios?|cargos?|abonos?|base imponible|iva|gastos?|amounts?|prices?|charges?)\b/i.test(column))) continue;
+    const closing = closingRows(labels, values);
+    if (!closing) continue;
+    const cells = written.filter((cell, index) => cell && !closing.has(index));
+    if (cells.length < 2 || values.some((value, index) => Number.isNaN(value) && !closing.has(index))) continue;
+    const places = Math.min(8, Math.max(2, ...cells.map(cell => /[.,](\d+)\D*$/.exec(cell)?.[1]?.length ?? 0).filter(length => length !== 3)));
+    const sum = values.reduce<number>((total, value, index) => closing.has(index) ? total : total + (value ?? 0), 0);
+    totals[column] = `${sum.toFixed(places)} ${currency ?? ''}`.trim();
+    for (const index of closing) if (written[index]) leftOut.add(index);
+  }
+  return Object.keys(totals).length ? { totals, ...(leftOut.size && { totalRowsLeftOut: leftOut.size }) } : undefined;
 }
 
 /** Dates as pages write them: day first, as in Spain, ISO, or with an English month. Without a time zone they count as UTC, like the limits. */
@@ -256,14 +340,14 @@ function unit(raw: string): string | undefined {
   return found && (signs[found] ?? found);
 }
 
-const asNumber = (cell: unknown, text: string) => typeof cell === 'number' ? cell : parseNumber(text);
+const asNumber = (cell: unknown, text: string, comma?: Comma) => typeof cell === 'number' ? cell : parseNumber(text, comma);
 
-function equalValues(leftCell: unknown, rightCell: unknown): boolean {
+function equalValues(leftCell: unknown, rightCell: unknown, commas: [Comma?, Comma?] = []): boolean {
   const left = String(leftCell ?? ''), right = String(rightCell ?? '');
   const leftUnit = unit(left), rightUnit = unit(right);
   if (leftUnit && rightUnit && leftUnit !== rightUnit) return false;
-  const leftNumber = asNumber(leftCell, left);
-  const rightNumber = asNumber(rightCell, right);
+  const leftNumber = asNumber(leftCell, left, commas[0]);
+  const rightNumber = asNumber(rightCell, right, commas[1]);
   // Account and tracking numbers do not fit in a number: equal once rounded is not equal.
   const digits = (text: string) => text.replace(/\D/g, '');
   return leftNumber !== undefined && rightNumber !== undefined
@@ -315,7 +399,11 @@ export class TableStore {
     const snapshotId = 'c_' + randomBytes(10).toString('hex');
     this.snapshots.set(snapshotId, {
       description: { snapshotId, columns: ['_row'], rowCount: 0, tabId, origin, frameUrl: origin },
-      rows: [], expiresAt: this.now() + collectionTtl, collection: { keys: new Set(), raw: [], bytes: 0 },
+      rows: [], expiresAt: this.now() + collectionTtl,
+      collection: {
+        keys: new Set(), raw: [], rawByKey: new Map(), weakValues: new Map(),
+        columnCache: new Map(), columnSet: new Set(['_row']), bytes: 0,
+      },
     });
     return snapshotId;
   }
@@ -356,6 +444,34 @@ export class TableStore {
     return this.matching(snapshot, filter, skipped);
   }
 
+  hasBatchSource(id: string): boolean {
+    this.purgeExpired(this.now());
+    const snapshot = this.snapshots.get(id);
+    return snapshot !== undefined && (snapshot.collection !== undefined || id.startsWith('t_'));
+  }
+
+  batchSourceOrigin(id: string): string {
+    const snapshot = this.getSnapshot(id);
+    if (!snapshot.collection && !id.startsWith('t_')) throw new Error('COLLECT_UNKNOWN');
+    return snapshot.description.origin;
+  }
+
+  batchSourceRow(id: string, row: number): ExtractedRow | undefined {
+    const snapshot = this.getSnapshot(id);
+    if (snapshot.collection) return snapshot.collection.raw[row - 1];
+    if (!id.startsWith('t_')) return undefined;
+    const values = snapshot.rows[row - 1];
+    return values ? { key: String(row), values } : undefined;
+  }
+
+  selectBatchSource(id: string, filter: TableFilter, skipped?: { unparsed: number }): Row[] {
+    const snapshot = this.getSnapshot(id);
+    if (snapshot.collection) return this.matching(snapshot, filter, skipped);
+    if (!id.startsWith('t_')) throw new Error('COLLECT_UNKNOWN');
+    return this.matching(snapshot, filter, skipped)
+      .map(row => Object.hasOwn(row, '_row') ? row : { _row: snapshot.rows.indexOf(row) + 1, ...row });
+  }
+
   putRecipeReport(snapshotId: string, origin: string, rows: Row[]) {
     const columns = ['_row', 'item', 'status', 'error', 'attempts'];
     this.purgeExpired(this.now());
@@ -375,11 +491,20 @@ export class TableStore {
     let added = 0;
     let limited = false, tooLong = 0;
     for (const row of incoming) {
+      let weakSeen: Set<string> | undefined;
+      let weakSerialized: string | undefined;
       if (collection.keys.has(row.key)) {
         if (!row.weak) continue;
-        const values = JSON.stringify(row.values);
-        if (collection.raw.some(old => old.key === row.key && JSON.stringify(old.values) === values)) continue;
-        row.key += `#${createHash('sha256').update(values).digest('hex').slice(0, 16)}`;
+        weakSerialized = JSON.stringify(row.values);
+        weakSeen = collection.weakValues.get(row.key);
+        if (!weakSeen) {
+          weakSeen = new Set();
+          const first = collection.rawByKey.get(row.key);
+          if (first) weakSeen.add(JSON.stringify(first.values));
+          collection.weakValues.set(row.key, weakSeen);
+        }
+        if (weakSeen.has(weakSerialized)) continue;
+        row.key += `#${createHash('sha256').update(weakSerialized).digest('hex').slice(0, 16)}`;
         if (collection.keys.has(row.key)) continue;
       }
       if (snapshot.rows.length >= collectionRowLimit) { limited = true; break; }
@@ -392,35 +517,78 @@ export class TableStore {
       // Keys hide ids (numbers, paths). A DOM row without an id uses its own text as key: that is content, not an id.
       // A key without digits is a public slug (crates.io "serde"), and a key that is the whole value of a shown field
       // (crates.io name "base64") is already visible: hiding it inside the other fields only broke their links.
-      const shown = Object.entries(row.values).some(([name, value]) => scrubCollectionText(String(value)) === key && !isSensitive(name) && !hiddenId(name));
       // Found by the round 4 reviewer on 2026-12-23: a short number such as 12 is also part of prices and dates, and hiding it there broke them.
       // Found by the tester on 2026-12-24: ids 1, 2, 3 emptied the text of 199 rows out of 200. So short a number identifies nobody.
-      const redactKey = (text: string) => key && /\d/.test(key) && !/^\d{1,4}$/.test(key) && !shown && !/\s/.test(key) && key !== text ? text.replaceAll(key, (match, offset: number) => {
+      const keyMayRedact = Boolean(key && /\d/.test(key) && !/^\d{1,4}$/.test(key) && !/\s/.test(key));
+      const entries = Object.entries(row.values);
+      let shown = false;
+      const scrubbedValues = new Map<string, string>();
+      if (keyMayRedact) {
+        for (const [name, value] of entries) {
+          let cached = collection.columnCache.get(name);
+          if (!cached) {
+            const sensitive = isSensitive(name);
+            cached = { sensitive, clean: sensitive ? '' : scrubCollectionText(name) };
+            collection.columnCache.set(name, cached);
+          }
+          if (cached.sensitive || hiddenId(name)) continue;
+          const text = String(value);
+          const scrubbed = scrubCollectionText(text);
+          scrubbedValues.set(name, scrubbed);
+          if (scrubbed === key) { shown = true; break; }
+        }
+      }
+      const redactKey = (text: string) => keyMayRedact && !shown && key !== text && text.includes(key) ? text.replaceAll(key, (match, offset: number) => {
         const before = text.slice(0, offset), after = text.slice(offset + key.length);
         return key.length < 8 && (/[\p{L}\p{N}]$|\d[.,:/-]$|\p{Sc}\s?$/u.test(before) || /^(?:[\p{L}\p{N}]|[.,:/-]\d|\s?[\p{Sc}%])/u.test(after)) ? match : '[REDACTED]';
       }) : text;
       const view: Row = { _row: snapshot.rows.length + 1 };
-      const columns = [...snapshot.description.columns];
-      for (const [name, value] of Object.entries(row.values)) {
-        if (isSensitive(name) || hiddenId(name)) continue;
-        const column = scrubCollectionText(redactKey(name));
-        if (column !== name || column === '__proto__' || (!columns.includes(column) && columns.length >= 31)) continue;
+      const addedColumns: string[] = [];
+      let columnCount = collection.columnSet.size;
+      for (const [name, value] of entries) {
+        let cached = collection.columnCache.get(name);
+        if (!cached) {
+          const sensitive = isSensitive(name);
+          cached = { sensitive, clean: sensitive ? '' : scrubCollectionText(name) };
+          collection.columnCache.set(name, cached);
+        }
+        if (cached.sensitive || hiddenId(name)) continue;
+        const column = keyMayRedact && !shown && name.includes(key) ? scrubCollectionText(redactKey(name)) : cached.clean;
+        const isNewColumn = !collection.columnSet.has(column) && !addedColumns.includes(column);
+        if (column !== name || column === '__proto__' || (isNewColumn && columnCount >= 31)) continue;
         const text = String(value);
         const redacted = redactKey(text);
-        view[column] = redacted !== text
-          ? scrubCollectionText(redacted)
-          : typeof value === 'string' || (typeof value === 'number' && !Number.isSafeInteger(value) && Math.abs(value) >= 1e15)
-            ? scrubCollectionText(text) : value;
-        if (!columns.includes(column)) columns.push(column);
+        if (redacted !== text) {
+          view[column] = scrubCollectionText(redacted);
+        } else if (typeof value === 'string' || (typeof value === 'number' && !Number.isSafeInteger(value) && Math.abs(value) >= 1e15)) {
+          view[column] = scrubbedValues.get(name) ?? scrubCollectionText(text);
+        } else {
+          view[column] = value;
+        }
+        if (isNewColumn) {
+          addedColumns.push(column);
+          columnCount++;
+        }
       }
       const total = bytes + Buffer.byteLength(JSON.stringify(view));
       if (collection.bytes + total > collectionByteLimit) { limited = true; break; }
       collection.keys.add(row.key);
+      collection.rawByKey.set(row.key, row);
+      if (weakSeen && weakSerialized !== undefined) weakSeen.add(weakSerialized);
       collection.raw.push(row);
       collection.bytes += total;
-      snapshot.description.columns = columns;
+      if (addedColumns.length) {
+        for (const col of addedColumns) {
+          collection.columnSet.add(col);
+          snapshot.description.columns.push(col);
+        }
+      }
       snapshot.rows.push(view);
       added++;
+    }
+    if (added > 0) {
+      snapshot.totalsCache?.clear();
+      snapshot.commaCache?.clear();
     }
     snapshot.description.rowCount = snapshot.rows.length;
     return { added, limited, tooLong };
@@ -451,7 +619,7 @@ export class TableStore {
     if (field !== undefined) {
       this.checkFields(snapshot, [field]);
       const needle = contains === undefined ? undefined : normalizeText(contains);
-      const comma = gt !== undefined || lt !== undefined || typeof equals === 'number' ? commaIn(snapshot.rows.map(row => String(row[field] ?? ''))) : undefined;
+      const comma = gt !== undefined || lt !== undefined || typeof equals === 'number' ? this.columnComma(snapshot, field) : undefined;
       matches = matches.filter(row => {
         const cell = row[field];
         const value = String(cell ?? '');
@@ -492,9 +660,23 @@ export class TableStore {
     const rows = this.project(matches.slice(0, size), columns);
     const { equals, field } = filter;
     const alike = !matches.length && typeof equals === 'string' && field ? snapshot.rows.filter(row => String(row[field] ?? '') !== equals && normalizeText(String(row[field] ?? '')) === normalizeText(equals)).length : 0;
-    const totals = moneyTotals(matches, columns ?? snapshot.description.columns);
+    const totalsColumns = columns ?? snapshot.description.columns;
+    const isUnfiltered = !filter.rows && filter.field === undefined && filter.after === undefined && filter.before === undefined;
+    let totals: ReturnType<typeof moneyTotals>;
+    if (isUnfiltered) {
+      snapshot.totalsCache ??= new Map();
+      const cacheKey = totalsColumns.join('\0');
+      if (snapshot.totalsCache.has(cacheKey)) {
+        totals = snapshot.totalsCache.get(cacheKey);
+      } else {
+        totals = moneyTotals(matches, totalsColumns);
+        snapshot.totalsCache.set(cacheKey, totals);
+      }
+    } else {
+      totals = moneyTotals(matches, totalsColumns);
+    }
     // Rows whose value is not a number or date the filter understands are left out: say how many.
-    const result = { snapshotId, matched: matches.length, rows, ...(totals && { totals }), ...(skipped.unparsed && { unparsed: skipped.unparsed }),
+    const result = { snapshotId, matched: matches.length, rows, ...(totals && { ...totals, ...(incomplete(snapshot) && { totalsPartial: true as const }) }), ...(skipped.unparsed && { unparsed: skipped.unparsed }),
       ...(alike && { hint: `equals is exact: ${alike} rows differ only in capitals or accents. Use contains.` }) };
     if (matches.length <= size) return result;
 
@@ -572,20 +754,20 @@ export class TableStore {
       const [, from = field, sign, to = field] = [left, right].every(({ description }) => description.columns.includes(field)) ? [] : /^(.+?)\s*([=~])\s*(.+)$/.exec(field) ?? [];
       return sign === '~' && !inside ? { field, from: field, to: field } : { field, from, to, inside: sign === '~' };
     };
-    const keys = keyFields.map(field => pair(field, keyFields.length === 1)), compared = compareFields.map(field => pair(field));
+    const keys = keyFields.map(field => pair(field, keyFields.length === 1)), compared = compareFields.map(field => pair(field)).map(field => ({ ...field,
+      commas: [this.columnComma(left, field.from), this.columnComma(right, field.to)] as [Comma, Comma] }));
     this.checkFields(left, [...keys, ...compared].map(({ from }) => from));
     this.checkFields(right, [...keys, ...compared].map(({ to }) => to));
     const leftIndex = indexRows(left.rows, keys.map(({ from }) => from));
     const rightIndex = keys[0]?.inside ? indexInside(right.rows, keys[0].to, leftIndex) : indexRows(right.rows, keys.map(({ to }) => to));
-    const partial = ({ description, collection }: Snapshot) => !!collection?.unfinished?.size || collection?.lost === true || description.truncated === true || description.virtualized === true ||
-      (description.totalRows !== undefined && description.totalRows > description.rowCount);
-    const leftPartial = partial(left);
-    const rightPartial = partial(right);
+    const leftPartial = incomplete(left);
+    const rightPartial = incomplete(right);
     const result: Reconciliation = {
       status: 'all_matched', matched: 0, missingInRight: [], missingInLeft: [],
       differences: [], duplicateKeys: [], truncated: false,
     };
     let hidden = false;
+    const rows: NonNullable<Reconciliation['rows']> = { matched: { left: [], right: [] }, oppositeSign: { left: [], right: [] } };
     function report<T>(list: T[], item: T): void {
       result.status = 'differences';
       if (list.length < 200) list.push(item);
@@ -606,23 +788,32 @@ export class TableStore {
       const isHidden = (value: string) => value.includes('[REDACTED]');
       let matched = !isHidden(key);
       if (!matched) hidden = true;
-      for (const { field, from, to } of compared) {
+      let sameButSign = matched;
+      for (const { field, from, to, commas } of compared) {
         const leftValue = String(leftEntry.row[from] ?? '');
         const rightValue = String(rightEntry.row[to] ?? '');
-        if (isHidden(leftValue) || isHidden(rightValue)) { hidden = true; matched = false; continue; }
-        if (equalValues(leftEntry.row[from], rightEntry.row[to])) continue;
+        if (isHidden(leftValue) || isHidden(rightValue)) { hidden = true; matched = sameButSign = false; continue; }
+        if (equalValues(leftEntry.row[from], rightEntry.row[to], commas)) continue;
         matched = false;
-        const [one, other] = [asNumber(leftEntry.row[from], leftValue), asNumber(rightEntry.row[to], rightValue)];
-        if (one && other === -one) result.oppositeSign = (result.oppositeSign ?? 0) + 1;
-        report(result.differences, { key, field, left: leftValue, right: rightValue });
+        const [one, other] = [asNumber(leftEntry.row[from], leftValue, commas[0]), asNumber(rightEntry.row[to], rightValue, commas[1])];
+        const opposite = !!one && other === -one;
+        if (opposite) result.oppositeSign = (result.oppositeSign ?? 0) + 1;
+        else sameButSign = false;
+        report(result.differences, { key, field, left: leftValue, right: rightValue, ...(opposite && { oppositeSign: true as const }) });
       }
       if (matched) result.matched++;
+      const [leftRow, rightRow] = [leftEntry.row._row, rightEntry.row._row];
+      if (sameButSign && typeof leftRow === 'number' && typeof rightRow === 'number') {
+        const pairs = rows[matched ? 'matched' : 'oppositeSign'];
+        if (pairs.left.length < 500) { pairs.left.push(leftRow); pairs.right.push(rightRow); } else result.truncated = true;
+      }
     }
     for (const [normalized, rightEntry] of rightIndex) {
       if (leftIndex.has(normalized)) continue;
       if (!leftPartial) report(result.missingInLeft, rightEntry.key);
       if (rightEntry.duplicate) report(result.duplicateKeys, rightEntry.key);
     }
+    if (rows.matched.left.length || rows.oppositeSign.left.length) result.rows = rows;
     if (leftPartial || rightPartial || hidden) {
       return { ...result, status: 'incomplete_evidence', incompleteEvidence: true };
     }
@@ -632,6 +823,15 @@ export class TableStore {
   describe(snapshotId: string): TableDescription {
     const { description } = this.getSnapshot(snapshotId);
     return { ...description, columns: [...description.columns] };
+  }
+
+  private columnComma(snapshot: Snapshot, field: string): Comma {
+    snapshot.commaCache ??= new Map();
+    const cached = snapshot.commaCache.get(field);
+    if (cached !== undefined) return cached;
+    const computed = commaIn(snapshot.rows.map(row => String(row[field] ?? '')));
+    snapshot.commaCache.set(field, computed);
+    return computed;
   }
 
   private getSnapshot(snapshotId: string, now = this.now()): Snapshot {

@@ -1063,6 +1063,65 @@ describe('findElement', () => {
     expect(axCalls()).toEqual([]);
   });
 
+  it('uses sampledAX and keeps diff working on 10,000-node pages', async () => {
+    const kids: Record<string, unknown[]> = {
+      root: [ax('w0', 'generic', undefined, { parentId: 'root', childIds: ['b0'] })],
+      w0: [ax('b0', 'button', 'Action', { parentId: 'w0', backendDOMNodeId: 100 })],
+    };
+    const top = root('Big', 'w0');
+    const { session, sendCommand, axCalls } = setUp({ evaluate: () => ({ result: { value: 10_000 } }) });
+    const answer = sendCommand.getMockImplementation()!;
+    sendCommand.mockImplementation(async (target, method, params) => method === 'Accessibility.getRootAXNode' ? { node: top }
+      : method === 'Accessibility.getChildAXNodes' ? { nodes: kids[String(params?.id)] ?? [] }
+      : /^Accessibility\.(?:en|dis)able$/.test(method) ? {} : answer(target, method, params));
+    const first = await api.readPageTree(session, { diff: true });
+    expect(first).toMatchObject({ title: 'Big', hint: 'BIG', diff: false });
+    expect(axCalls()).toEqual([]);
+    const second = await api.readPageTree(session, { diff: true });
+    expect(second).toMatchObject({ diff: true, unchanged: true });
+    expect(axCalls()).toEqual([]);
+  });
+
+  it('bounds sampledAX CDP round-trips on 2,000-card 10k-node pages by skipping leaf roles and capping width', async () => {
+    let statusText = 'inicial';
+    const cards = Array.from({ length: 2000 }, (_, i) => ax(`c${i}`, 'generic', undefined, { parentId: 'list', childIds: [`h${i}`, `p${i}`, `s${i}`, `b${i}`] }));
+    const kids: Record<string, unknown[]> = {
+      root: [
+        ax('h1', 'heading', 'Big 10k DOM', { parentId: 'root', childIds: ['h1t'] }),
+        ax('status', 'generic', undefined, { parentId: 'root', childIds: ['st'] }),
+        ax('toggle', 'button', 'Cambiar estado', { parentId: 'root', backendDOMNodeId: 10, childIds: ['tt'] }),
+        ax('list', 'generic', undefined, { parentId: 'root', childIds: cards.map(c => c.nodeId) }),
+      ],
+      list: cards,
+    };
+    for (let i = 0; i < 40; i++) {
+      kids[`c${i}`] = [
+        ax(`h${i}`, 'heading', `Item ${i + 1}`, { parentId: `c${i}`, childIds: [`ht${i}`] }),
+        ax(`p${i}`, 'paragraph', undefined, { parentId: `c${i}`, childIds: [`pt${i}`] }),
+        ax(`s${i}`, 'generic', undefined, { parentId: `c${i}`, childIds: [`sp${i}`] }),
+        ax(`b${i}`, 'button', `Ver ${i + 1}`, { parentId: `c${i}`, backendDOMNodeId: 100 + i, childIds: [`bt${i}`] }),
+      ];
+      kids[`p${i}`] = [ax(`pt${i}`, 'StaticText', `Descripcion ${i + 1}`, { parentId: `p${i}` })];
+      kids[`s${i}`] = [ax(`sp${i}`, 'StaticText', `${(i + 1) * 10} EUR`, { parentId: `s${i}` })];
+    }
+    const top = root('Big 10k', 'h1', 'status', 'toggle', 'list');
+    const { session, sendCommand } = setUp({ evaluate: () => ({ result: { value: 10_008 } }) });
+    const answer = sendCommand.getMockImplementation()!;
+    sendCommand.mockImplementation(async (target, method, params) => method === 'Accessibility.getRootAXNode' ? { node: top }
+      : method === 'Accessibility.getChildAXNodes' ? { nodes: params?.id === 'status' ? [ax('st', 'StaticText', statusText, { parentId: 'status' })] : kids[String(params?.id)] ?? [] }
+      : /^Accessibility\.(?:en|dis)able$/.test(method) ? {} : answer(target, method, params));
+    const first = await api.readPageTree(session, { diff: true });
+    const childCalls = sendCommand.mock.calls.filter(([, method]) => method === 'Accessibility.getChildAXNodes').length;
+    expect(childCalls).toBeLessThanOrEqual(40);
+    expect(first.text).toContain('button "Cambiar estado"');
+    expect(first.text).toContain('button "Ver 1"');
+    statusText = 'estado-1';
+    const second = await api.readPageTree(session, { diff: true });
+    expect(second).toMatchObject({ diff: true, unchanged: false });
+    expect(second.text).toContain('- inicial');
+    expect(second.text).toContain('+ estado-1');
+  });
+
   // Found by the tester on 2026-12-24: one click took 15 seconds on a page of 8000 items.
   it('takes an exact name from the quick search without reading the whole page', async () => {
     const { session, sendCommand, axCalls } = setUp({ nodes: { main: [button(1, 'Buy 5')] } });

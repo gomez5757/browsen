@@ -1,13 +1,13 @@
 import { fail, fromEntries, isRecord, isStr, res } from './cdp-session.js';
 
-export interface CompiledPermissionRules { delicate: RegExp; sensitiveChange: RegExp; permanentDelete: RegExp; oauthTool: RegExp; actionUrl: RegExp }
+export interface CompiledPermissionRules { delicate: RegExp; sensitiveChange: RegExp; permanentDelete: RegExp; oauthTool: RegExp; actionUrl: RegExp; actionLink: RegExp }
 
 const E_MISS = 'PERMISSION_RULES_MISSING';
 let compiled: CompiledPermissionRules | undefined, loading: Promise<CompiledPermissionRules> | undefined;
 
 export function compilePermissionRules(raw: unknown): CompiledPermissionRules {
   if (!isRecord(raw)) fail(E_MISS);
-  return fromEntries(['delicate', 'sensitiveChange', 'permanentDelete', 'oauthTool', 'actionUrl'].map(key => {
+  return fromEntries(['delicate', 'sensitiveChange', 'permanentDelete', 'oauthTool', 'actionUrl', 'actionLink'].map(key => {
     const source = raw[key];
     return [key, new RegExp(isStr(source) ? source : fail(E_MISS), 'u')];
   })) as unknown as CompiledPermissionRules;

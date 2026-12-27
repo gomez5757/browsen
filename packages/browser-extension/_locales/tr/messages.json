@@ -11,6 +11,9 @@
   "permissionPending": {
     "message": "Bekleyen izinler"
   },
+  "permissionQuotes": {
+    "message": "«»"
+  },
   "permissionSiteNoExpiry": {
     "message": "Süresiz"
   },
@@ -40,6 +43,9 @@
   },
   "recipeDone": {
     "message": "Zamanlanmış tarif tamamlandı"
+  },
+  "recordNow": {
+    "message": "Görev kaydediliyor: buraya tıklayın ve bir kez yapın"
   },
   "recipeFailed": {
     "message": "Zamanlanmış tarif tamamlanmadı"
@@ -175,15 +181,6 @@
   "logTime": {
     "message": "Saat"
   },
-  "logSite": {
-    "message": "Site"
-  },
-  "logSummary": {
-    "message": "Ne yaptı"
-  },
-  "logOutcome": {
-    "message": "Sonuç"
-  },
   "logPrevious": {
     "message": "Önceki"
   },
@@ -196,9 +193,6 @@
   "logEmpty": {
     "message": "Bu günde etkinlik yok."
   },
-  "logSuccess": {
-    "message": "Başarılı"
-  },
   "logBefore": {
     "message": "Önce"
   },
@@ -207,6 +201,9 @@
   },
   "logUnavailable": {
     "message": "Günlük açılamadı. Browsen menüsünden bağlantıyı kontrol edip yenileyin."
+  },
+  "logRecipesUnavailable": {
+    "message": "Tarifler ve görevler yüklenemedi. Browsen menüsünden bağlantıyı kontrol edip yenileyin."
   },
   "languageTag": {
     "message": "tr"
@@ -294,6 +291,9 @@
   },
   "spacesHeading": {
     "message": "Ajanın alanları"
+  },
+  "defaultSpace": {
+    "message": "ajan"
   },
   "closeSpace": {
     "message": "Kapat"
@@ -469,6 +469,9 @@
   "logNoMatch": {
     "message": "Bu aramayla eşleşen bir şey yok."
   },
+  "logNoneOfKind": {
+    "message": "O gün bu türde bir işlem olmadı."
+  },
   "logByYou": {
     "message": "Siz izin verdiniz"
   },
@@ -489,5 +492,102 @@
   },
   "copied": {
     "message": "Kopyalandı."
+  },
+  "profileCleared": {
+    "message": "Ad silindi."
+  },
+  "logSiteBlocked": {
+    "message": "Site engellendi"
+  },
+  "logInterrupted": {
+    "message": "Yarıda kesildi; gerçekleşip gerçekleşmediğini siteden kontrol edin"
+  },
+  "sharedTabsHeading": {
+    "message": "Paylaştığınız sekmeler"
+  },
+  "unshareTabShort": {
+    "message": "Paylaşımı durdur"
+  },
+  "unshareAllTabs": {
+    "message": "Tümünü durdur"
+  },
+  "logClearFilters": {
+    "message": "Filtreleri temizle"
+  },
+  "permissionAllow24h": {
+    "message": "24 sa izin ver (ödemeler dahil)"
+  },
+  "recordingActive": {
+    "message": "Recording recipe on $one$ · $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "recordingStepOne": {
+    "message": "1 step"
+  },
+  "recordingStepsMany": {
+    "message": "$one$ steps",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "recordingStop": {
+    "message": "Stop"
+  },
+  "logTabActivity": {
+    "message": "Etkinlik"
+  },
+  "logTabRecipes": {
+    "message": "Tarifler ve görevler"
+  },
+  "logSchedulesHeading": {
+    "message": "Zamanlanmış görevler"
+  },
+  "logRecipesHeading": {
+    "message": "Kayıtlı tarifler"
+  },
+  "logRecipesAllEmpty": {
+    "message": "Henüz kayıtlı tarif veya zamanlanmış görev yok. Asistanınızdan tekrarlayan bir görevi kaydetmesini isteyin."
+  },
+  "logSchedulesEmpty": {
+    "message": "Zamanlanmış görev yok."
+  },
+  "logRecipesEmpty": {
+    "message": "Kayıtlı tarif yok."
+  },
+  "logRecipeDelete": {
+    "message": "Sil"
+  },
+  "logScheduleRemove": {
+    "message": "Kaldır"
+  },
+  "logRecipeConfirmDelete": {
+    "message": "Bu tarif ve zamanlanmış görevleri silinsin mi?"
+  },
+  "logScheduleConfirmRemove": {
+    "message": "Bu zamanlanmış görev kaldırılsın mı?"
+  },
+  "logScheduleNext": {
+    "message": "Sonraki:"
+  },
+  "logScheduleNoNext": {
+    "message": "Sonraki çalışma yok"
+  },
+  "logScheduleLastOk": {
+    "message": "Başarılı"
+  },
+  "logScheduleLastFail": {
+    "message": "Başarısız"
+  },
+  "logRecipeInvalid": {
+    "message": "Geçersiz dosya"
   }
 }

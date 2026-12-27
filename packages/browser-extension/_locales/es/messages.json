@@ -11,6 +11,9 @@
   "permissionPending": {
     "message": "Permisos pendientes"
   },
+  "permissionQuotes": {
+    "message": "«»"
+  },
   "permissionSiteNoExpiry": {
     "message": "Sin caducidad"
   },
@@ -40,6 +43,9 @@
   },
   "recipeDone": {
     "message": "Receta programada terminada"
+  },
+  "recordNow": {
+    "message": "Se graba una tarea: pulsa aquí y hazla una vez"
   },
   "recipeFailed": {
     "message": "Receta programada sin terminar"
@@ -175,15 +181,6 @@
   "logTime": {
     "message": "Hora"
   },
-  "logSite": {
-    "message": "Web"
-  },
-  "logSummary": {
-    "message": "Qué hizo"
-  },
-  "logOutcome": {
-    "message": "Resultado"
-  },
   "logPrevious": {
     "message": "Anterior"
   },
@@ -196,9 +193,6 @@
   "logEmpty": {
     "message": "No hay actividad este día."
   },
-  "logSuccess": {
-    "message": "Correcto"
-  },
   "logBefore": {
     "message": "Antes"
   },
@@ -207,6 +201,9 @@
   },
   "logUnavailable": {
     "message": "No se pudo abrir el registro. Comprueba en el menú de Browsen que está conectado y pulsa Actualizar."
+  },
+  "logRecipesUnavailable": {
+    "message": "No se pudieron cargar las recetas y tareas. Comprueba en el menú de Browsen que está conectado y pulsa Actualizar."
   },
   "languageTag": {
     "message": "es"
@@ -295,6 +292,9 @@
   "spacesHeading": {
     "message": "Espacios del agente"
   },
+  "defaultSpace": {
+    "message": "agente"
+  },
   "closeSpace": {
     "message": "Cerrar"
   },
@@ -316,7 +316,7 @@
     "message": "Cerrar las pestañas de este espacio"
   },
   "closeSpaceConfirm": {
-    "message": "Se cerrarán las pestañas de «$SPACE$»: $COUNT$.",
+    "message": "Espacio «$SPACE$». Pestañas que se cerrarán: $COUNT$.",
     "placeholders": {
       "space": {
         "content": "$1"
@@ -469,6 +469,9 @@
   "logNoMatch": {
     "message": "Nada coincide con esta búsqueda."
   },
+  "logNoneOfKind": {
+    "message": "Ese día no hubo acciones de este tipo."
+  },
   "logByYou": {
     "message": "Lo permitiste tú"
   },
@@ -489,5 +492,102 @@
   },
   "copied": {
     "message": "Copiado."
+  },
+  "profileCleared": {
+    "message": "Nombre borrado."
+  },
+  "logSiteBlocked": {
+    "message": "Sitio bloqueado"
+  },
+  "logInterrupted": {
+    "message": "Se cortó a mitad; mira en la web si llegó a hacerse"
+  },
+  "sharedTabsHeading": {
+    "message": "Pestañas que compartes"
+  },
+  "unshareTabShort": {
+    "message": "Dejar de compartir"
+  },
+  "unshareAllTabs": {
+    "message": "Dejar de compartir todas"
+  },
+  "logClearFilters": {
+    "message": "Limpiar filtros"
+  },
+  "permissionAllow24h": {
+    "message": "Permitir 24 h (incl. pagos)"
+  },
+  "recordingActive": {
+    "message": "Grabando receta en $one$ · $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "recordingStepOne": {
+    "message": "1 paso"
+  },
+  "recordingStepsMany": {
+    "message": "$one$ pasos",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "recordingStop": {
+    "message": "Detener"
+  },
+  "logTabActivity": {
+    "message": "Actividad"
+  },
+  "logTabRecipes": {
+    "message": "Recetas y tareas"
+  },
+  "logSchedulesHeading": {
+    "message": "Tareas programadas"
+  },
+  "logRecipesHeading": {
+    "message": "Recetas guardadas"
+  },
+  "logRecipesAllEmpty": {
+    "message": "Todavía no tienes recetas ni tareas programadas. Pídele a tu asistente que grabe una tarea repetitiva."
+  },
+  "logSchedulesEmpty": {
+    "message": "No hay tareas programadas."
+  },
+  "logRecipesEmpty": {
+    "message": "No hay recetas guardadas."
+  },
+  "logRecipeDelete": {
+    "message": "Eliminar"
+  },
+  "logScheduleRemove": {
+    "message": "Quitar"
+  },
+  "logRecipeConfirmDelete": {
+    "message": "¿Eliminar esta receta y sus tareas programadas?"
+  },
+  "logScheduleConfirmRemove": {
+    "message": "¿Quitar esta tarea programada?"
+  },
+  "logScheduleNext": {
+    "message": "Próxima:"
+  },
+  "logScheduleNoNext": {
+    "message": "Sin próxima ejecución"
+  },
+  "logScheduleLastOk": {
+    "message": "Bien"
+  },
+  "logScheduleLastFail": {
+    "message": "Con fallo"
+  },
+  "logRecipeInvalid": {
+    "message": "Archivo no válido"
   }
 }

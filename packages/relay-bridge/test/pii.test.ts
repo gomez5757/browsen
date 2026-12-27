@@ -383,3 +383,10 @@ it.each([
   'Ruta usr/local/share/applications/Browsen2026x1',
   '83669f1a9c0b4d2e8f7a6b5c4d3e2f1a0b9c8d7e',
 ])('leaves %j as it is', text => { expect(sanitizeOutput(text)).toBe(text); });
+
+it('keeps the number that names a listing photo, and still hides phones and cards in other addresses', () => {
+  for (const url of ['https://img4.idealista.com/blur/WEB_LISTING/0/id.pro.es.image.master/ab/cd/1234567890.jpg',
+    'https://static.fotocasa.es/images/612345678.webp?rule=original']) expect(scrubText(url), url).toBe(url);
+  for (const text of ['https://wa.me/34612345678', 'https://shop.test/a.jpg?tel=612345678', 'llama al 612345678.jpg',
+    'https://shop.test/612345678.jpg/perfil']) expect(scrubText(text), text).not.toContain('612345678');
+});

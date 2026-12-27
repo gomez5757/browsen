@@ -178,8 +178,88 @@ function looseKeys(text: string): Match[] {
 
 const luhn = (digits: string) => [...digits].reverse().reduce((total, digit, index) => { const part = Number(digit) * (index % 2 + 1); return total + (part > 9 ? part - 9 : part); }, 0) % 10 === 0;
 
+const RULES: readonly RegExp[] = [
+  /(?:\b|_)(?:password|passwd|pwd|pw|contrase(?:ñ|n)a|secret|(?:api|access|refresh)[_-]?(?:key|token)|token|session[_-]?id|jsessionid|phpsessid|aspsessionid|(?:id|auth|private|client)[_-]?(?:key|token|secret|code)|authorization|credential|totp|user_?pass)["']?\s*[:=]\s*(?!(?<=":\s*)[[{]\s*["[{\]}]|(?:m[ií]nimo|m[aá]ximo|al menos|at least|minimum|maximum)(?!\p{L})|\d{1,2} \p{L})("[^"\r\n]*"|\x27[^\x27\r\n]*\x27|[^\s,;}]+)/giu,
+  /\bBearer[ \t]+([^\s"'<>;,]+)/gi,
+  // Found by the tester on 2026-12-23: a password, PIN or CVV written beside its label, as a JSON key or in the next cell.
+  /["'](?:clave|otp|cvv2?|cvc2?|pin)\\?["']\s*:\s*("[^"\r\n]*"|\\"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;}\]"']+)/gi,
+  // Found by the tester on 2026-12-24: JSON keys that only hold such a word, as "userPass", "clave_wifi" or "codigo_sms".
+  /["'](?:[\w-]*(?:passw|contrase[ñn]a|passphrase|secreto)[\w-]*|(?:[a-z\d]+[_-])*pass|(?:user|my)_?pass|pasw|passcode|(?:recovery|backup)[ _-]?(?:key|code)|clave[_-]?(?:wi-?fi|acceso|secreta|privada|personal|web)|c[oó]digo[_-]?(?:sms|verificaci[oó]n|seguridad|acceso)|(?:sms|otp|verification|security)[_-]?code)\\?["']\s*:\s*(?!\d{1,2}\b|true|false|null|[[{])("[^"\r\n]*"|\\"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;}\]"']+)/gi,
+  /(?<![\p{L}\p{N}_])(?:cvv2?|cvc2?|pin)(?: (?:del?|de la|de tu) \p{L}+)?(?: es| is)?[\s:=|"]{1,6}(\d{3,8})(?![\d.,/-]*\d)/giu,
+  /(?:^|[\n|\t"])[ \t]*(?:[-*#>][ \t]*)?(?:(?:tu|mi|nueva|your|new) )?(?:contrase[ñn]a|clave(?: de acceso| personal| (?:del? )?wi-?fi)?|password)["*]{0,2}[ \t]*(?:[:|\t]|(?<![|\t][^|\t\n]{0,40})\r?\n)[\s"|]*((?!\[e\d+\])(?=[^\s|"]*\d)[^\s|"]{4,})/gi,
+  // Found by the tester on 2026-12-24: longer labels, which need their separator, and a password told with no colon.
+  /(?<![\p{L}\d])pin(?: [\p{L}-]+){1,4}[ \t]*[:=|→\t][ \t"|]{0,3}(\d{4,8})(?![\d.,/-]*\d)/giu,
+  /(?<![\p{L}\d]|palabras? )(?:contrase[ñn]a(?: [\p{L}-]+){0,3}|clave (?:permanente|online|digital|din[aá]mica|de un solo uso|de acceso(?: [\p{L}-]+){1,2})|n[uú]mero secreto|passcode|kennwort|passwort|credentials?|credencial(?:es)?|(?:secret|access) code)["*]{0,2}[ \t]*(?:[:=|→\t]|[–-](?= ))[ \t"|]{0,3}(?!\[e\d+\])(\d{4,12}(?![\d.,/-]*\d)|(?=[^\s|"]*\d)(?=[^\s|"]*\p{L})[^\s|"]{6,})/giu,
+  /(?<![\p{L}\d])(?:contrase[ñn]a (?:del? )?(?:wi-?fi|r[oó]uter|red)\r?\n|(?:pwd|passwd|pw) |token (?=\S{12}))[ \t"]*(?!\[e\d+\])((?=[^\s|"]*\d)(?=[^\s|"]*\p{L})[^\s|"]{6,})/giu,
+  // Digits alone, in the middle of a line.
+  /(?<!\p{L})(?:clave (?:de (?:acceso|firma)|personal|secreta)|contrase[ñn]a)["*]{0,2}(?: es)?\s{0,2}[:=|]\s*["|]?\s*(\d{4,12})(?![\d.,/-]*\d)/giu,
+  // Found by the tester on 2026-12-24: the same secrets told in a sentence, or under a longer label.
+  /(?<![\p{L}\d]|palabras? )(?:contrase[ñn]a|clave|password|pass)(?: (?:temporal|provisional|inicial|nueva|actual|personal|secreta|de acceso|de firma))?(?: (?:del?|de la|para(?: el| la)?|for|of)(?: [\p{L}-]+){1,2}?)?(?: es| is)?[ \t]*[:=|→]?[ \t]*(?:(?<=[ \t:=|→])|(?<![|\t][^|\t\n]{0,40})(?:\r?\n){1,2})(?!\[e\d+\])((?=[^\s|"]*\d)(?=[^\s|"]*[^\d\s.,;:|"])[^\s|"]{6,})/giu,
+  // A password without a digit is told apart from "tu contraseña es segura" by what it is not.
+  /(?<![\p{L}\d])(?:contrase[ñn]a|password)(?: (?:del?|de la|para(?: el| la)?|for|of)(?: [\p{L}-]+){1,2}?)?(?: es| is)[ \t:]+(?!(?:obligatori|necesari|requerid|(?:in)?correct|(?:in)?v[aá]lid|(?:in)?segur|d[eé]bil|fuerte|robusta|distint|diferent|demasiado|personal|privad|confidencial|secret|caducad|temporal|opcional|cifrad|protegid|required|wrong|expired|secure|strong|missing|optional|hidden|visible|encrypted|protected|different)\p{L}*)([^\s|"]{6,}?)(?=\.?\s*(?:["|\n]|$))/giu,
+  // "493817 es tu código", "G-493817 is your Google verification code", "Usa 493817 para iniciar sesión".
+  /(?<![\d.,/]|\d-|[\p{L}\d]{2}-)(\d{4,8})(?= (?:es|is) (?:tu|su|el|your|the)(?: \p{L}+){0,2} (?:c[oó]digo|code))/giu,
+  /(?<!\p{L})(?:usa|use|introduce|escribe|teclea|enter)(?: el c[oó]digo| (?:the )?code)? (\d{4,8})(?= (?:para|to) (?:iniciar|verificar|entrar|acceder|confirmar|sign|log|verify|confirm))/giu,
+  /(?<![\p{L}\d])(?:tu c[oó]digo|your code|c[oó]digo (?:sms|(?:de )?(?:verificaci[oó]n|seguridad|acceso|confirmaci[oó]n))|(?:verification|security|login|confirmation|one-time) code|otp)(?: es| is)?[\s:|"]{1,6}(\d{3}[ -]?\d{3}|\d{4,8})(?![\d.,/-]*\d)/giu,
+  /(?:secret[_ ]access[_ ]key|secreto aws|aws secret)["*]{0,2}[\s:=|"]{1,6}([\w/+=]{20,})/gi,
+  // The secret key beside its AWS id, which the extension may have hidden already.
+  /(?:\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\[REDACTED\]|\b(?:[Ss]ecret[oa]?|SECRET|AWS|aws)\b)[^\n]{0,60}?(?<![\w/+=])((?=[a-z\d/+]*[A-Z])(?=[A-Z\d/+]*[a-z])(?=[A-Za-z/+]*\d)[\w/+]{40})(?![\w/+=])/g,
+  // Found by the tester on 2026-12-24: setItem('password', '...') in the source of a page, and the first groups of an account whose end is already hidden.
+  /(?:(?:setItem|append|set)\(|\[)\s*\\?["'`](?:[\w-]*(?:passw|contrase[ñn]a|clave|secret|token|pwd|cvv)[\w-]*|(?:[\w-]*[_-])?pin|(?:[\w-]*[_-])?pass)\\?["'`]\s*(?:,|\]\s*=)\s*\\?["'`]([^"'`\\\r\n]{3,})/gi,
+  // Each group in its own element, on its own line or among the tags of the source.
+  /\b(ES\d{2}(?:[\s"]{0,40}\d{4}){0,5})(?=[\s"]{0,40}\[REDACTED\])/g,
+  /\b([A-Z]{2}\d{2}(?: ?\d{4}){1,5})(?=[\s"]{0,3}\[REDACTED\])/g,
+  // Found by the tester on 2026-12-24, in the source of a page: "sessionToken", and a field whose label says what it holds.
+  /["'](?!next|prev|page|cursor|continuation|sync)[\w-]*(?:token|secret|(?:api|access|private|secret)[_-]?key)\\?["']\s*:\s*\\?["']((?=[^"'\\\s]*\d)[^"'\\\s]{8,})/gi,
+  /(?<!palabras? )(?:contrase[ñn]a|clave|password|passcode|pin|cvv)(?: [\p{L}-]+){0,4}\s*:?\s*(?:<\/label>\s*)?<input\b[^<>]*?\bvalue=\\?["']?((?=[^\s"'<>\\]*\d)[^\s"'<>\\]{3,})/giu,
+  /(?<!\p{L})(?:secreto|secret key|clave secreta|clave (?:de )?api)["*]{0,2}\s*[:=|]\s*["|]?\s*((?=[^\s"]*\d)[\w/+=.-]{12,})/giu,
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
+  /(?:[Ff]rase semilla|[Ff]rase de recuperaci[oó]n|(?:[Ss]eed|[Rr]ecovery) [Pp]hrase|[Mm]nemonic)[\s:|"*]{1,6}((?:[a-z]{3,8}[\s,]+){11,23}[a-z]{3,8})(?![\p{L}\d])/gu,
+  /(?:(?:recovery|backup) (?:codes?|key)|c[oó]digos? de (?:recuperaci[oó]n|respaldo))[\s:|"*-]{1,6}((?=[\w-]*\d)[a-z0-9]{4,}(?:-[a-z0-9]{4,})*(?:[\s,;|*-]+(?=[\w-]*\d)[a-z0-9]{4,}(?:-[a-z0-9]{4,})*)*)/gi,
+  /(?:pasaporte|passport)[^\n\d]{0,20}?\b([A-Z]{2,3}\d{6,7})\b/gi,
+  // Social security number.
+  /(?<![\w/])(\d{2}[/ -]\d{7,8}[/ -]\d{2})(?![\w/])/g,
+  // Query parameters the extension also treats as secret (urls.ts), wherever a URL shows up as text (titles...).
+  // Also after a space or at the start: titles show bare "state=..." without the ? of a URL.
+  /(?:^|[\s?&#;])(?:[\w.-]*[._-])?(?:code|state|nonce|sig|signature|ticket|otp|jwt|sid|session|sesi[oó]n|auth|assertion|saml[._-]?response|key)=([^&#\s"'<>]+)/gi,
+  /\bhttps?:\/\/([^:/\s<>"'?#]+:[^/\s<>"'?#]*)(?=@)/gi,
+  /\beyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*\.[A-Za-z0-9_=-]*/g,
+  new RegExp(TOKEN_SOURCE, 'g'),
+  // A DNI ends at its letter: "20251218-d" inside a news slug ("20251218-día-...", France 24) is a date and a word.
+  /(?<![\p{L}\p{N}])(?:[0-9]{8}|[0-9]{2}([. ])[0-9]{3}\1[0-9]{3}|[XYZ][ -]?[0-9]{7})[ -]?[A-Z](?![\p{L}\p{N}%])/giu,
+  /\b(?:ES[0-9]{2}(?:[ -]?[0-9]{4}){5}|NO[0-9]{2}(?:[ -]?[0-9]{4}){2}[ -]?[0-9]{3}|(?!ES)[A-Z]{2}[0-9]{2}(?:[A-Z0-9]{11,30}|(?:[ -]?[A-Z0-9]{4}){3,7}(?:[ -]?[A-Z0-9]{1,2})?))\b/gi,
+  // Even incomplete or mistyped card data is sensitive. Record the whole span before merging.
+  /(?<!\w)\d(?:[\p{Zs}-]*\d){12,18}(?!\d)/gu,
+  /(?<!\w)(?:\+\d{1,3}[-. ]?)?(?:\(\d{2,3}\)[-. ]?\d(?:[-. ]?\d){5,13}|\d(?:[-. ]?\d){8,13})(?!\w)/g,
+];
+const PHONE_RULE = RULES.at(-1)!;
+const CARD_RULE = RULES.at(-2)!;
+const IBAN_RULE = RULES.at(-3)!;
+const DNI_RULE = RULES.at(-4)!;
+const RULES_LEN = RULES.length;
+const UNDATED_RE = /(?<!\d)(?:19|20)\d{2}([-/.])(?:0[1-9]|1[0-2])\1(?:0[1-9]|[12]\d|3[01])(?!\d)|(?<!\d)(?:0[1-9]|[12]\d|3[01])([./-])(?:0[1-9]|1[0-2])\2(?:19|20)\d{2}(?!\d)|(?<!\d)20\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])[-_T]?(?:[01]\d|2[0-3])[0-5]\d(?:[0-5]\d)?(?!\d)/g;
+const UUID_RE = /(?<![0-9a-f])[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![0-9a-f])/gi;
+// Listing photos are named with long numbers: in the path of an image address they are not phones or cards.
+const IMAGE_PATH_RE = /https?:\/\/[^\s"'<>?#\\]+\.(?:jpe?g|png|webp|avif|gif)(?![\w.\/-])/gi;
+const HASH32_RE = /\b[0-9a-f]{32}\b/g;
+const HTML_TAG_RE = /<\/(?:p|div|t[dh]|d[dt]|li|span|label)>/i;
+const PHONE_CELL_HINT = /tel|tlf|tfno|m[oó]vil|phone|mobile|fax|whatsapp/i;
+const FAST_STRUCT_RE = /[\n|\t=:<[]/;
+const FAST_TOKEN_RE = /[A-Za-z0-9_/+=-]{16,}/;
+const FAST_KEYWORDS_RE = /(?:pass|pw|contrase|secret|token|key|auth|cred|totp|bearer|clave|otp|cv[vc]|pin|c[oó]dig|code|aws|akia|asia|frase|seed|recov|mnem|backup|pasap|passport|tel|tlf|tfno|m[oó]vil|phone|mobile|fax|whatsapp|jwt|sid|sess|saml|nonce|sig|ticket|state|usa|use|introduc|escrib|teclea|enter|kennwort|passwort|sk_|pk_|gh[pousr]_|xox|aiza)/i;
+const FAST_SEVEN_DIGITS_RE = /(?:\D*\d){7}/;
+const FAST_ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
 export function redactSensitive(text: string, replace: (value: string) => string,
   knownSecrets: readonly string[] = [], scopedSecrets: readonly string[] = [], includePatterns = true): string {
+  if (!text) return text;
+  if (knownSecrets.length === 0 && scopedSecrets.length === 0) {
+    if (!includePatterns) return text;
+    if (text.length < 160 && !FAST_STRUCT_RE.test(text) && !FAST_TOKEN_RE.test(text) && !FAST_KEYWORDS_RE.test(text)
+      && (FAST_ISO_DATE_RE.test(text) || !FAST_SEVEN_DIGITS_RE.test(text))) {
+      return text;
+    }
+  }
   const matches: Match[] = [];
   const record = (start: number, value: string) => matches.push({ start, end: start + value.length });
   for (const secret of knownSecrets) {
@@ -192,105 +272,54 @@ export function redactSensitive(text: string, replace: (value: string) => string
     if (secret.length < 4) continue;
     for (let index = text.indexOf(secret); index !== -1; index = text.indexOf(secret, index + 1)) record(index, secret);
   }
-  const rules = [
-    /(?:\b|_)(?:password|passwd|pwd|pw|contrase(?:ñ|n)a|secret|(?:api|access|refresh)[_-]?(?:key|token)|token|session[_-]?id|jsessionid|phpsessid|aspsessionid|(?:id|auth|private|client)[_-]?(?:key|token|secret|code)|authorization|credential|totp|user_?pass)["']?\s*[:=]\s*(?!(?<=":\s*)[[{]\s*["[{\]}]|(?:m[ií]nimo|m[aá]ximo|al menos|at least|minimum|maximum)(?!\p{L})|\d{1,2} \p{L})("[^"\r\n]*"|\x27[^\x27\r\n]*\x27|[^\s,;}]+)/giu,
-    /\bBearer[ \t]+([^\s"'<>;,]+)/gi,
-    // Found by the tester on 2026-12-23: a password, PIN or CVV written beside its label, as a JSON key or in the next cell.
-    /["'](?:clave|otp|cvv2?|cvc2?|pin)\\?["']\s*:\s*("[^"\r\n]*"|\\"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;}\]"']+)/gi,
-    // Found by the tester on 2026-12-24: JSON keys that only hold such a word, as "userPass", "clave_wifi" or "codigo_sms".
-    /["'](?:[\w-]*(?:passw|contrase[ñn]a|passphrase|secreto)[\w-]*|(?:[a-z\d]+[_-])*pass|(?:user|my)_?pass|pasw|passcode|(?:recovery|backup)[ _-]?(?:key|code)|clave[_-]?(?:wi-?fi|acceso|secreta|privada|personal|web)|c[oó]digo[_-]?(?:sms|verificaci[oó]n|seguridad|acceso)|(?:sms|otp|verification|security)[_-]?code)\\?["']\s*:\s*(?!\d{1,2}\b|true|false|null|[[{])("[^"\r\n]*"|\\"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;}\]"']+)/gi,
-    /(?<![\p{L}\p{N}_])(?:cvv2?|cvc2?|pin)(?: (?:del?|de la|de tu) \p{L}+)?(?: es| is)?[\s:=|"]{1,6}(\d{3,8})(?![\d.,/-]*\d)/giu,
-    /(?:^|[\n|\t"])[ \t]*(?:[-*#>][ \t]*)?(?:(?:tu|mi|nueva|your|new) )?(?:contrase[ñn]a|clave(?: de acceso| personal| (?:del? )?wi-?fi)?|password)["*]{0,2}[ \t]*(?:[:|\t]|(?<![|\t][^|\t\n]{0,40})\r?\n)[\s"|]*((?!\[e\d+\])(?=[^\s|"]*\d)[^\s|"]{4,})/gi,
-    // Found by the tester on 2026-12-24: longer labels, which need their separator, and a password told with no colon.
-    /(?<![\p{L}\d])pin(?: [\p{L}-]+){1,4}[ \t]*[:=|→\t][ \t"|]{0,3}(\d{4,8})(?![\d.,/-]*\d)/giu,
-    /(?<![\p{L}\d]|palabras? )(?:contrase[ñn]a(?: [\p{L}-]+){0,3}|clave (?:permanente|online|digital|din[aá]mica|de un solo uso|de acceso(?: [\p{L}-]+){1,2})|n[uú]mero secreto|passcode|kennwort|passwort|credentials?|credencial(?:es)?|(?:secret|access) code)["*]{0,2}[ \t]*(?:[:=|→\t]|[–-](?= ))[ \t"|]{0,3}(?!\[e\d+\])(\d{4,12}(?![\d.,/-]*\d)|(?=[^\s|"]*\d)(?=[^\s|"]*\p{L})[^\s|"]{6,})/giu,
-    /(?<![\p{L}\d])(?:contrase[ñn]a (?:del? )?(?:wi-?fi|r[oó]uter|red)\r?\n|(?:pwd|passwd|pw) |token (?=\S{12}))[ \t"]*(?!\[e\d+\])((?=[^\s|"]*\d)(?=[^\s|"]*\p{L})[^\s|"]{6,})/giu,
-    // Digits alone, in the middle of a line.
-    /(?<!\p{L})(?:clave (?:de (?:acceso|firma)|personal|secreta)|contrase[ñn]a)["*]{0,2}(?: es)?\s{0,2}[:=|]\s*["|]?\s*(\d{4,12})(?![\d.,/-]*\d)/giu,
-    // Found by the tester on 2026-12-24: the same secrets told in a sentence, or under a longer label.
-    /(?<![\p{L}\d]|palabras? )(?:contrase[ñn]a|clave|password|pass)(?: (?:temporal|provisional|inicial|nueva|actual|personal|secreta|de acceso|de firma))?(?: (?:del?|de la|para(?: el| la)?|for|of)(?: [\p{L}-]+){1,2}?)?(?: es| is)?[ \t]*[:=|→]?[ \t]*(?:(?<=[ \t:=|→])|(?<![|\t][^|\t\n]{0,40})(?:\r?\n){1,2})(?!\[e\d+\])((?=[^\s|"]*\d)(?=[^\s|"]*[^\d\s.,;:|"])[^\s|"]{6,})/giu,
-    // A password without a digit is told apart from "tu contraseña es segura" by what it is not.
-    /(?<![\p{L}\d])(?:contrase[ñn]a|password)(?: (?:del?|de la|para(?: el| la)?|for|of)(?: [\p{L}-]+){1,2}?)?(?: es| is)[ \t:]+(?!(?:obligatori|necesari|requerid|(?:in)?correct|(?:in)?v[aá]lid|(?:in)?segur|d[eé]bil|fuerte|robusta|distint|diferent|demasiado|personal|privad|confidencial|secret|caducad|temporal|opcional|cifrad|protegid|required|wrong|expired|secure|strong|missing|optional|hidden|visible|encrypted|protected|different)\p{L}*)([^\s|"]{6,}?)(?=\.?\s*(?:["|\n]|$))/giu,
-    // "493817 es tu código", "G-493817 is your Google verification code", "Usa 493817 para iniciar sesión".
-    /(?<![\d.,/]|\d-|[\p{L}\d]{2}-)(\d{4,8})(?= (?:es|is) (?:tu|su|el|your|the)(?: \p{L}+){0,2} (?:c[oó]digo|code))/giu,
-    /(?<!\p{L})(?:usa|use|introduce|escribe|teclea|enter)(?: el c[oó]digo| (?:the )?code)? (\d{4,8})(?= (?:para|to) (?:iniciar|verificar|entrar|acceder|confirmar|sign|log|verify|confirm))/giu,
-    /(?<![\p{L}\d])(?:tu c[oó]digo|your code|c[oó]digo (?:sms|(?:de )?(?:verificaci[oó]n|seguridad|acceso|confirmaci[oó]n))|(?:verification|security|login|confirmation|one-time) code|otp)(?: es| is)?[\s:|"]{1,6}(\d{3}[ -]?\d{3}|\d{4,8})(?![\d.,/-]*\d)/giu,
-    /(?:secret[_ ]access[_ ]key|secreto aws|aws secret)["*]{0,2}[\s:=|"]{1,6}([\w/+=]{20,})/gi,
-    // The secret key beside its AWS id, which the extension may have hidden already.
-    /(?:\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\[REDACTED\]|\b(?:[Ss]ecret[oa]?|SECRET|AWS|aws)\b)[^\n]{0,60}?(?<![\w/+=])((?=[a-z\d/+]*[A-Z])(?=[A-Z\d/+]*[a-z])(?=[A-Za-z/+]*\d)[\w/+]{40})(?![\w/+=])/g,
-    // Found by the tester on 2026-12-24: setItem('password', '...') in the source of a page, and the first groups of an account whose end is already hidden.
-    /(?:(?:setItem|append|set)\(|\[)\s*\\?["'`](?:[\w-]*(?:passw|contrase[ñn]a|clave|secret|token|pwd|cvv)[\w-]*|(?:[\w-]*[_-])?pin|(?:[\w-]*[_-])?pass)\\?["'`]\s*(?:,|\]\s*=)\s*\\?["'`]([^"'`\\\r\n]{3,})/gi,
-    // Each group in its own element, on its own line or among the tags of the source.
-    /\b(ES\d{2}(?:[\s"]{0,40}\d{4}){0,5})(?=[\s"]{0,40}\[REDACTED\])/g,
-    /\b([A-Z]{2}\d{2}(?: ?\d{4}){1,5})(?=[\s"]{0,3}\[REDACTED\])/g,
-    // Found by the tester on 2026-12-24, in the source of a page: "sessionToken", and a field whose label says what it holds.
-    /["'](?!next|prev|page|cursor|continuation|sync)[\w-]*(?:token|secret|(?:api|access|private|secret)[_-]?key)\\?["']\s*:\s*\\?["']((?=[^"'\\\s]*\d)[^"'\\\s]{8,})/gi,
-    /(?<!palabras? )(?:contrase[ñn]a|clave|password|passcode|pin|cvv)(?: [\p{L}-]+){0,4}\s*:?\s*(?:<\/label>\s*)?<input\b[^<>]*?\bvalue=\\?["']?((?=[^\s"'<>\\]*\d)[^\s"'<>\\]{3,})/giu,
-    /(?<!\p{L})(?:secreto|secret key|clave secreta|clave (?:de )?api)["*]{0,2}\s*[:=|]\s*["|]?\s*((?=[^\s"]*\d)[\w/+=.-]{12,})/giu,
-    /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
-    /(?:[Ff]rase semilla|[Ff]rase de recuperaci[oó]n|(?:[Ss]eed|[Rr]ecovery) [Pp]hrase|[Mm]nemonic)[\s:|"*]{1,6}((?:[a-z]{3,8}[\s,]+){11,23}[a-z]{3,8})(?![\p{L}\d])/gu,
-    /(?:(?:recovery|backup) (?:codes?|key)|c[oó]digos? de (?:recuperaci[oó]n|respaldo))[\s:|"*-]{1,6}((?=[\w-]*\d)[a-z0-9]{4,}(?:-[a-z0-9]{4,})*(?:[\s,;|*-]+(?=[\w-]*\d)[a-z0-9]{4,}(?:-[a-z0-9]{4,})*)*)/gi,
-    /(?:pasaporte|passport)[^\n\d]{0,20}?\b([A-Z]{2,3}\d{6,7})\b/gi,
-    // Social security number.
-    /(?<![\w/])(\d{2}[/ -]\d{7,8}[/ -]\d{2})(?![\w/])/g,
-    // Query parameters the extension also treats as secret (urls.ts), wherever a URL shows up as text (titles...).
-    // Also after a space or at the start: titles show bare "state=..." without the ? of a URL.
-    /(?:^|[\s?&#;])(?:[\w.-]*[._-])?(?:code|state|nonce|sig|signature|ticket|otp|jwt|sid|session|sesi[oó]n|auth|assertion|saml[._-]?response|key)=([^&#\s"'<>]+)/gi,
-    /\bhttps?:\/\/([^:/\s<>"'?#]+:[^/\s<>"'?#]*)(?=@)/gi,
-    /\beyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*\.[A-Za-z0-9_=-]*/g,
-    new RegExp(TOKEN_SOURCE, 'g'),
-    // A DNI ends at its letter: "20251218-d" inside a news slug ("20251218-día-...", France 24) is a date and a word.
-    /(?<![\p{L}\p{N}])(?:[0-9]{8}|[0-9]{2}([. ])[0-9]{3}\1[0-9]{3}|[XYZ][ -]?[0-9]{7})[ -]?[A-Z](?![\p{L}\p{N}%])/giu,
-    /\b(?:ES[0-9]{2}(?:[ -]?[0-9]{4}){5}|NO[0-9]{2}(?:[ -]?[0-9]{4}){2}[ -]?[0-9]{3}|(?!ES)[A-Z]{2}[0-9]{2}(?:[A-Z0-9]{11,30}|(?:[ -]?[A-Z0-9]{4}){3,7}(?:[ -]?[A-Z0-9]{1,2})?))\b/gi,
-    // Even incomplete or mistyped card data is sensitive. Record the whole span before merging.
-    /(?<!\w)\d(?:[\p{Zs}-]*\d){12,18}(?!\d)/gu,
-    /(?<!\w)(?:\+\d{1,3}[-. ]?)?(?:\(\d{2,3}\)[-. ]?\d(?:[-. ]?\d){5,13}|\d(?:[-. ]?\d){8,13})(?!\w)/g,
-  ];
-  const phone = rules.at(-1), iban = rules.at(-3), card = rules.at(-2), dni = rules.at(-4);
   // Pages write numbers with no-break spaces and hyphens. One character for another keeps every position.
   const plain = text.replace(/\p{Zs}/gu, ' ').replace(/[\u2010-\u2015\u2212]/g, '-');
   // Found by a tester on 2026-12-23: "Factura 4 2026-01-05" lost its number and its date. The number rules read the text
   // without its dates, so a phone or card beside one is still found whole.
-  const undated = plain.replace(/(?<!\d)(?:19|20)\d{2}([-/.])(?:0[1-9]|1[0-2])\1(?:0[1-9]|[12]\d|3[01])(?!\d)|(?<!\d)(?:0[1-9]|[12]\d|3[01])([./-])(?:0[1-9]|1[0-2])\2(?:19|20)\d{2}(?!\d)|(?<!\d)20\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])[-_T]?(?:[01]\d|2[0-3])[0-5]\d(?:[0-5]\d)?(?!\d)/g, date => '\0'.repeat(date.length));
+  const undated = plain.replace(UNDATED_RE, date => '\0'.repeat(date.length));
   // A digit run inside a UUID (plan and recipe ids) is not a phone or card number; a whole UUID after token= still is.
-  const uuid = /(?<![0-9a-f])[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![0-9a-f])/gi, uuids = [...text.matchAll(uuid)];
+  const uuids = [...text.matchAll(UUID_RE)];
   // One UUID in eighteen starts like an IBAN, two letters and two digits: the windows of that agent went missing.
-  const unidentified = plain.replace(uuid, id => '\0'.repeat(id.length))
+  const unidentified = plain.replace(UUID_RE, id => '\0'.repeat(id.length))
     // So does a file hash, and no account number is 32 long with only these letters.
-    .replace(/\b[0-9a-f]{32}\b/g, hash => '\0'.repeat(32));
-  const html = includePatterns && /<\/(?:p|div|t[dh]|d[dt]|li|span|label)>/i.test(text) ? readableHtml(text) : undefined;
+    .replace(HASH32_RE, hash => '\0'.repeat(32));
+  const images = [...plain.matchAll(IMAGE_PATH_RE)];
+  const html = includePatterns && HTML_TAG_RE.test(text) ? readableHtml(text) : undefined;
   const rows = html?.replace(/\p{Zs}/gu, ' ');
-  for (const rule of includePatterns ? rules : []) {
-    const source = rule === iban ? unidentified : rules.indexOf(rule) >= rules.length - 2 ? undated : plain;
+  for (let ruleIndex = 0; includePatterns && ruleIndex < RULES_LEN; ruleIndex++) {
+    const rule = RULES[ruleIndex]!;
+    const source = rule === IBAN_RULE ? unidentified : ruleIndex >= RULES_LEN - 2 ? undated : plain;
     // Numbers read the same in the source. What stands beside a label does not.
-    for (const match of [...source.matchAll(rule), ...(rows && (rule === card || rules.indexOf(rule) < rules.length - 4) ? rows.matchAll(rule) : [])]) {
-      const value = (rule === dni ? undefined : match[1]) ?? match[0];
+    for (const match of [...source.matchAll(rule), ...(rows && (rule === CARD_RULE || ruleIndex < RULES_LEN - 4) ? rows.matchAll(rule) : [])]) {
+      const value = (rule === DNI_RULE ? undefined : match[1]) ?? match[0];
       const start = match.index + match[0].length - value.length;
       // Cells and tags apart, only its check digit makes one card of them.
-      if (rule === card && match.input === rows && !luhn(value.replace(/\D/g, ''))) continue;
+      if (rule === CARD_RULE && match.input === rows && !luhn(value.replace(/\D/g, ''))) continue;
       if (uuids.some(id => start >= id.index && start + value.length <= id.index + id[0].length && value.length < id[0].length)) continue;
       // "12.345.678 y gastos": after a space, a small letter is a word unless it is the check letter of the number.
-      if (rule === dni && / (?:[a-z]$|\d)/.test(value) && !checkLetter(value)) continue;
+      if (rule === DNI_RULE && / (?:[a-z]$|\d)/.test(value) && !checkLetter(value)) continue;
       // "FY26 plan will grow fast": every account number is mostly digits.
-      if (rule === iban && value.slice(4).replace(/\D/g, '').length < 6) continue;
-      if ((rule === phone || rule === card) && (notPhone(value) || notPersonal(value, plain.slice(start + value.length, start + value.length + 9)))) continue;
+      if (rule === IBAN_RULE && value.slice(4).replace(/\D/g, '').length < 6) continue;
+      if ((rule === PHONE_RULE || rule === CARD_RULE) && match.input !== rows
+        && images.some(url => start >= url.index && start + value.length <= url.index + url[0].length)) continue;
+      if ((rule === PHONE_RULE || rule === CARD_RULE) && (notPhone(value) || notPersonal(value, plain.slice(start + value.length, start + value.length + 9)))) continue;
       // "F-2026000123", "Referencia ABC-998877665": the letters before the hyphen say it is a reference.
-      if (rule === phone && /(?<![\p{L}\d])(?!(?:tel|telf|tlf|tfno|tlfno|m[oó]v|m[oó]vil|fax|phone|mobile|n?u?ss|dni|t|m)-)\p{L}{1,5}-$/iu.test(plain.slice(Math.max(0, start - 7), start))) continue;
+      if (rule === PHONE_RULE && /(?<![\p{L}\d])(?!(?:tel|telf|tlf|tfno|tlfno|m[oó]v|m[oó]vil|fax|phone|mobile|n?u?ss|dni|t|m)-)\p{L}{1,5}-$/iu.test(plain.slice(Math.max(0, start - 7), start))) continue;
       // "Pedido 123456789", unless it reads as a phone.
-      if (rule === phone && /^\d{9,12}$/.test(value) && !/^[6-9]\d{8}$/.test(value) && /(?<!\p{L})(?:pedido|referencia|ref|factura|expediente|albar[aá]n|order(?:[ _-]?id)?|invoice|reference|env[ií]o|seguimiento|localizador|tracking|seur|correos|mrw|gls|dhl|ups|fedex)\.?(?: (?:n[ºo.°]*|number|num\.?))?[ :#"]{1,4}$/iu.test(plain.slice(Math.max(0, start - 24), start))) continue;
+      if (rule === PHONE_RULE && /^\d{9,12}$/.test(value) && !/^[6-9]\d{8}$/.test(value) && /(?<!\p{L})(?:pedido|referencia|ref|factura|expediente|albar[aá]n|order(?:[ _-]?id)?|invoice|reference|env[ií]o|seguimiento|localizador|tracking|seur|correos|mrw|gls|dhl|ups|fedex)\.?(?: (?:n[ºo.°]*|number|num\.?))?[ :#"]{1,4}$/iu.test(plain.slice(Math.max(0, start - 24), start))) continue;
       // Found by the tester on 2026-12-24: "100234567" under "Pedido" or "700000000" under "Unidades". No phone of nine digits
       // starts with 1 to 5 here, or ends in so many zeros, unless its label or its column says so.
-      if (rule === phone && /^(?:[1-5]\d{8}|\d{3}0{6})$/.test(value) && !/(?:tel[eé]?f?(?:ono)?|tlfn?o?|tfno|m[oó]vil|phone|mobile|fax|whatsapp)\W{0,6}$/iu.test(plain.slice(Math.max(0, start - 20), start))) continue;
+      if (rule === PHONE_RULE && /^(?:[1-5]\d{8}|\d{3}0{6})$/.test(value) && !/(?:tel[eé]?f?(?:ono)?|tlfn?o?|tfno|m[oó]vil|phone|mobile|fax|whatsapp)\W{0,6}$/iu.test(plain.slice(Math.max(0, start - 20), start))) continue;
       // A file number, "612345678/2026" or "2026-000123456".
-      if (rule === phone && /^\/(?:19|20)\d{2}(?!\d)/.test(plain.slice(start + value.length, start + value.length + 6))) continue;
-      if ((rule === phone || rule === card) && /^(?:19|20)\d{2}-0\d+$/.test(value)) continue;
+      if (rule === PHONE_RULE && /^\/(?:19|20)\d{2}(?!\d)/.test(plain.slice(start + value.length, start + value.length + 6))) continue;
+      if ((rule === PHONE_RULE || rule === CARD_RULE) && /^(?:19|20)\d{2}-0\d+$/.test(value)) continue;
       // And "2026/000045678".
-      if (rule === phone && /(?<!\d)(?:19|20)\d{2}\/$/.test(plain.slice(Math.max(0, start - 6), start)) && /^0\d+$/.test(value)) continue;
+      if (rule === PHONE_RULE && /(?<!\d)(?:19|20)\d{2}\/$/.test(plain.slice(Math.max(0, start - 6), start)) && /^0\d+$/.test(value)) continue;
       // "25.000–30.000", "25000-30000" and "2019–2020 2021" are ranges of amounts and years.
-      if (rule === phone && /^(?:\d{1,3}(?:\.\d{3})+-\d{1,3}(?:\.\d{3})+|[1-9]\d{2,4}00-[1-9]\d{2,4}00|(?:19|20)\d{2}(?:[- ](?:19|20)\d{2})+)$/.test(value)) continue;
+      if (rule === PHONE_RULE && /^(?:\d{1,3}(?:\.\d{3})+-\d{1,3}(?:\.\d{3})+|[1-9]\d{2,4}00-[1-9]\d{2,4}00|(?:19|20)\d{2}(?:[- ](?:19|20)\d{2})+)$/.test(value)) continue;
       // Found in the real phase on 2026-12-19: Packagist download counts ("308 726 432") looked like phones. Thousands
       // groups of three that start with 1-5 are counts; Spanish phones start with 6-9 and stay hidden.
-      if (rule === phone && !/^34 [6-9]/.test(value) && /^[1-5]\d{0,2}([ .,])\d{3}(?:\1\d{3})+$/.test(value)) continue;
+      if (rule === PHONE_RULE && !/^34 [6-9]/.test(value) && /^[1-5]\d{0,2}([ .,])\d{3}(?:\1\d{3})+$/.test(value)) continue;
       if (value !== match[0] && (value.startsWith('"') || value.startsWith("'")) && value.endsWith(value[0]!)) {
         if (value.length > 2) record(start + 1, value.slice(1, -1));
       } else {
@@ -298,7 +327,7 @@ export function redactSensitive(text: string, replace: (value: string) => string
       }
     }
   }
-  if (includePatterns) matches.push(...nestedSecrets(text), ...splitValues(text), ...looseKeys(text), ...cellAccounts(text), ...lineAccounts(text), ...secretCells(text), ...secretCells(text, /tel|tlf|tfno|m[oó]vil|phone|mobile|fax|whatsapp/i, phoneColumns, phoneCell), ...(html ? secretCells(html) : []));
+  if (includePatterns) matches.push(...nestedSecrets(text), ...splitValues(text), ...looseKeys(text), ...cellAccounts(text), ...lineAccounts(text), ...secretCells(text), ...secretCells(text, PHONE_CELL_HINT, phoneColumns, phoneCell), ...(html ? secretCells(html) : []));
   matches.sort((left, right) => left.start - right.start || right.end - left.end);
   const merged: Match[] = [];
   for (const match of matches) {

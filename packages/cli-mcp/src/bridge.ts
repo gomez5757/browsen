@@ -8,7 +8,6 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { HandshakeResponseSchema, MIN_PROTOCOL_VERSION } from '@browsen/core-protocol/handshake';
 import { ownershipHandshake } from './agent-space.js';
-import { z } from 'zod';
 import type { AuthorityMode } from '@browsen/core-protocol';
 import type { ToolName } from './tools.js';
 import { bridgeRoot, registerBridgeClose } from './bridge-lifecycle.js';
@@ -19,7 +18,9 @@ export type Browser = typeof browsers[number];
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 async function challengeAt(file: string) {
   try {
-    return z.string().regex(/^[a-f0-9]{32}$/).parse(await readFile(file, 'utf8'));
+    const raw = await readFile(file, 'utf8');
+    if (!/^[a-f0-9]{32}$/.test(raw)) throw new Error('Invalid pairing challenge.');
+    return raw;
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;
     throw error;
@@ -73,13 +74,18 @@ interface NativeHost {
   }>>;
 }
 
-const activeRelease = z.object({ release: z.string().regex(/^release-[a-z0-9]+$/i) });
+function parseActiveRelease(raw: unknown): { release: string } {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('Invalid active release.');
+  const release = (raw as Record<string, unknown>).release;
+  if (typeof release !== 'string' || !/^release-[a-z0-9]+$/i.test(release)) throw new Error('Invalid active release.');
+  return { release };
+}
 type Installation = { host: NativeHost; releaseDir: string };
 let cachedInstallation: Promise<Installation> | undefined;
 
 async function loadInstalledHost(): Promise<Installation> {
   const root = join(bridgeRoot(), 'native-host');
-  const active = activeRelease.parse(JSON.parse(await readFile(join(root, 'active.json'), 'utf8')));
+  const active = parseActiveRelease(JSON.parse(await readFile(join(root, 'active.json'), 'utf8')));
   const releaseDir = join(root, active.release);
   // The native installer supplies this runtime and the authenticated transport.
   const host: NativeHost = await import(pathToFileURL(join(releaseDir, 'dist', 'index.js')).href);
@@ -126,7 +132,13 @@ export async function handshake(peer: NativePeer) {
   return reply;
 }
 
-const lockMeta = z.object({ pid: z.int().positive(), expiry: z.number(), endpoint: z.unknown() });
+function parseLockMeta(raw: unknown): { pid: number; expiry: number; endpoint: unknown } | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.pid !== 'number' || !Number.isInteger(obj.pid) || obj.pid <= 0) return null;
+  if (typeof obj.expiry !== 'number' || !Number.isFinite(obj.expiry)) return null;
+  return { pid: obj.pid, expiry: obj.expiry, endpoint: obj.endpoint };
+}
 
 function isPidAlive(pid: number): boolean {
   try { process.kill(pid, 0); return true; }
@@ -146,17 +158,17 @@ export async function ensureDaemonStarted(host: StartupHost, mode: BridgeMode): 
 async function startLocked(host: StartupHost, mode: BridgeMode, lockPath: string): Promise<NativePeer | undefined> {
   try {
     await lstat(lockPath);
-    const meta = lockMeta.safeParse(JSON.parse(await readFile(lockPath, 'utf8')));
+    const meta = parseLockMeta(JSON.parse(await readFile(lockPath, 'utf8')));
     // A lock older than the last boot is stale even if Windows gave its pid to another process.
     const bootedAfter = (await lstat(lockPath)).mtimeMs < Date.now() - uptime() * 1000;
-    if (!meta.success || (meta.data.expiry > Date.now() && isPidAlive(meta.data.pid) && !bootedAfter)) {
+    if (!meta || (meta.expiry > Date.now() && isPidAlive(meta.pid) && !bootedAfter)) {
       // A published endpoint can fail authentication. Leave its lock and process alone,
       // unless the endpoint itself is gone (e.g. Windows reused the dead daemon's pid).
       try {
         return await host.connectBridge({ role: 'cli', mode });
       } catch {
         // Authentication hides the socket error, so probe the endpoint itself.
-        if (!meta.success || !host.isEndpointAlive || await host.isEndpointAlive(meta.data.endpoint)) return undefined;
+        if (!meta || !host.isEndpointAlive || await host.isEndpointAlive(meta.endpoint)) return undefined;
       }
     }
   } catch (error) {
@@ -208,7 +220,7 @@ async function connectBridge(autostart: boolean, mode: BridgeMode): Promise<Nati
   } catch {
     // Missing or unusable native installation.
   }
-  throw new Error('No authenticated local bridge. Run browsen doctor.');
+  throw new Error('Browsen no está en marcha o no se ha podido conectar. Mira qué falla con: browsen doctor. (No authenticated local bridge)');
 }
 
 export async function withBridge<T>(
@@ -224,10 +236,35 @@ export async function withBridge<T>(
   }
 }
 
-const response = z.discriminatedUnion('ok', [
-  z.strictObject({ type: z.literal('cli:result'), requestId: z.uuid(), ok: z.literal(true), result: z.json() }),
-  z.strictObject({ type: z.literal('cli:result'), requestId: z.uuid(), ok: z.literal(false), error: z.string().optional() }),
-]);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function isJsonValue(value: unknown): boolean {
+  if (value === null) return true;
+  const t = typeof value;
+  if (t === 'string' || t === 'boolean') return true;
+  if (t === 'number') return Number.isFinite(value);
+  if (Array.isArray(value)) return value.every(isJsonValue);
+  if (t === 'object') return Object.values(value as Record<string, unknown>).every(isJsonValue);
+  return false;
+}
+type BridgeResponse =
+  | { type: 'cli:result'; requestId: string; ok: true; result: unknown }
+  | { type: 'cli:result'; requestId: string; ok: false; error?: string };
+function parseBridgeResponse(raw: unknown): BridgeResponse | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const keys = Object.keys(obj);
+  if (obj.type !== 'cli:result' || typeof obj.requestId !== 'string' || !UUID_RE.test(obj.requestId)) return null;
+  if (obj.ok === true) {
+    if (keys.length !== 4 || !('result' in obj) || !isJsonValue(obj.result)) return null;
+    return { type: 'cli:result', requestId: obj.requestId, ok: true, result: obj.result };
+  }
+  if (obj.ok === false) {
+    if (keys.some(k => k !== 'type' && k !== 'requestId' && k !== 'ok' && k !== 'error')) return null;
+    if (obj.error !== undefined && typeof obj.error !== 'string') return null;
+    return { type: 'cli:result', requestId: obj.requestId, ok: false, ...(obj.error !== undefined ? { error: obj.error } : {}) };
+  }
+  return null;
+}
 type Command =
   | { type: 'cli:tool'; name: ToolName; arguments: unknown; mode: AuthorityMode; browser?: string }
   | { type: 'cli:exec'; action: string; args: unknown; mode: AuthorityMode; browser?: string }
@@ -427,10 +464,10 @@ export async function requestBridge(command: Command, signal?: AbortSignal): Pro
   const raw = await requestPooled(pool, message, timeoutMs, signal).finally(() => {
     if (panic) closePool(pool, new Error('The panic connection was closed.'));
   });
-  const reply = response.safeParse(raw);
-  if (!reply.success || reply.data.requestId !== requestId) {
+  const reply = parseBridgeResponse(raw);
+  if (!reply || reply.requestId !== requestId) {
     throw new Error('The bridge did not confirm the command.');
   }
-  if (!reply.data.ok) throw new Error(reply.data.error ?? 'The bridge did not confirm the command.');
-  return reply.data.result;
+  if (!reply.ok) throw new Error(reply.error ?? 'The bridge did not confirm the command.');
+  return reply.result;
 }

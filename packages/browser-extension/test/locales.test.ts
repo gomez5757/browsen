@@ -66,6 +66,10 @@ it.each([
   expect(['permissionBatch', 'permissionMore'].map(key => catalog[key]?.message)).toEqual(messages);
 });
 
+const firefoxKeys = [
+  'firefoxDescription', 'languageTag', 'firefoxIntro', 'firefoxShare',
+  'firefoxDelivered', 'firefoxPermissionDenied', 'firefoxTabUnavailable', 'firefoxDeliveryFailed',
+].sort();
 const latestCatalogEdit = Math.max(...locales.map(locale => statSync(catalogUrl(source, locale)).mtimeMs));
 for (const browser of ['chrome', 'firefox']) {
   const build = new URL(`../dist/${browser}/`, import.meta.url);
@@ -77,7 +81,15 @@ for (const browser of ['chrome', 'firefox']) {
     const output = new URL('_locales/', build);
     expect(readdirSync(output).sort()).toEqual(locales);
     for (const locale of locales) {
-      expect(readCatalog(output, locale), locale).toBe(readCatalog(source, locale));
+      const built = JSON.parse(readCatalog(output, locale)) as Record<string, CatalogMessage>;
+      const full = parseCatalog(locale);
+      if (browser === 'chrome') {
+        const expected = Object.fromEntries(Object.entries(full).filter(([key]) => !key.startsWith('firefox')));
+        expect(built, locale).toEqual(expected);
+      } else {
+        expect(Object.keys(built).sort(), locale).toEqual(firefoxKeys);
+        for (const key of firefoxKeys) expect(built[key], `${locale}.${key}`).toEqual(full[key]);
+      }
     }
   });
 }

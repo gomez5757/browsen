@@ -1,6 +1,6 @@
 {
   "name": "@browsen/core-protocol",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
@@ -24,9 +24,13 @@
     "./handshake": {
       "types": "./dist/handshake.d.ts",
       "import": "./dist/handshake.js"
+    },
+    "./site-policy": {
+      "types": "./dist/site-policy.d.ts",
+      "import": "./dist/site-policy.js"
     }
   },
-  "files": ["dist", "src"],
+  "files": ["dist", "!dist/**/*.d.ts.map"],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json"

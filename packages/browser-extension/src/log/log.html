@@ -12,21 +12,31 @@
   <header>
     <img src="/icons/icon-128.png" alt="" width="28" height="28">
     <h1 id="heading"></h1>
+    <nav class="tabs" role="tablist">
+      <button id="tab-activity" type="button" role="tab" aria-selected="true" aria-controls="panel-activity"></button>
+      <button id="tab-recipes" type="button" role="tab" aria-selected="false" aria-controls="panel-recipes"></button>
+    </nav>
     <div class="days">
-      <button id="previous" type="button">‹</button>
-      <input id="day" type="date" required>
-      <button id="next" type="button">›</button>
+      <button id="previous" class="day-nav" type="button">‹</button>
+      <input id="day" class="day-nav" type="date" required>
+      <button id="next" class="day-nav" type="button">›</button>
       <button id="reload" type="button"></button>
     </div>
   </header>
   <main>
-    <div class="tools">
-      <input id="search" type="search" maxlength="100" autocomplete="off" spellcheck="false">
-      <div id="filters" role="group"></div>
-    </div>
-    <p id="status" role="status"></p>
-    <ol id="rows"></ol>
-    <button id="older" type="button" hidden></button>
+    <section id="panel-activity" role="tabpanel" aria-labelledby="tab-activity">
+      <div class="tools">
+        <input id="search" type="search" maxlength="100" autocomplete="off" spellcheck="false">
+        <div id="filters" role="group"></div>
+      </div>
+      <p id="status" role="status"></p>
+      <ol id="rows"></ol>
+      <button id="older" type="button" hidden></button>
+    </section>
+    <section id="panel-recipes" role="tabpanel" aria-labelledby="tab-recipes" hidden>
+      <p id="recipes-status" class="panel-status" role="status"></p>
+      <div id="recipes-content"></div>
+    </section>
   </main>
   <dialog id="viewer"><button id="close" type="button"></button><img alt=""><p></p></dialog>
 </body>

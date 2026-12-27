@@ -11,6 +11,9 @@
   "permissionPending": {
     "message": "Quyền đang chờ"
   },
+  "permissionQuotes": {
+    "message": "«»"
+  },
   "permissionSiteNoExpiry": {
     "message": "Không hết hạn"
   },
@@ -40,6 +43,9 @@
   },
   "recipeDone": {
     "message": "Công thức đã lên lịch đã xong"
+  },
+  "recordNow": {
+    "message": "Đang ghi tác vụ: nhấp vào đây và thực hiện một lần"
   },
   "recipeFailed": {
     "message": "Công thức đã lên lịch chưa xong"
@@ -175,15 +181,6 @@
   "logTime": {
     "message": "Giờ"
   },
-  "logSite": {
-    "message": "Trang web"
-  },
-  "logSummary": {
-    "message": "Đã làm gì"
-  },
-  "logOutcome": {
-    "message": "Kết quả"
-  },
   "logPrevious": {
     "message": "Trước"
   },
@@ -196,9 +193,6 @@
   "logEmpty": {
     "message": "Không có hoạt động nào vào ngày này."
   },
-  "logSuccess": {
-    "message": "Thành công"
-  },
   "logBefore": {
     "message": "Trước khi"
   },
@@ -207,6 +201,9 @@
   },
   "logUnavailable": {
     "message": "Không thể mở nhật ký. Kiểm tra kết nối trong menu Browsen rồi làm mới."
+  },
+  "logRecipesUnavailable": {
+    "message": "Không thể tải quy trình và tác vụ. Kiểm tra kết nối trong menu Browsen rồi làm mới."
   },
   "languageTag": {
     "message": "vi"
@@ -294,6 +291,9 @@
   },
   "spacesHeading": {
     "message": "Không gian của tác tử"
+  },
+  "defaultSpace": {
+    "message": "tác tử"
   },
   "closeSpace": {
     "message": "Đóng"
@@ -469,6 +469,9 @@
   "logNoMatch": {
     "message": "Không có kết quả phù hợp."
   },
+  "logNoneOfKind": {
+    "message": "Ngày đó không có hành động nào thuộc loại này."
+  },
   "logByYou": {
     "message": "Bạn đã cho phép"
   },
@@ -489,5 +492,102 @@
   },
   "copied": {
     "message": "Đã sao chép."
+  },
+  "profileCleared": {
+    "message": "Đã xóa tên."
+  },
+  "logSiteBlocked": {
+    "message": "Trang web bị chặn"
+  },
+  "logInterrupted": {
+    "message": "Bị gián đoạn giữa chừng; hãy kiểm tra trên trang web xem đã hoàn tất chưa"
+  },
+  "sharedTabsHeading": {
+    "message": "Tab bạn đang chia sẻ"
+  },
+  "unshareTabShort": {
+    "message": "Ngừng chia sẻ"
+  },
+  "unshareAllTabs": {
+    "message": "Ngừng chia sẻ tất cả"
+  },
+  "logClearFilters": {
+    "message": "Xóa bộ lọc"
+  },
+  "permissionAllow24h": {
+    "message": "Cho phép 24 giờ (gồm thanh toán)"
+  },
+  "recordingActive": {
+    "message": "Recording recipe on $one$ · $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "recordingStepOne": {
+    "message": "1 step"
+  },
+  "recordingStepsMany": {
+    "message": "$one$ steps",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "recordingStop": {
+    "message": "Stop"
+  },
+  "logTabActivity": {
+    "message": "Hoạt động"
+  },
+  "logTabRecipes": {
+    "message": "Quy trình & tác vụ"
+  },
+  "logSchedulesHeading": {
+    "message": "Tác vụ đã lên lịch"
+  },
+  "logRecipesHeading": {
+    "message": "Quy trình đã lưu"
+  },
+  "logRecipesAllEmpty": {
+    "message": "Bạn chưa có quy trình hay tác vụ đã lên lịch nào. Hãy nhờ trợ lý ghi lại một tác vụ lặp lại."
+  },
+  "logSchedulesEmpty": {
+    "message": "Không có tác vụ đã lên lịch."
+  },
+  "logRecipesEmpty": {
+    "message": "Không có quy trình đã lưu."
+  },
+  "logRecipeDelete": {
+    "message": "Xóa"
+  },
+  "logScheduleRemove": {
+    "message": "Gỡ bỏ"
+  },
+  "logRecipeConfirmDelete": {
+    "message": "Xóa quy trình này và các tác vụ đã lên lịch của nó?"
+  },
+  "logScheduleConfirmRemove": {
+    "message": "Gỡ bỏ tác vụ đã lên lịch này?"
+  },
+  "logScheduleNext": {
+    "message": "Tiếp theo:"
+  },
+  "logScheduleNoNext": {
+    "message": "Không có lần chạy tiếp theo"
+  },
+  "logScheduleLastOk": {
+    "message": "Tốt"
+  },
+  "logScheduleLastFail": {
+    "message": "Lỗi"
+  },
+  "logRecipeInvalid": {
+    "message": "Tệp không hợp lệ"
   }
 }

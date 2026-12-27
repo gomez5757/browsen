@@ -28,14 +28,31 @@ export function recipePage(binding: string, origin: string, secretName: (name: s
   const rep = g[binding], cl = binding + 'Stop';
   if (!rep || g[cl]) return;
   const ac = new AbortController(), { signal } = ac;
-  const emit = (s: object) => rep(JSON.stringify(s)), mk = (t: string) => doc.createElement(t), ga = (e: Element, n: string) => e.getAttribute(n);
-  const host = mk('browsen-rec'), st = mk('style'), stop = mk('button');
-  st.textContent = ':host{all:initial;position:fixed;inset:16px 16px auto auto;z-index:2147483647;color-scheme:light dark;background:Canvas;color:CanvasText;padding:8px;font:14px system-ui;border-radius:10px;box-shadow:0 6px 24px #0004}button{margin-left:8px;border:0;border-radius:6px;background:#1a5fd0;color:#fff}';
+  const mk = (t: string) => doc.createElement(t), ga = (e: Element, n: string) => e.getAttribute(n);
+  const host = mk('browsen-rec'), st = mk('style'), dot = mk('span'), lbl = mk('span'), stop = mk('button');
+  dot.className = 'dot'; lbl.textContent = 'Grabando · 0 pasos';
+  st.textContent = ':host{all:initial;position:fixed;top:16px;right:16px;z-index:2147483647;display:inline-flex;align-items:center;gap:10px;background:#fbfbf9;color:#212326;border:1px solid #e6e7e9;padding:10px 12px;font:14px/1.4 system-ui,sans-serif;border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.16);cursor:grab;user-select:none}:host(:active){cursor:grabbing}.dot{width:8px;height:8px;border-radius:50%;background:#bd352d;flex:none;animation:p 1.2s ease-in-out infinite}@keyframes p{0%,100%{opacity:1}50%{opacity:.35}}button{padding:5px 11px;border:1px solid #bd352d;border-radius:6px;background:#bd352d;color:#fff;font:inherit;font-weight:500;cursor:pointer}button:hover{background:#9e2922;border-color:#9e2922}button:focus-visible{outline:2px solid #c84f00;outline-offset:2px}@media(prefers-color-scheme:dark){:host{background:#212326;color:#f3f4f6;border-color:#3a3d42}}';
   stop.textContent = 'Detener';
-  host.attachShadow({ mode: 'closed' }).append(st, 'Grabando', stop);
+  host.attachShadow({ mode: 'closed' }).append(st, dot, lbl, stop);
+  let steps = 0;
+  const emit = (s: object) => { steps++; lbl.textContent = `Grabando · ${steps} paso${steps === 1 ? '' : 's'}`; rep(JSON.stringify(s)); };
   const close = () => { ac.abort(); host.remove(); delete g[cl]; };
   g[cl] = close;
   const on = (t: EventTarget, ev: string, fn: EventListener, o?: AddEventListenerOptions) => t.addEventListener(ev, fn, o);
+  on(host, 'pointerdown', e => {
+    const pe = e as PointerEvent;
+    if (!pe.isTrusted || pe.button !== 0 || pe.composedPath().includes(stop)) return;
+    const r = host.getBoundingClientRect(), ox = pe.clientX - r.left, oy = pe.clientY - r.top;
+    const mv = (m: Event) => {
+      const pm = m as PointerEvent;
+      host.style.left = Math.max(8, Math.min(innerWidth - r.width - 8, pm.clientX - ox)) + 'px';
+      host.style.top = Math.max(8, Math.min(innerHeight - r.height - 8, pm.clientY - oy)) + 'px';
+      host.style.right = 'auto';
+    };
+    const up = () => { removeEventListener('pointermove', mv, true); removeEventListener('pointerup', up, true); };
+    on(win, 'pointermove', mv, { capture: true, signal });
+    on(win, 'pointerup', up, { capture: true, signal });
+  }, { signal });
   on(stop, 'click', e => { if (e.isTrusted) { e.stopPropagation(); rep('stop'); close(); } }, { signal });
   const mount = () => (doc.body ?? doc.documentElement).append(host);
   doc.readyState === 'loading' ? on(doc, 'DOMContentLoaded', mount, { once: true, signal }) : mount();

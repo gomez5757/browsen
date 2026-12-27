@@ -2,7 +2,7 @@ import { checkedTarget, checkedText, publishText } from './site-policy.js';
 import { writeVerifiedFile } from './io/verified-file.js';
 import { execFile } from 'node:child_process';
 import { randomInt, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { saveBitwardenLogin, type BitwardenRunner } from './auth/bitwarden.js';
@@ -176,22 +176,69 @@ const SECRET_FIELDS = ['saveSecret', 'fromEnv', 'newPassword', 'samePassword'];
 // user again at every permission level, so a page cannot talk an agent into sending the key to another site.
 const sitesFile = (home = homedir()) => join(home, '.browsen', 'secret-sites.json');
 const siteKey = (target: EnvTarget) => `${process.platform === 'win32' ? target.envFile.toLowerCase() : target.envFile}|${target.name}`;
-export function readSecretSites(home?: string): Record<string, string[]> {
+
+function loadSecretSites(home?: string): { sites: Record<string, string[]>; damaged: boolean; path: string } {
+  const path = sitesFile(home);
+  let text: string;
   try {
-    const parsed: unknown = JSON.parse(readFileSync(sitesFile(home), 'utf8'));
-    if (!isRecord(parsed)) return {};
-    return Object.fromEntries(Object.entries(parsed).map(([key, list]) =>
-      [key, Array.isArray(list) ? list.filter((site): site is string => typeof site === 'string') : []]));
-  } catch { return {}; }
+    text = readFileSync(path, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { sites: {}, damaged: false, path };
+    return { sites: {}, damaged: true, path };
+  }
+  if (!text.trim()) return { sites: {}, damaged: true, path };
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (!isRecord(parsed)) return { sites: {}, damaged: true, path };
+    let damaged = false;
+    const sites: Record<string, string[]> = {};
+    for (const [key, list] of Object.entries(parsed)) {
+      if (!Array.isArray(list)) {
+        damaged = true;
+        sites[key] = [];
+      } else {
+        const valid = list.filter((site): site is string => typeof site === 'string');
+        if (valid.length !== list.length) damaged = true;
+        sites[key] = valid;
+      }
+    }
+    return { sites, damaged, path };
+  } catch {
+    return { sites: {}, damaged: true, path };
+  }
+}
+
+/** Reports whether secret-sites.json exists and cannot be parsed as a valid object. */
+export function secretSitesDamage(home?: string): { path: string; damaged: boolean } {
+  const { path, damaged } = loadSecretSites(home);
+  return { path, damaged };
+}
+
+export function readSecretSites(home?: string): Record<string, string[]> {
+  const { sites, damaged, path } = loadSecretSites(home);
+  if (damaged) {
+    console.error(`[browsen] Damaged secret sites file: ${path}. Remembered secrets will not be redacted after restart.`);
+  }
+  return sites;
+}
+/** After a restart, hides again the keys typed on some site. Their values are only in their .env files. */
+export function registerRememberedSecrets(home?: string): void {
+  for (const key of Object.keys(readSecretSites(home))) {
+    const cut = key.lastIndexOf('|');
+    registerSessionSecret(readEnvValue(key.slice(0, cut), key.slice(cut + 1)) ?? '');
+  }
 }
 function rememberSecretSites(home: string | undefined, added: [EnvTarget, string][]): void {
   if (!added.length) return;
-  const sites = readSecretSites(home);
+  const { sites, damaged, path: file } = loadSecretSites(home);
+  if (damaged) {
+    console.error(`[browsen] Backing up damaged secret sites file to ${file}.damaged before saving new entries.`);
+    try { copyFileSync(file, `${file}.damaged`); } catch { /* Best-effort backup when permissions restrict copying. */ }
+  }
   for (const [target, origin] of added) {
     const list = sites[siteKey(target)] ??= [];
     if (!list.includes(origin)) list.push(origin);
   }
-  const file = sitesFile(home);
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   const temporary = `${file}.${randomUUID()}.tmp`;
   try {
@@ -234,7 +281,9 @@ export async function prepareSecretRun(args: Json, home?: string): Promise<{ arg
         if (step.do !== 'read' && step.do !== 'click') failWith('INVALID_SECRET_TARGET');
         const target = await checkEnvTarget(saveSecret, home);
         run.saves.set(index, target);
-        steps.push({ ...step, __daemon: { secret: target.label, log: `Guardar clave ${target.name}` } });
+        // First, where a long name cannot push it out of the question.
+        const replaces = readEnvValue(target.envFile, target.name) === undefined ? '' : 'sustituye la que hay: ';
+        steps.push({ ...step, __daemon: { secret: replaces + target.label, log: `Guardar clave ${target.name}` } });
         continue;
       }
       if (step.do !== 'fill' || step.value !== undefined) failWith('INVALID_SECRET_TARGET');

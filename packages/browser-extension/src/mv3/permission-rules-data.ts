@@ -7,8 +7,22 @@ export interface PermissionRulesJson {
   permanentDelete: string;
   oauthTool: string;
   actionUrl: string;
+  actionLink: string;
 }
 
+const SPANISH_STEMS = 'envi|elimin|borr|pag|compr|public|publiqu|confirm|firm|transfer|transfier|autoriz|cancel|anul|reembols|devolv|devuelv|vend|cobr|contrat|reserv|don|retir|revoc|suprim|destru|traspas|abon|mand|reenvi|desactiv';
+// Payments that repeat on their own. Found by the tester on 2026-12-25: "Activar los pagos automáticos" and "Activar cobro
+// automático" were switched on unasked. Going to see them is only browsing.
+const SEEING = '(?:ver|mostrar|consultar|revisar|ir a|historial|view|see|show|go to|history|exibir|voir|afficher|consulter|aller a|historique|vedi|visualizza|mostra|vai a|storico|storia)';
+const THE = '(?:los|las|el|la|mis|tus|sus|todos|todas|de|del|my|your|the|all|of|os|as|o|a|meus|minhas|seus|suas|le|les|mes|vos|des|i|gli|miei|tuoi|tutti|dei|degli)';
+const AUTOMATIC_PAYMENTS = [
+  '(?:pagos?|cobros?|cargos?|recargas?|debitos?|compras?|renovaci(?:on|ones)) automatic[oa]s?', '(?:renovar|renueva|renueve|recarg(?:ar|a|ue)) automaticamente',
+  'auto(?:matic)?[ -]?(?:pay(?:ment)?|charge|top[ -]?up|reload|recharge|debit|purchase|renew(?:al)?|billing)s?(?! history)', '(?:renew|top up|reload|recharge|charge) automatically',
+  '(?:pagamentos?|cobrancas?|cargas?|carregamentos?|renovac(?:ao|oes)) automatic[oa]s?',
+  '(?:paiements?|prelevements?|debits?|recharge(?:ment)?s?|achats?|renouvellements?|reconductions?) automatiques?', '(?:renouvele[rz]|recharge[rz]) automatiquement',
+  'automatische[nrs]? (?:zahlung|abbuchung|belastung|aufladung|lastschrift|verlangerung|erneuerung|kauf|einkauf)(?:en|e|s)?(?! (?:anzeigen|ansehen))', 'automatisch (?:verlangern|erneuern|aufladen|abbuchen)',
+  '(?:pagament[oi]|addebit[oi]|ricaric(?:a|he)|acquist[oi]|rinnov[oi]) automatic(?:o|a|i|he)', '(?:rinnova|ricarica)(?:re)? automaticamente',
+].map(phrase => `(?<!^\\W*${SEEING}(?: ${THE}){0,3} )${phrase}`);
 // Whole words or phrases, compared without accents and in lower case. Pages are in any language,
 // so the common European ones are covered, with the forms buttons use (infinitive and imperative).
 const DELICATE_WORDS = [
@@ -30,18 +44,40 @@ const DELICATE_WORDS = [
   'mover a (?:la )?papelera', '(?:cancelar|anular) (?:(?:el|la|mi|tu|este|esta) )?(?:pedido|suscripcion|reserva|cita|compra|plan|transferencia|pago)',
   'cerrar cuenta',
   'dar(?:[sm]e)? de baja',
+  // Found by the tester on 2026-12-25: "Eliminarlo", "Cómpralo ya", "Se borrarán 30 correos", "Traspasar 500 €" and "Continuar · 49,99 €" went through unasked.
+  `(?:${SPANISH_STEMS})(?:ar|er|ir|a|e|i)(?:me|te|se|nos)?(?:l[aeo]s?)`, `(?:${SPANISH_STEMS})(?:ar|er|ir)(?:a|an|as|emos)`,
+  'traspas(?:ar|a|e|o)', 'domicili(?:ar|a|e)', 'orden(?:ar|a) (?:(?:el|la|un|una) )?(?:transferencia|traspaso|pago)', 'emit(?:ir|e|a) (?:(?:la|una) )?factura', 'suprim(?:ir|e|a)', 'destru(?:ir|ye|ya)',
+  '(?:quitar|cancelar|anular) (?:(?:la|mi|tu|esta) )?cuenta', 'aceptar (?:(?:el|la) )?(?:presupuesto|oferta|contrato|pedido|cargo|pago)',
+  'solicit(?:ar|a|e) (?:(?:el|la|un|una|mi|tu) )?(?:prestamo|credito|hipoteca|tarjeta|financiacion)', 'dar(?:me|se|te)? de alta', 'invertir',
+  ...AUTOMATIC_PAYMENTS,
+  'pay ?now', 'wire', 'usar (?:(?:la|mi|tu|esta) )?tarjeta',
+  // Found by the tester on 2026-12-25: "Finalizar pago", "Realiza tu pedido", "Contrata ya", "Suscríbete" and "Vaciar carrito" went through unasked.
+  // "Reserva" and "Dona" are nouns too ("Reservas", "Doña"), so they count alone or next to what makes them an order.
+  '(?:reali(?:zar|za|ce)|hacer|haz|haga|complet(?:ar|a|e)|confirm(?:ar|a|e)|finali(?:zar|za|ce)|efectu(?:ar|a|e)|tramit(?:ar|a|e)) (?:(?:el|la|un|una|mi|tu|su|este|esta) )?(?:pedido|pago|compra|transferencia|reserva|contratacion|suscripcion|donacion|donativo)',
+  'contrat(?:ar|a|e)', 'reserv[ae] (?:ya|ahora|tu|su|una?|mesa|cita|habitacion|online)', '(?<=^\\W*)(?:reserva|dona)(?=\\W*$)', 'don[ae] (?:ya|ahora|[$€£]? ?\\d)',
+  'suscrib(?:ir(?:[smt]e|nos)?|ete|ase|irse|e)', 'poste(?:ar|a|e)', 'coment(?:ar|a|e)', 'vaciar', 'vaci[ae] (?:(?:el|la|tu|su|mi) )?(?:carrito|cesta|carro|papelera|bandeja|lista)', 'descart(?:ar|a|e)',
+  '(?:make|submit|complete|finish) (?:(?:a|an|the|your|my) )?(?:payment|purchase|order|booking|donation)', '(?<=^\\W*)comment(?=\\W*$)', '(?:add|post|leave|write|submit) (?:(?:a|your|my) )?comment', 'comment (?:now|on)',
+  'destroy', 'erase', '(?:empty|clear) (?:(?:the|your|my) )?(?:cart|basket|bag|trash|bin|history|list)', 'discard',
   // Portuguese (enviar is above)
   'excluir', 'remover', 'apagar', 'assinar', 'sacar', 'finalizar pedido', 'fazer (?:o )?pedido', 'reembolsar', 'licitar', 'encaminhar',
+  '(?:finaliz|efetu|realiz|complet)(?:ar|a|e) (?:(?:o|a|um|uma|seu|sua) )?(?:compra|pedido|pagamento|reserva|doacao)', 'fa(?:zer|ca) (?:(?:o|um|seu) )?(?:pagamento|pedido)', 'assine', 'inscreva-se', 'doar', 'doe (?:ja|agora|\\d)', 'reserve', 'esvaziar', 'esvazi[ae] (?:o )?(?:carrinho|cesto)', 'destruir',
   // French: envoye[rz] is envoyer and envoyez
   'envoye[rz]', 'paye[rz]', 'achete[rz]', 'commande[rz]', 'passer (?:la )?commande', 'supprime[rz]', 'confirme[rz]', 'valide[rz]',
   'autorise[rz]', 'publie[rz]', 'signe[rz]', 'soumettre', 'virement', 'rembourse[rz]', 'reponde?[rz]', 'repondre', 'transfere[rz]', 'vendre', 'proceder au paiement',
+  '(?:finalise[rz]|effectue[rz]|complete[rz]|passe[rz]) (?:(?:le|la|un|une|ma|mon|votre|au) )?(?:paiement|commande|achat|reservation|don)', 's.abonner', 'abonne[rz](?:-vous)?', 'reserve[rz]', 'souscrire', 'faire un don', 'donne[rz] [$€£]? ?\\d', 'commente[rz]', 'detruire', 'vide[rz] (?:(?:le|la|mon|votre) )?(?:panier|corbeille|liste)', 'abandonner (?:(?:le|ce|mon) )?brouillon', 'jete[rz]',
   // German
   'senden', 'absenden', 'abschicken', 'einreichen', 'bezahlen', 'zahlen', 'kaufen', 'bestellen', 'loschen',
   'entfernen', 'bestatigen', 'autorisieren', 'zulassen', 'erlauben', 'veroffentlichen', 'uberweisen', 'unterschreiben', 'uberweisung', 'erstatten', 'antworten', 'weiterleiten', 'verkaufen', 'stornieren', 'kundigen',
+  '(?:zahlung|bestellung|kauf|buchung) (?:abschlie(?:ss|ß)en|durchfuhren|tatigen|aufgeben|ausfuhren)', 'abonnieren', 'buchen', 'reservieren', 'spenden', 'spende (?:jetzt|\\d)', 'kommentieren', 'zerstoren', 'vernichten', 'verwerfen', '(?:warenkorb|papierkorb|liste) leeren',
   // Italian
   'invia(?:re)?', 'pagare', 'acquist(?:are|a|o)', 'rimuov(?:i|ere)', 'ordina', 'conferma', 'autorizza', 'consenti', 'pubblica',
   'trasferisci', 'bonifico', 'cancella', 'preleva', 'rimborsa(?:re)?', 'rispondi', 'inoltra', 'vendi', 'effettua (?:l.)?ordine',
+  '(?:effettua(?:re)?|completa(?:re)?|concludi|finalizza(?:re)?) (?:(?:il|la|un|una|tuo|l.) ?)?(?:pagamento|ordine|acquisto|prenotazione|donazione)', 'abbonati', 'iscriviti', 'prenota(?:re)?', 'donare', 'commenta(?:re)?', 'distrugg(?:i|ere)', 'svuota(?:re)? (?:(?:il|la) )?(?:carrello|cestino|lista)', 'scarta(?:re)?',
 ];
+
+// A plain word next to an amount spends it.
+const AMOUNT = '(?:[$€£¥] ?\\d|\\d[\\d.,]* ?(?:[$€£¥]|eur|euros?|usd|dolares|dollars?)(?![\\p{L}]))';
+const SPENDING = `^\\u2800?(?:continu(?:ar|a|e)|acept(?:ar|a|e)?|accept|siguiente|next|adelante|us(?:ar|a|e)|gast(?:ar|a|e)|spend|invest|recarg(?:ar|a|ue)|top ?up|renov(?:ar|a)|renueva|renew|aport(?:ar|a|e)|apost(?:ar|a)|apuesta|bet|contribu(?:ir|ye|te)|activ(?:ar|a|ate))(?!\\p{L}).*${AMOUNT}`;
 
 // Up to three words may sit between a verb and what it acts on: "Borrar archivo para siempre", "Grant full access",
 // "Partager ce dossier avec l'équipe". Found by the final tester on 2026-12-18: the patterns allowed them only here and
@@ -97,7 +133,7 @@ const SENSITIVE_CHANGES = [
 ];
 const PERMANENT_DELETIONS = [
   `delet(?:e|ing) ${WORDS}(?:permanently|forever)`, '(?:permanently|forever) delete', `empty ${WORDS}(?:trash|recycle bin)`, `(?:delete|close) ${WORDS}account`,
-  `(?:borr|elimin)(?:ar|a|e) ${WORDS}(?:definitivamente|para siempre|permanentemente|de forma permanente)`, `vaci(?:ar|a|e) ${WORDS}papelera`, `(?:eliminar|borrar|cerrar) ${WORDS}cuenta`,
+  `(?:borr|elimin)(?:ar|a|e)(?:l[aeo]s?)? ${WORDS}(?:definitivamente|para siempre|permanentemente|de forma permanente)`, `vaci(?:ar|a|e) ${WORDS}papelera`, `(?:eliminar|borrar|cerrar) ${WORDS}cuenta`,
   `(?:excluir|apagar|eliminar|exclua|apague|elimine) ${WORDS}(?:definitivamente|para sempre|permanentemente)`, `esvaziar ${WORDS}(?:lixeira|lixo)`, `(?:excluir|apagar|eliminar|encerrar) ${WORDS}conta`,
   `supprime[rz]? ${WORDS}(?:definitivement|pour toujours)`, `vide[rz] ${WORDS}corbeille`, `(?:supprime[rz]|ferme[rz]) ${WORDS}compte`,
   `(?:endgultig|dauerhaft|fur immer) ${WORDS}loschen`, `loschen ${WORDS}(?:endgultig|dauerhaft)`, `papierkorb ${WORDS}leeren`, `(?:konto|account) ${WORDS}(?:loschen|schliessen|schließen)`,
@@ -119,15 +155,19 @@ const URL_ACTIONS = 'delete|remove|destroy|erase|purge|empty|clear|log-?out|sign
   'borr(?:ar|a|ado)|elimin(?:ar|a|ado)|vaciar|cerrar-?sesion|salir|desconectar|pagar|comprar|transferir|retirar|enviar|confirmar|aprobar|autorizar|revocar|desactivar|publicar|cancelar|anular|baja|' +
   'supprimer|deconnexion|payer|acheter|annuler|envoyer|loschen|abmelden|bezahlen|kaufen|stornieren|excluir|apagar|sair|elimina|cancella|paga|esci';
 
-const wordPattern = (phrases: string[]) => '(?:^|[^\\p{L}\\p{N}])(?:' + phrases.join('|') + ')(?![\\p{L}\\p{N}])';
+// The page marks with \u2800 the words of a row, a cell or a paragraph: there only the first one counts (see shownText).
+const wordPattern = (phrases: string[]) => '(?:^|(?<!^\\u2800.*)[^\\p{L}\\p{N}])(?:' + phrases.join('|') + ')(?![\\p{L}\\p{N}])';
 
 export function buildPermissionRules(): PermissionRulesJson {
   return {
     // Found by the tester on 2026-12-24: "Pagar" with a Cyrillic letter was pressed unasked, and so was a bare bin icon.
-    delicate: `${wordPattern(DELICATE_WORDS.filter(word => !NOTICES.test(word)))}|^(?!${COOKIE_NOTICE}).*${wordPattern(DELICATE_WORDS)}|[a-z][\\u0370-\\u052f]|[\\u0370-\\u052f][a-z]|^\\W*\\u{1f5d1}\\W*$`,
+    delicate: `${wordPattern(DELICATE_WORDS.filter(word => !NOTICES.test(word)))}|^(?!${COOKIE_NOTICE}).*${wordPattern(DELICATE_WORDS)}|[a-z][\\u0370-\\u052f]|[\\u0370-\\u052f][a-z]|^\\W*[\\u{1f5d1}\\u27a4\\u2708\\u{1f4e4}\\u{1f4e8}]\\W*$|${SPENDING}`,
     sensitiveChange: wordPattern(SENSITIVE_CHANGES),
     permanentDelete: wordPattern(PERMANENT_DELETIONS),
     actionUrl: `(?:^|[^\\p{L}])(?:${URL_ACTIONS})(?!\\p{L})`,
+    // An address that says it deletes or ends the session. Paths alone are often the page with the question.
+    // Found by the tester on 2026-12-25: "?borrar=3" acts as much as "?action=borrar". Its value says which one, or yes.
+    actionLink: `[?&](?:action|accion|do|op|cmd|act)=(?:${URL_ACTIONS})(?!\\p{L})|[?&](?:${URL_ACTIONS})(?:[_-]?(?:id|item|product|user|post|file|order|message|account|producto|articulo|usuario|archivo|pedido|mensaje|cuenta))?=(?!0(?:[&#]|$))(?:\\d+|true|yes|si|on|(?=[a-f-]*\\d)[a-f\\d-]{8,})(?=[&#]|$)|/(?:api|ajax|rest)/(?:.*/)?(?:${URL_ACTIONS})(?!\\p{L})`,
     oauthTool: `\\b${OAUTH_VERBS}(?: \\w+){0,3} ${OAUTH_TARGETS}\\b|\\b${OAUTH_TARGETS}(?: \\w+)? ${OAUTH_VERBS}\\b|\\b(?:consentimiento|consentement|einwilligung|consenso) oauth2?\\b`,
   };
 }

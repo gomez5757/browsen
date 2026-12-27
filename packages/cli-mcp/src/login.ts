@@ -5,7 +5,7 @@ import { requestBridge } from './bridge.js';
 const usage = 'Uso: browsen login <url> [--account=<pista>] [--browser=chrome|brave|edge]';
 
 export async function main(args: string[]): Promise<void> {
-  if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) {
+  if (args.includes('--help') || args.includes('-h')) {
     console.log(usage);
     return;
   }

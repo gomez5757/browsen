@@ -1,5 +1,5 @@
-import { all, clampNumber, enc, entries, evaluateIsolated, fromEntries, hasOwn, isArr, isInt, isStr, jParse, jStr, max, min, mp, NET_FAIL, NET_FIN, NET_REQ, NET_RESP, nop, now, offDebugger, onDebugger, pr, quiet, race, round, send, sleep, st, stopTimer, timer, trackNetwork, trunc, urlOrigin, type TabSession } from './cdp-session.js';
-import { isSecretName, mayBeSensitive, REDACTED, redactSensitiveText } from './redact-sensitive.js';
+import { all, assign, clampNumber, enc, entries, evaluateIsolated, fromEntries, hasOwn, isArr, isFin, isInt, isStr, jParse, jStr, max, min, mp, NET_FAIL, NET_FIN, NET_REQ, NET_RESP, nop, now, offDebugger, onDebugger, pr, quiet, race, round, send, sleep, st, stopTimer, timer, trackNetwork, trunc, urlOrigin, type TabSession } from './cdp-session.js';
+import { isSecretName, REDACTED, redactSensitiveText } from './redact-sensitive.js';
 import { redactUrl } from './urls.js';
 
 export interface NetworkCapture { diagnostic?: boolean; urlContains?: string; maxChars?: number; full?: boolean; stream?: (chunk: CollectChunk) => void; allowUrl?: (url: string) => boolean }
@@ -15,7 +15,7 @@ export interface CapturedCall {
 export interface CaptureResult { calls: CapturedCall[]; log?: CapturedCall[]; dropped?: number; unfinished?: number }
 
 export const MAX_CAPTURED = 20;
-const TEXT_MIME = /json|text|xml|javascript|csv|graphql/i, JSON_ESCAPE_RE = /["\\\x00-\x1f\ud800-\udfff]/, PRETTY_RE = /[\r\n\t]|":\s|,\s/;
+const TEXT_MIME = /json|text|xml|javascript|csv|graphql/i;
 const GET_BODY = 'Network.getResponseBody';
 
 type Pending = CapturedCall & { t: chrome.debugger.DebuggerSession; id: string; d?: Promise<void>; r?: CollectChunk };
@@ -58,11 +58,7 @@ export async function startRateLimitCapture(session: TabSession, origin: string)
 
 export function redactJson(v: unknown): unknown {
   if (isStr(v)) return redactSensitiveText(v);
-  if (isArr(v)) {
-    const out = new Array(v.length);
-    for (let i = 0; i < v.length; i++) out[i] = redactJson(v[i]);
-    return out;
-  }
+  if (isArr(v)) return v.map(redactJson);
   if (v && typeof v === 'object') {
     const out: Record<string, unknown> = {};
     for (const k in v) if (hasOwn(v, k)) out[k] = isSecretName(k) ? REDACTED : redactJson((v as Record<string, unknown>)[k]);
@@ -71,72 +67,11 @@ export function redactJson(v: unknown): unknown {
   return v;
 }
 
-const quoteJson = (s: string) => JSON_ESCAPE_RE.test(s) ? jStr(s) : '"' + s + '"';
-
-function scanCompactJson(text: string, budget: number): { body?: unknown; truncated?: true; size: number } | undefined {
-  const len = text.length;
-  let out = '', from = 0, outLen = 0, i = 0, nextBs = text.indexOf('\\');
-  const skipStr = (p: number) => {
-    while (p < len) { const c = text.charCodeAt(p); if (c === 92) p += 2; else if (c === 34) return p + 1; else p++; }
-    return -1;
-  };
-  const cut = (s: string) => ({ body: s.slice(0, budget), truncated: true as const, size: budget });
-  const emit = (to: number, rep: string, next: number) => {
-    out += text.slice(from, to) + rep;
-    outLen += to - from + rep.length;
-    from = next;
-    return outLen >= budget;
-  };
-  while (i < len) {
-    const q = text.indexOf('"', i);
-    if (q < 0) break;
-    if (q) { const p = text.charCodeAt(q - 1); if (p !== 123 && p !== 91 && p !== 44 && p !== 58) return; }
-    if (outLen + q - from >= budget) return cut(out + text.slice(from, from + budget - outLen));
-    const end = text.indexOf('"', q + 1);
-    if (end < 0) return;
-    if (nextBs >= 0 && nextBs < end) {
-      if (nextBs < q) nextBs = text.indexOf('\\', q + 1);
-      // Parsing also canonicalises escapes; raw offsets do not describe the serialised budget.
-      if (nextBs >= 0 && nextBs < end) return;
-    }
-    const after = end + 1;
-    if (after < len && text.charCodeAt(after) === 58) {
-      i = after + 1;
-      if (end - q > 3 && isSecretName(text.slice(q + 1, end))) {
-        let ve = i, vc = text.charCodeAt(i);
-        if (vc === 34) ve = skipStr(i + 1);
-        else if (vc === 123 || vc === 91) {
-          let d = 1; ve = i + 1;
-          while (ve < len && d > 0) {
-            const c = text.charCodeAt(ve);
-            if (c === 34) { if ((ve = skipStr(ve + 1)) < 0) return; }
-            else { d += c === 123 || c === 91 ? 1 : c === 125 || c === 93 ? -1 : 0; ve++; }
-          }
-        } else while (ve < len) { const c = text.charCodeAt(ve); if (c === 44 || c === 125 || c === 93) break; ve++; }
-        if (ve < 0) return;
-        if (emit(i, '"[REDACTED]"', i = ve)) return cut(out);
-      }
-    } else {
-      if (end - q > 5 && mayBeSensitive(text, q + 1, end)) {
-        const v = text.slice(q + 1, end), r = redactSensitiveText(v);
-        if (r !== v && emit(q, quoteJson(r), after)) return cut(out);
-      }
-      i = after;
-    }
-  }
-  const fin = from ? out + text.slice(from) : text;
-  return fin.length <= budget ? { body: jParse(fin), size: fin.length } : cut(fin);
-}
-
 function shapeBodySized(raw: string, budget: number): { body?: unknown; truncated?: true; size: number } {
   if (budget <= 0) return { truncated: true, size: 0 };
   const text = raw.trim(), c0 = text.charCodeAt(0), cn = text.charCodeAt(text.length - 1);
   if ((c0 === 123 && cn === 125) || (c0 === 91 && cn === 93)) {
     try {
-      if (text.length > budget && !PRETTY_RE.test(text.slice(0, 128))) {
-        const fast = scanCompactJson(text, budget);
-        if (fast) return fast;
-      }
       const clean = redactJson(jParse(text)), ser = jStr(clean);
       return ser.length <= budget ? { body: clean, size: ser.length } : { body: ser.slice(0, budget), truncated: true, size: budget };
     } catch { /* not JSON */ }
@@ -158,7 +93,7 @@ export async function startNetworkCapture(session: TabSession, opts: NetworkCapt
   const pending = mp<string, Pending>(), finished: Pending[] = [], bodies = st<Promise<void>>();
   const diagnostic = opts.diagnostic ?? (session as TabSession & NetworkCapture).diagnostic;
   const rows: CapturedCall[] = [], sessions = mp<string, number>();
-  const span = (a?: number, b?: number) => a != null && b != null && a >= 0 && b >= a && Number.isFinite(b) ? round((b - a) * 1000) / 1000 : null;
+  const span = (a?: number, b?: number) => a != null && b != null && a >= 0 && b >= a && isFin(b) ? round((b - a) * 1000) / 1000 : null;
   const begin = (targetSessionId: number, requestId: number, hop: number, start?: number) => {
     let headers: number | undefined;
     const row = { method: '', url: '', targetSessionId, requestId, hop, incomplete: true, failed: false, redirect: false,
@@ -167,7 +102,7 @@ export async function startNetworkCapture(session: TabSession, opts: NetworkCapt
     function response(r?: ResponseInfo) {
       const t = r?.timing, base = t?.requestTime, end = t?.receiveHeadersEnd;
       if (base != null && end != null && end >= 0) headers = base * 1000 + end;
-      Object.assign(row, {
+      assign(row, {
         status: r?.status ?? null, protocol: r?.protocol ?? null, connectionReused: r?.connectionReused ?? null,
         fromDiskCache: r?.fromDiskCache ?? null, fromServiceWorker: r?.fromServiceWorker ?? null,
         queueMs: span(Number(start) * 1000, Number(base) * 1000), dnsMs: span(t?.dnsStart, t?.dnsEnd),
@@ -217,18 +152,18 @@ export async function startNetworkCapture(session: TabSession, opts: NetworkCapt
       }
       return;
     }
-    if (method === NET_REQ && p.request && (full || p.type === 'Fetch' || p.type === 'XHR')) {
+    const isData = p.type === 'Fetch' || p.type === 'XHR', tgt = () => src.sessionId ? { tabId: session.tabId, sessionId: src.sessionId } : session.root;
+    if (method === NET_REQ && p.request && (full || isData)) {
       pending.delete(key);
       if (!accepting || (stream && !allowUrl?.(p.request.url)) || (misses(p.request.url)) || (stream && pending.size >= 256)) return;
-      const t = src.sessionId ? { tabId: session.tabId, sessionId: src.sessionId } : session.root;
-      pending.set(key, { method: p.request.method, url: redactUrl(p.request.url), t, id: p.requestId,
+      pending.set(key, { method: p.request.method, url: redactUrl(p.request.url), t: tgt(), id: p.requestId,
         ...(full && { type: p.type ?? 'Other', startedAt: (p.wallTime ?? 0) * 1000, durationMs: p.timestamp ?? 0 }) });
       return;
     }
     // A collection captures in rounds: adopt a request that left between two of them when its answer arrives.
-    if (stream && method === NET_RESP && !pending.has(key) && pending.size < 256 && (p.type === 'Fetch' || p.type === 'XHR') && p.response?.url &&
+    if (stream && method === NET_RESP && !pending.has(key) && pending.size < 256 && isData && p.response?.url &&
         allowUrl?.(p.response.url) && !misses(p.response.url)) {
-      pending.set(key, { method: '', url: redactUrl(p.response.url), t: src.sessionId ? { tabId: session.tabId, sessionId: src.sessionId } : session.root, id: p.requestId });
+      pending.set(key, { method: '', url: redactUrl(p.response.url), t: tgt(), id: p.requestId });
     }
     const call = pending.get(key);
     if (!call) return;
@@ -289,9 +224,11 @@ export async function startNetworkCapture(session: TabSession, opts: NetworkCapt
       } finally { open = false; offDebugger(onEvent); }
       if (diagnostic) return { calls: [], log: rows, dropped, unfinished: reqs.size };
       const tail = { ...(dropped && { dropped }), ...(pending.size && { unfinished: pending.size }) };
-      if (full) return { calls: [], log: finished.map(({ t: _t, id: _i, d: _d, r: _r, ...c }) => c), ...tail };
+      const strip = ({ t: _t, id: _i, d: _d, r: _r, ...c }: Pending) => c;
+      if (full) return { calls: [], log: finished.map(strip), ...tail };
       let left = budget;
-      const calls = finished.map(({ t: _t, id: _i, d: _d, r: _r, body, ...c }) => {
+      const calls = finished.map(item => {
+        const { body, ...c } = strip(item);
         if (!isStr(body)) return c;
         const { size, ...shaped } = shapeBodySized(body, left);
         left -= size;

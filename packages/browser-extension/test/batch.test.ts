@@ -268,12 +268,13 @@ it('revokes approvals at read_only and panic, including an approval still waitin
   await expect(pending).rejects.toThrow('BATCH_APPROVAL_REQUIRED');
 });
 
-it('requires no token in no_ask, rejects read_only and still forces new-site secret approval', async () => {
+it('requires no token in no_ask, rejects read_only and forces new-site secret approval in ask_sensitive', async () => {
   const { saved } = page('no_ask');
   expect(await approveBatch(request, {})).toEqual({});
   expect(handover).not.toHaveBeenCalled();
   expect(approvalSource('ask_sensitive', request.origin, true, 'batch')).toBe('batch');
-  expect(approvalSource('no_ask', request.origin, true, 'batch', true)).toBe('user');
+  expect(approvalSource('ask_sensitive', request.origin, true, 'batch', true)).toBe('user');
+  expect(approvalSource('no_ask', request.origin, true, 'batch', true)).toBe('batch');
   saved.permissionLevel = 'read_only';
   await expect(approveBatch(request, {})).rejects.toThrow('ACTION_NOT_ALLOWED');
 });
@@ -415,5 +416,5 @@ it.each([['cancelled', { approved: false, denied: true }], ['timeout', { approve
     vi.mocked(handover).mockClear().mockResolvedValueOnce({ status });
     await expect(executeLiveAction('permissions.schedule', { recipeId: 'report', summary: 'daily 10:15 · query=x' },
       { attachedTabs: new Set(), auth: async () => {} })).resolves.toEqual(reply);
-    expect(vi.mocked(handover).mock.calls[0]?.[0].message).toMatch(/ · daily 10:15 · query=x$/);
+    expect(vi.mocked(handover).mock.calls[0]?.[0].message).toMatch(/delicados\. Daily 10:15 · query=x$/);
   });

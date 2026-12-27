@@ -42,6 +42,7 @@ async function setUp(savedActive?: number) {
     move: vi.fn(async (id: number, { windowId }: { windowId: number }) => { Object.assign(tabById.get(id)!, { windowId, active: false }); }),
     update: vi.fn(async (id: number, patch: { active: boolean }) => { if (patch.active) activate(id); }),
     ungroup: vi.fn(async (ids: number[]) => { for (const id of ids) tabById.get(id)!.groupId = -1; }),
+    remove: vi.fn(async (ids: number | number[]) => { for (const id of Array.isArray(ids) ? ids : [ids]) tabById.delete(id); }),
   };
   const windows = { get: vi.fn(async (id: number) => ({ type: id === 12 ? 'popup' : 'normal' })), update: vi.fn() };
   const session = {
@@ -139,8 +140,9 @@ it('brings a popup opened by a live action into the space, behind the tab the us
 
   await releaseSpaces(30, true);
   expect(await isOwnedAgentTab(4)).toBe(false);
-  expect(tabById.has(4)).toBe(true);
-  expect(tabs.ungroup).toHaveBeenCalledExactlyOnceWith([1, 4]);
+  expect(tabById.has(4)).toBe(false);
+  expect(tabs.ungroup).not.toHaveBeenCalled();
+  expect(tabs.remove).toHaveBeenCalledExactlyOnceWith([1, 4]);
 });
 
 it('gives the user their tab back when a live action opens one in front', async () => {

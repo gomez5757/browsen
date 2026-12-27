@@ -56,6 +56,32 @@ describe('ViewerHub', () => {
     expect(second.peer.close).toHaveBeenCalled();
   });
 
+  // Found by the tester on 2026-12-25: nothing done from the viewer reached the log, and "localhost:3000" was opened with https.
+  it('logs what the person does from the viewer, with its failure, and opens this computer over http', async () => {
+    vi.useFakeTimers();
+    try {
+      const log = vi.fn();
+      const hub = new ViewerHub({ isPanicActive: () => false, activatePanic: vi.fn(), log });
+      const viewer = fakePeer('viewer'), { ext, commands } = fakeExt('chrome');
+      hub.registerExtension(ext);
+      await hub.attachClient(viewer.peer);
+      hub.handleClientMessage(viewer.peer, { type: 'viewer:tab', browser: 'chrome', op: 'new', url: 'localhost:3000/a' });
+      expect(commands.at(-1)).toEqual({ op: 'tab', tabOp: 'new', url: 'http://localhost:3000/a' });
+      vi.advanceTimersByTime(2000);
+      const press = { type: 'viewer:input', browser: 'chrome', tabId: 4, events: [{ kind: 'text', text: 'secreto' }] };
+      hub.handleClientMessage(viewer.peer, press);
+      hub.handleClientMessage(viewer.peer, press);
+      vi.advanceTimersByTime(2000);
+      hub.handleClientMessage(viewer.peer, { type: 'viewer:tab', browser: 'chrome', op: 'close', tabId: 4 });
+      hub.handleExtensionPayload(ext.peer, { kind: 'error', code: 'ACCESS_OFF' });
+      vi.advanceTimersByTime(2000);
+      expect(log.mock.calls.map(call => call.slice(0, 4))).toEqual([
+        ['new', 'chrome', 'http://localhost:3000/a', undefined], ['input', 'chrome', undefined, undefined], ['close', 'chrome', undefined, 'ACCESS_OFF'],
+      ]);
+      expect(JSON.stringify(log.mock.calls)).not.toContain('secreto');
+    } finally { vi.useRealTimers(); }
+  });
+
   it('overwrites pending frames in a single slot so slow viewers never queue frames', async () => {
     const hub = new ViewerHub({ isPanicActive: () => false, activatePanic: vi.fn() });
     const { ext } = fakeExt('brave');

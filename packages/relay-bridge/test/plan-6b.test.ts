@@ -51,23 +51,23 @@ it('separates cached responses, reused h2 connections, redirects and partial dow
 });
 
 it('retains independently measured loopback response and download delays', async () => {
-  const server = createServer((_req, res) => {
-    setTimeout(() => {
-      res.write('a');
-      setTimeout(() => res.end('b'), 60);
-    }, 40);
-  });
+  // Each delay starts once the client has taken its mark, so a slow machine can only lengthen it.
+  const server = createServer();
   server.listen(0, '127.0.0.1');
   try {
     await once(server, 'listening');
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('Missing loopback port');
     const url = `http://127.0.0.1:${address.port}/`;
+    const received = once(server, 'request');
     const req = get(url);
-    await once(req, 'finish');
+    const responded = once(req, 'response');
+    const [, res] = await received;
     const sent = performance.now();
-    const [response] = await once(req, 'response');
+    setTimeout(() => res.write('a'), 40);
+    const [response] = await responded;
     const first = performance.now();
+    setTimeout(() => res.end('b'), 60);
     response.resume();
     await once(response, 'end');
     const last = performance.now();

@@ -11,6 +11,9 @@
   "permissionPending": {
     "message": "Ausstehende Berechtigungen"
   },
+  "permissionQuotes": {
+    "message": "«»"
+  },
   "permissionSiteNoExpiry": {
     "message": "Unbefristet"
   },
@@ -40,6 +43,9 @@
   },
   "recipeDone": {
     "message": "Geplantes Rezept abgeschlossen"
+  },
+  "recordNow": {
+    "message": "Aufgabe aufzeichnen: hier klicken und einmal ausführen"
   },
   "recipeFailed": {
     "message": "Geplantes Rezept nicht abgeschlossen"
@@ -175,15 +181,6 @@
   "logTime": {
     "message": "Uhrzeit"
   },
-  "logSite": {
-    "message": "Website"
-  },
-  "logSummary": {
-    "message": "Was er getan hat"
-  },
-  "logOutcome": {
-    "message": "Ergebnis"
-  },
   "logPrevious": {
     "message": "Zurück"
   },
@@ -196,9 +193,6 @@
   "logEmpty": {
     "message": "An diesem Tag gab es keine Aktivität."
   },
-  "logSuccess": {
-    "message": "Erfolgreich"
-  },
   "logBefore": {
     "message": "Vorher"
   },
@@ -207,6 +201,9 @@
   },
   "logUnavailable": {
     "message": "Das Protokoll konnte nicht geöffnet werden. Prüfe im Browsen-Menü die Verbindung und aktualisiere."
+  },
+  "logRecipesUnavailable": {
+    "message": "Rezepte und Aufgaben konnten nicht geladen werden. Prüfe im Browsen-Menü die Verbindung und aktualisiere."
   },
   "languageTag": {
     "message": "de"
@@ -294,6 +291,9 @@
   },
   "spacesHeading": {
     "message": "Bereiche des Agenten"
+  },
+  "defaultSpace": {
+    "message": "Agent"
   },
   "closeSpace": {
     "message": "Schließen"
@@ -469,6 +469,9 @@
   "logNoMatch": {
     "message": "Keine Treffer für diese Suche."
   },
+  "logNoneOfKind": {
+    "message": "An diesem Tag gab es keine Aktionen dieser Art."
+  },
   "logByYou": {
     "message": "Von dir erlaubt"
   },
@@ -489,5 +492,102 @@
   },
   "copied": {
     "message": "Kopiert."
+  },
+  "profileCleared": {
+    "message": "Name gelöscht."
+  },
+  "logSiteBlocked": {
+    "message": "Website blockiert"
+  },
+  "logInterrupted": {
+    "message": "Auf halbem Weg unterbrochen; prüfe auf der Website, ob es geklappt hat"
+  },
+  "sharedTabsHeading": {
+    "message": "Geteilte Tabs"
+  },
+  "unshareTabShort": {
+    "message": "Nicht mehr teilen"
+  },
+  "unshareAllTabs": {
+    "message": "Alle nicht mehr teilen"
+  },
+  "logClearFilters": {
+    "message": "Filter zurücksetzen"
+  },
+  "permissionAllow24h": {
+    "message": "24 Std. erlauben (inkl. Zahlungen)"
+  },
+  "recordingActive": {
+    "message": "Recording recipe on $one$ · $two$",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      },
+      "two": {
+        "content": "$2"
+      }
+    }
+  },
+  "recordingStepOne": {
+    "message": "1 step"
+  },
+  "recordingStepsMany": {
+    "message": "$one$ steps",
+    "placeholders": {
+      "one": {
+        "content": "$1"
+      }
+    }
+  },
+  "recordingStop": {
+    "message": "Stop"
+  },
+  "logTabActivity": {
+    "message": "Aktivität"
+  },
+  "logTabRecipes": {
+    "message": "Rezepte & Aufgaben"
+  },
+  "logSchedulesHeading": {
+    "message": "Geplante Aufgaben"
+  },
+  "logRecipesHeading": {
+    "message": "Gespeicherte Rezepte"
+  },
+  "logRecipesAllEmpty": {
+    "message": "Noch keine Rezepte oder geplanten Aufgaben. Bitte deinen Assistenten, eine wiederkehrende Aufgabe aufzuzeichnen."
+  },
+  "logSchedulesEmpty": {
+    "message": "Keine geplanten Aufgaben."
+  },
+  "logRecipesEmpty": {
+    "message": "Keine gespeicherten Rezepte."
+  },
+  "logRecipeDelete": {
+    "message": "Löschen"
+  },
+  "logScheduleRemove": {
+    "message": "Entfernen"
+  },
+  "logRecipeConfirmDelete": {
+    "message": "Dieses Rezept und seine geplanten Aufgaben löschen?"
+  },
+  "logScheduleConfirmRemove": {
+    "message": "Diese geplante Aufgabe entfernen?"
+  },
+  "logScheduleNext": {
+    "message": "Nächste:"
+  },
+  "logScheduleNoNext": {
+    "message": "Keine nächste Ausführung"
+  },
+  "logScheduleLastOk": {
+    "message": "OK"
+  },
+  "logScheduleLastFail": {
+    "message": "Fehler"
+  },
+  "logRecipeInvalid": {
+    "message": "Ungültige Datei"
   }
 }

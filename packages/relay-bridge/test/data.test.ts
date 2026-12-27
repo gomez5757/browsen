@@ -6,6 +6,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { peekDocumentState, peekHydratedState } from '../src/data/state-peek.js';
 import type { StateBlock, StateSource } from '../src/data/state-peek.js';
 import { extractTableToCsv, VirtualListTracker } from '../src/data/virtual-table.js';
+import { CollectJobs } from '../src/data/collect-jobs.js';
+import { TableStore } from '../src/data/table-store.js';
+import type { CallExtension } from '../src/agent-tools.js';
 
 function fixture(name: string): string {
   return readFileSync(new URL(`../../../bench-fixtures/pages/${name}.html`, import.meta.url), 'utf8');
@@ -144,4 +147,28 @@ describe('virtual windows', () => {
 
 it.each(['＝1+1', '＋1', '－1', '＠x', '\u200B=1+1'])('neutralizes the formula %j', cell => {
   expect(extractTableToCsv([[cell, 'x']], { mode: 'spreadsheet_safe' })).toBe(`'${cell},x`);
+});
+
+describe('collect jobs lifecycle', () => {
+  it('releases the tab cleanly without COLLECT_BUSY when until.count is reached while tab.collect is still pending', async () => {
+    const tables = new TableStore();
+    const jobs = new CollectJobs(tables);
+    const pendingResolvers: (() => void)[] = [];
+    const call: CallExtension = async (action, _args, _timeout, stream) => {
+      if (action === 'permissions.get') return { ok: true, result: { level: 'no_ask' } };
+      if (action === 'tabs.list') return { ok: true, result: [{ id: 7, url: 'https://list.example/items' }] };
+      if (action === 'tab.collect') {
+        stream?.onChunk?.({ dom: [{ key: 'k1', text: 'Row 1' }, { key: 'k2', text: 'Row 2' }] });
+        await new Promise<void>(resolve => { pendingResolvers.push(resolve); });
+        return { ok: true, result: { endOfList: false } };
+      }
+      throw new Error(`UNEXPECTED:${action}`);
+    };
+    const connect = () => ({ call });
+    const first = await jobs.run({ tabId: 7, source: 'dom', until: { count: 2 }, fresh: true, wait: 5 }, connect);
+    expect(first).toMatchObject({ status: 'done', endReason: 'count', items: 2 });
+    const second = await jobs.run({ tabId: 7, source: 'dom', until: { count: 2 }, fresh: true, wait: 5 }, connect);
+    expect(second).toMatchObject({ status: 'done', endReason: 'count', items: 2 });
+    for (const resolve of pendingResolvers) resolve();
+  });
 });

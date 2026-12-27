@@ -128,6 +128,13 @@ export async function commitValue(this: FillElement, wanted: string) {
     ev('input');
   }
   ev('change');
+  // The browser says it again when the field is left. Found by the tester on 2026-12-25: a page that saves on each change saved twice.
+  const root = this.getRootNode(), said = this.value, hush = (e: Event) => {
+    if (e.target !== this || !e.isTrusted) return;
+    root.removeEventListener('change', hush, true);
+    if (this.value === said) e.stopImmediatePropagation();
+  };
+  root.addEventListener('change', hush, true);
   await 0;
   if (this.type === 'color' && CSS.supports('color', value)) return value;
   const now = this.isContentEditable ? this.innerText : this.value;
@@ -137,7 +144,8 @@ export async function commitValue(this: FillElement, wanted: string) {
 export function selectOption(this: HTMLSelectElement, wanted: string, dry?: boolean) {
   const fail = (error: string, options?: string[]) => ({ ok: false, error, ...(options && { options }) });
   if (!this.isConnected) return fail('REF_STALE');
-  const sends = dry && [this, this.form].some(e => /submit/i.test((e?.getAttribute?.('onchange') ?? '') + (e?.getAttribute?.('oninput') ?? '')));
+  // Found by the tester on 2026-12-25: some pages send it when the field is left, or through a function of their own.
+  const sends = dry && [this, this.form].some(e => ['onchange', 'oninput', 'onblur', 'onfocusout'].some(on => /submit|(?:send(?!Beacon|Event)|envia|pagar|pay(?!load)|buy|compra|(?<!b|re)order|pedido|delete|borra|elimina|publish|publica|transferir|checkout|donar)\w*\s*\(/i.test(e?.getAttribute?.(on) ?? '')));
   // Filling in a field that sends its form is sending it.
   if (sends && this.tagName !== 'SELECT') return { ok: true, selected: `Enviar «${this.getAttribute('aria-label') || this.labels?.[0]?.textContent?.trim() || this.name}»` };
   if (this.tagName !== 'SELECT') return fail('NOT_A_SELECT');
@@ -242,12 +250,23 @@ export function clickDestination(this: HTMLElement, click?: boolean) {
   })];
 }
 
-export function submission(this: HTMLInputElement, enter: boolean, space: boolean, typing = false) {
+export function submission(this: HTMLInputElement, enter: boolean, space: boolean, typing = false, key = '', combo = '', sends = false) {
   if ((enter || space) && /^I?FRAME$/.test(this.tagName)) return 'frame';
+  // Found by the tester on 2026-12-25: Enter in a chat, Ctrl+Enter in a mail and Delete on a list of mails did it unasked.
+  const writes = this.isContentEditable || /^(?:INPUT|TEXTAREA|SELECT)$/.test(this.tagName);
+  if (/^(?:Delete|Backspace|#)$/.test(key)) return !writes;
+  // In a tall box Enter is a new line. In the low one of a chat it sends. Found by the tester on 2026-12-25: so it does in a
+  // plain field without a form, and in the box that Messenger calls "Aa".
+  const box = this.isContentEditable ? this.closest<HTMLElement>('[contenteditable]') ?? this : this;
+  const said = ['aria-label', 'aria-placeholder', 'placeholder', 'data-placeholder'].map(name => box.getAttribute?.(name)?.trim() ?? '');
+  const chat = sends || said.some(text => /^aa$|mensaje|message|chat|coment|comment|respuesta|reply|nachricht|mensagem|messaggio|responder|r[eé]pon|antwort|kommentar|rispondi/i.test(text));
+  if (enter && (this.isContentEditable || this.tagName === 'TEXTAREA') && chat)
+    return /control|ctrl|meta|cmd/i.test(combo) || box.getBoundingClientRect().height < 120;
+  if (enter && chat && this.tagName === 'INPUT' && !said.some(text => /search|busca|filtr/i.test(text)) && !this.form && !this.disabled && /^(?:text|email|tel|url|number)$/.test(this.type)) return true;
   const input = this.closest<HTMLInputElement>('button,input') ?? this.closest('label')?.control as HTMLInputElement | null | undefined;
   const form = input?.form;
   // The page sends the form as soon as this field changes. Found by the tester on 2026-12-24: choosing "Pro 99 €" was an order.
-  if (input && [input, input.form].some(e => /submit/i.test((e?.getAttribute?.('onchange') ?? '') + (e?.getAttribute?.('oninput') ?? '')))) return true;
+  if (input && [input, input.form].some(e => ['onchange', 'oninput'].some(on => /submit|(?:send(?!Beacon|Event)|envia|pagar|pay(?!load)|buy|compra|(?<!b|re)order|pedido|delete|borra|elimina|publish|publica|transferir|checkout|donar)\w*\s*\(/i.test(e?.getAttribute?.(on) ?? '')))) return true;
   if (!input || !form || input.disabled) return false;
   const submit = /^(submit|image)$/.test(input.type);
   if (!submit && !(enter && input.tagName === 'INPUT' && /^(text|search|url|tel|email|password|date|month|week|time|datetime-local|number)$/.test(input.type))) return false;
@@ -264,33 +283,73 @@ export function submission(this: HTMLInputElement, enter: boolean, space: boolea
     !(e === input && (e.type === 'search' || (e.type === 'text' && /^(q|query|search|buscar)$/i.test(e.name || e.id)))));
 }
 
-/** What the person reads on what will be pressed: its accessible name may say something else. After a \0, the row it stands in. */
+/** What the person reads on what will be pressed: its accessible name may say something else. After a \0, the row it stands in; after another, whether the name says something else. */
 export function shownText(this: HTMLElement): string {
-  let button = this.closest?.<HTMLElement>('button,a,[role],summary,label,input,[onclick]');
+  // Only what is meant to be pressed. A list, a row or the main part of the page also have a role.
+  const holder = this.closest?.<HTMLElement>('button,a,summary,label,input,[onclick],[role=button],[role=link],[role=switch],[role=checkbox],[role=radio],[role=option],[role^=menuitem],[role=tab]');
+  const LINES = 'li,tr,article,[role=row],[role=listitem],[role=article],[role=treeitem]', TEXTS = LINES + ',td,th,dt,dd,p,h1,h2,h3,h4,h5,h6,[role=cell],[role=gridcell],[role=heading]';
+  let button = holder, alt = '', own = false;
   // Found by the tester on 2026-12-24: a page may listen without saying so, and "Pagar 99 €" in a plain box went through
   // unasked. A drawing or an empty layer says nothing itself: what holds it does.
   if (!button) {
+    alt = this.getAttribute?.('alt') ?? '';
     button = this.closest?.<HTMLElement>('svg') ?? this;
-    for (let i = 0; i < 3 && button.parentElement && button.parentElement !== document.body && !button.textContent?.trim(); i++) button = button.parentElement;
+    for (let i = 0; !alt && i < 3 && button.parentElement && button.parentElement !== document.body && !button.textContent?.trim(); i++) button = button.parentElement;
+    // The hand starts where the page made something to press.
+    const hand = (e: Element) => getComputedStyle(e).cursor === 'pointer';
+    let start = button;
+    if (hand(start)) {
+      for (let i = 0; i < 8 && start.parentElement && hand(start.parentElement); i++) start = start.parentElement;
+      own = !start.matches(LINES) && !start.querySelector(LINES);
+    }
   }
   if (!button || button.isContentEditable || button.matches('textarea,select,[role=textbox],[role=combobox]')) return '';
+  // What a label belongs to is what gets pressed. A choice inside a form does nothing until the form is sent.
+  const control = holder?.tagName === 'LABEL' ? (holder as HTMLLabelElement).control as HTMLInputElement | null : holder as HTMLInputElement | null;
+  const box = !!control && (control.type === 'checkbox' || control.getAttribute('role') === 'checkbox');
+  if (control !== holder && control && !box && !/^(?:submit|button|reset|image)$/.test(control.type)) return '';
+  if (box && control!.closest('form,[role=form]')) return '';
+  // Found by the tester on 2026-12-25: "Activar pago automático" acts as soon as it is ticked, and nothing asked.
+  const ticked = box ? (control!.labels?.[0]?.innerText || control!.getAttribute('aria-label') || control!.innerText || '') : '';
+  // Found by the tester on 2026-12-25: a row, a cell, a paragraph or a picture may act too, but mostly they only tell. A mail
+  // about "Confirma tu cuenta" is no button: only a few words that begin with the action count. The mark says so to the rules.
+  const passive = !own && (box ? !!control!.closest(LINES) : holder ? holder.matches(TEXTS) && !holder.matches('[role=button],[role=link],[role=switch],[role=option],[role^=menuitem],[role=tab]') : !!alt || !!button.closest(TEXTS));
   // A style may write the words too.
   const styled = [button, ...[...button.querySelectorAll('*')].slice(0, 30)].flatMap(e => ['::before', '::after'].map(part => /^"(.*)"$/.exec(getComputedStyle(e, part).content)?.[1] ?? '')).join(' ').replace(/\p{Co}/gu, '');
-  const text = ((button instanceof HTMLInputElement ? /^(?:submit|button|reset)$/.test(button.type) ? button.value : '' : button.innerText ?? button.textContent ?? '') + ' ' + styled).replace(/\s+/g, ' ').trim();
+  const text = ((box ? ticked : button instanceof HTMLInputElement ? /^(?:submit|button|reset)$/.test(button.type) ? button.value : '' : alt || (button.innerText ?? button.textContent ?? '')) + ' ' + styled).replace(/\s+/g, ' ').trim();
   // Found by the tester on 2026-12-24: forty invoices with the same "Descargar", and the question did not say which one.
   const row = button.closest<HTMLElement>('tr,li,article,[role=row],[role=listitem]'), twin = (e: Element) => (e.textContent ?? '').trim() === (button.textContent ?? '').trim();
   const which = row && text && [...document.querySelectorAll(button.tagName)].some(e => e !== button && !row.contains(e) && twin(e))
     ? (row.innerText ?? '').split(/[\n\t]+/).map(part => part.trim()).filter(part => part && part !== text).slice(0, 2).join(' · ').slice(0, 40) : '';
+  // A box over the page that does not say it is one.
+  const floating = (e: HTMLElement) => { for (let box = e.parentElement, i = 0; box && box !== document.body && i < 8; box = box.parentElement, i++) if (getComputedStyle(box).position === 'fixed' || /modal|dialog|popup/i.test(box.className)) return box; return null; };
   // "Yes" says nothing: the question above it does ("¿Eliminar tu cuenta?").
   const dialog = /^(?:s[ií]|yes|ok|vale|aceptar?|accept|continuar?|continue|de acuerdo|adelante|oui|ja|sim|weiter|continuer|accepter|akzeptieren|accetta)(?!\p{L}).{0,12}$/iu.test(text)
-    ? button.closest<HTMLElement>('dialog,[role=dialog],[role=alertdialog]') : null;
-  const asked = dialog ? (dialog.innerText ?? '').split(/\n+/).map(line => line.trim()).filter(line => line && line !== text).slice(0, 2).join(' ').slice(0, 100) : '';
-  return (text.length > 80 ? '' : asked ? `${text}: ${asked}` : text) + (which && '\0' + which);
+    ? button.closest<HTMLElement>('dialog,[role=dialog],[role=alertdialog],[aria-modal=true],[popover]') ?? floating(button) : null;
+  const asked = dialog ? `${dialog.getAttribute('aria-label') ?? ''}\n${dialog.innerText ?? ''}`.split(/\n+/).map(line => line.trim()).filter(line => line && line !== text).slice(0, 2).join(' ').slice(0, 100) : '';
+  const flat = (words: string) => words.replace(/\s+/g, ' ').trim().toLowerCase(), tail = (which || '') + '\0';
+  // Found by the tester on 2026-12-25: a button that read "Seguir con 500 euros" was named "Ver saldo" in the question.
+  const spoken = flat(button.getAttribute('aria-label') || (button.getAttribute('aria-labelledby') ?? '').split(/\s+/).map(id => id && document.getElementById(id)?.textContent || '').join(' '));
+  const differs = spoken && /\p{L}{2}/u.test(text) && !spoken.includes(flat(text)) ? '1' : '';
+  const said = passive ? text.length > 40 || text.split(' ').length > 5 ? '' : text && '\u2800' + text
+    // A long button is still a button. Other long text is not what gets pressed.
+    : asked ? `${text}: ${asked}` : text.length <= 80 || holder || own ? text.slice(0, 300) : '';
+  return said || which ? `${said}\0${tail}${differs}`.replace(/\0+$/, '') : '';
 }
 
 export function defaultButton(this: HTMLInputElement) {
-  return this.tagName === 'INPUT' && this.form
-    ? [...this.form.elements].find(e => /^(?:BUTTON|INPUT)$/.test(e.tagName) && /^(?:submit|image)$/.test((e as HTMLInputElement).type)) : undefined;
+  const field = this.tagName === 'INPUT';
+  if (field && this.form) return [...this.form.elements].find(e => /^(?:BUTTON|INPUT)$/.test(e.tagName) && /^(?:submit|image)$/.test((e as HTMLInputElement).type));
+  // Enter in a search box searches, whatever stands beside it.
+  if (!this.isContentEditable && this.tagName !== 'TEXTAREA' && !(field && /^(?:text|email|tel|url|number)$/.test(this.type)
+    && !/^(?:q|query|search|buscar)$|search|busca/i.test([this.name, this.id, this.placeholder, this.getAttribute('aria-label'), this.getAttribute('role')].join(' ')))) return;
+  // The button that sends what is written here, a few boxes up at most. For a one-line field, only while it is alone in its box.
+  for (let box = this.parentElement, i = 0; box && box !== document.body && i < 7; box = box.parentElement, i++) {
+    if (field && [...box.querySelectorAll<HTMLInputElement>('input,textarea,select,[contenteditable]')].some(e => e !== this && !/^(?:hidden|button|submit|image|file|checkbox|radio)$/.test(e.type))) return;
+    const found = [...box.querySelectorAll<HTMLElement>('button,[role=button],input[type=submit]')].find(e =>
+      /(?:^|[^\p{L}])(?:send|submit|envi(?:ar|a|e)|mandar|publi(?:car|ca|sh)|post|reply|responder|coment(?:ar|a)|comment|tweet|envoyer|senden|invia)(?!\p{L})|\u27a4/iu.test([e.getAttribute('aria-label'), e.title, e.getAttribute('data-testid'), e.innerText, (e as HTMLInputElement).value].join(' ')));
+    if (found) return found;
+  }
 }
 
 export function fileInputError(this: HTMLInputElement, count: number) {
@@ -313,13 +372,15 @@ export function deepFocus(checkFrame: boolean) {
 
 export function readValue(this: HTMLElement & { value?: string }) { return this.isContentEditable ? this.innerText : this.value; }
 export function deleteSelection(this: HTMLElement) { return this.ownerDocument.execCommand('delete'); }
-/** What an element says, or what a field holds. A password, a card or a code stays in its field. */
-export function readText(this: HTMLElement) {
+/** What an element says, or what a field holds or is about to. A password, a card or a code stays in its field. */
+export function readText(this: HTMLElement, typed?: string) {
   const field = this as unknown as HTMLInputElement;
+  const names = [field.type, field.name, field.id, field.autocomplete, field.placeholder, this.getAttribute('aria-label'), field.labels?.[0]?.textContent].join(' ');
+  const secret = /passw|contrase|\bpwd|clave|secret|token|\bpin\b|cvv|cvc|cc-|one-time|\botp|c[oó]digo de (?:seguridad|verificaci)|security code|tarjeta|card.?n|iban/i.test(names);
+  if (typed !== undefined) return secret ? '' : typed.replace(/\s+/g, ' ').trim();
   if (this.tagName === 'SELECT') return [...(this as unknown as HTMLSelectElement).selectedOptions].map(option => option.text).join(', ');
   if (!/^(?:INPUT|TEXTAREA)$/.test(this.tagName) || /^(?:checkbox|radio|file|hidden|submit|button|image|reset)$/.test(field.type)) return this.innerText || this.textContent || '';
-  const names = [field.type, field.name, field.id, field.autocomplete, field.placeholder, this.getAttribute('aria-label'), field.labels?.[0]?.textContent].join(' ');
-  return /passw|contrase|\bpwd|clave|secret|token|\bpin\b|cvv|cvc|cc-|one-time|\botp|c[oó]digo de (?:seguridad|verificaci)|security code|tarjeta|card.?n|iban/i.test(names) && field.value ? '[REDACTED]' : field.value;
+  return secret && field.value ? '[REDACTED]' : field.value;
 }
 export function readOwn(this: HTMLInputElement) { return /^(?:INPUT|TEXTAREA)$/.test(this.tagName) ? this.value : this.innerText || this.textContent || ''; }
 export function checkState(this: HTMLInputElement) { 

@@ -4,14 +4,14 @@ import { exportSavingsCard, formatSavings, SavingsEvidenceSchema } from './hud.j
 export async function main(args: string[]): Promise<void> {
   const [file, flag, card] = args;
   if (!file || (args.length !== 1 && (args.length !== 3 || flag !== '--svg' || !card))) {
-    throw new Error('Usage: browsen bench <token-evidence.json> [--svg <new-file.svg>]');
+    throw new Error('Uso: browsen bench <mediciones.json> [--svg <nuevo.svg>]');
   }
-  const evidence = SavingsEvidenceSchema.safeParse(JSON.parse(await readFile(file, 'utf8')));
-  if (!evidence.success) throw new Error('Expected completed, equivalentOutcome, baselineTokens, browsenTokens and basis (measured or estimated).');
+  const evidence = SavingsEvidenceSchema.safeParse(JSON.parse(await readFile(file, 'utf8').catch(() => { throw new Error(`No se puede leer el archivo ${file}.`); })));
+  if (!evidence.success) throw new Error('Al archivo le faltan datos o no valen: completed, equivalentOutcome, baselineTokens, browsenTokens y basis (measured o estimated).');
   console.log(formatSavings(evidence.data));
   if (card) {
     const svg = exportSavingsCard(evidence.data, { optIn: true });
-    if (!svg) throw new Error('Comparable completed task evidence is required to export a card.');
+    if (!svg) throw new Error('La tarjeta solo se guarda con una tarea acabada y con el mismo resultado en las dos mediciones.');
     await writeFile(card, svg, { flag: 'wx' });
   }
 }
