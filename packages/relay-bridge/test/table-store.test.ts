@@ -449,24 +449,24 @@ describe('TableStore', () => {
     expect(store.query(id, {}).rows).toHaveLength(50);
   });
 
-  it('evicts the oldest snapshot and expires snapshots and cursors via the injected clock', () => {
+  it('evicts the least recently used snapshot and expires snapshots and cursors via the injected clock', () => {
     let now = 0;
     const store = new TableStore({ now: () => now, ttlMs: 100, maxTables: 2 });
-    const first = put(store, ['id'], [['1']]);
+    const first = put(store, ['id'], [['1'], ['0']]);
     now = 1;
     const second = put(store, ['id'], [['2'], ['3']]);
     store.describe(first);
     now = 2;
     const third = put(store, ['id'], [['4']]);
-    expect(() => store.describe(first)).toThrow('SNAPSHOT_UNKNOWN');
-    const { cursor } = store.query(second, {}, 1);
-    now = 101;
-    expect(() => store.query(second, {})).toThrow('SNAPSHOT_UNKNOWN');
+    expect(() => store.describe(second)).toThrow('SNAPSHOT_UNKNOWN');
+    const { cursor } = store.query(first, {}, 1);
+    now = 100;
+    expect(() => store.query(first, {})).toThrow('SNAPSHOT_UNKNOWN');
     expect(store.describe(third).rowCount).toBe(1);
     now = 102;
     expect(() => store.page(cursor!)).toThrow('CURSOR_UNKNOWN');
     expect(() => store.toCsv(third)).toThrow('SNAPSHOT_UNKNOWN');
-    expect(() => store.reconcile(third, second, [], [])).toThrow('SNAPSHOT_UNKNOWN');
+    expect(() => store.reconcile(third, first, [], [])).toThrow('SNAPSHOT_UNKNOWN');
   });
 
   it('adds up a column of amounts written without their currency, and no other numbers', () => {
@@ -725,4 +725,15 @@ it('parses accounting negatives with currency outside or before brackets', () =>
     matched: 3,
     unparsed: 1,
   });
+});
+
+it('propagates WAIT_TIMEOUT when a fresh collection fails on reload timeout', async () => {
+  const jobs = new CollectJobs(new TableStore());
+  const call = vi.fn<CallExtension>(async action => {
+    if (action === 'permissions.get') return { ok: true, result: { level: 'no_ask' } };
+    if (action === 'tabs.open') return { ok: true, result: { id: 77, url: metadata.origin } };
+    return { ok: false, error: 'WAIT_TIMEOUT' };
+  });
+  const reply = await jobs.run({ url: metadata.origin, fresh: true, wait: 5 }, () => ({ call }));
+  expect(reply).toMatchObject({ status: 'failed', error: 'WAIT_TIMEOUT' });
 });

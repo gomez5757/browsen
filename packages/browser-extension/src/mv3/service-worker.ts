@@ -1,5 +1,6 @@
-import { BLANK, E_CLOSED, E_SITE, gateFrames, errMsg, E_AUTH, isHandedOver, race, sleep } from './cdp-session.js';
-import { onModeChange } from './permissions.js';
+import { def, abortAllSessions, all, BLANK, checkContext, E_AUTH, E_CLOSED, E_INV, E_SITE, entries, errMsg, fail, fromEntries, gateFrames, getTab, hasOwn, isBool, isFin, isHandedOver, isInt, isNum, isRecord, isStr, keys, min, mp, nonEmpty, now, quiet, race, res, S_ACT, S_WR, setOwnedTabChecker, sleep, st, stopTimer, tabUrl, timer, toggleListeners, urlOrigin as originOf, uuid, watchRequests, type LiveExecContext } from './cdp-session.js';
+import { ensureSwRules } from './sw-rules.js';
+import { batchApprovalEpoch, clearBatchApprovals, ensurePermissionRules, listSitePermissions, onModeChange, readLevel, removeSitePermission, updatePermission } from './permissions.js';
 import type { PanicAck } from './protocol.js';
 import { checkDocument, clearSharedTabs, committed, enforceOwnership, isSharedTab, ownership, owns, revoke, revokeAll, sharedOrigin, sharedTabsSnapshot, shareTab, showPrevious, unshareTab } from './ownership.js';
 import { isWeb, blockedSiteOrigin, isId as validId, MIN_PROTOCOL_VERSION, parseHandshakeResponse, parseHostSitePolicy, parseSitePolicy, PROTOCOL_VERSION } from './protocol.js';
@@ -7,11 +8,9 @@ import type { SitePolicy } from '@browsen/core-protocol';
 import { cancelPendingReload, executeLiveAction } from './live-exec.js';
 import { evalSteps } from './free-js.js';
 import { actionGuards } from './run-steps.js';
-import { batchApprovalEpoch, clearBatchApprovals, ensurePermissionRules, listSitePermissions, readLevel, removeSitePermission, updatePermission } from './permissions.js';
-import { all, E_INV, isBool, isFin, isInt, isNum, isRecord, isStr, keys, min, mp, nonEmpty, nop as ignore, now, quiet, res, S_ACT, S_WR, setOwnedTabChecker, st, stopTimer, tabUrl, timer, toggleListeners, urlOrigin as originOf, uuid, watchRequests, abortAllSessions, checkContext, entries, fail, fromEntries, getTab, hasOwn, type LiveExecContext } from './cdp-session.js';
 import { guardNewFrame } from './foreign-frames.js';
 import { reopened, watchOpenedTabs } from './opened-tabs.js';
-import { closeSpace, colorSpaces, forgetTab, IDLE_ALARM, isOwnedAgentTab, listOwnedTabIds, listPopupSpaces, releaseSpaces, spaceName, touchSpaces, retryTabEdit } from './spaces.js';
+import { closeSpace, colorSpaces, forgetTab, IDLE_ALARM, isOwnedAgentTab, listOwnedTabIds, listPopupSpaces, releaseSpaces, spaceName, touchSpaces } from './spaces.js';
 import { answerApproval, clearStaleHandovers, pendingApprovals, popupRefresh as refresh, showBadge } from './user-io.js';
 import { activeRecording, discardRecording, discardRecordings, finishRecording, recordingActive, recordingNavigation } from './recipe-recording.js';
 import { configureViewer, emitViewerActivity, handleHostViewer, loadViewerAccess, recheckViewer, setViewerAccess, stopViewer, viewerOnDetach } from './viewer.js';
@@ -21,6 +20,11 @@ const { local, session: journal } = chrome.storage;
 const popupUrl = runtime.getURL('popup/popup.html'), logUrl = runtime.getURL('log/log.html');
 const logRequests = mp<string, (r: unknown) => void>();
 const blockedSiteKey = 'blockedSite:', reconnectAlarm = 'browsen-reconnect', E_PANIC = 'PANIC_ACTIVE', K_INST = 'installId', K_PANIC = 'panicId', K_RESUMED = 'resumedPanicId', K_PROF = 'profileName', K_POL = 'sitePolicy', K_SHARED = 'sharedTabs';
+const bsKey = (id: number) => blockedSiteKey + id;
+const siteBlocked = (url: string) => blockedSiteOrigin(sitePolicy, url);
+const releaseAll = () => go(releaseSpaces(undefined, true));
+const dropShare = () => { saveShared(); refresh(); };
+const saveShared = () => go(persistShared()), runs = () => running.values();
 const persistShared = () => {
   const snap = sharedTabsSnapshot();
   return keys(snap).length ? journal.set({ [K_SHARED]: snap }) : journal.remove?.(K_SHARED);
@@ -39,12 +43,12 @@ let modeEpoch = 0, closing = 0;
 let revoking: Set<number> | undefined, panicAck: PanicAck | undefined;
 const restored = local.get(['modeEpoch', 'panicAck']).then(({ modeEpoch: n, panicAck: ack }) => {
   if (isInt(n) && n >= 0) modeEpoch = n;
-  else if (n !== undefined) failRead();
+  else if (def(n)) failRead();
   if (isRecord(ack) && ack.latched === true && isNum(ack.epoch) && isNum(ack.revokedAt))
     panicAck = { epoch: ack.epoch, latched: true, revokedAt: ack.revokedAt };
 }, failRead);
-const blocked = (m: Record<string, unknown>) => closing || (m.modeEpoch !== undefined && m.modeEpoch !== modeEpoch)
-  || [...running.values()].some(r => r.epoch !== modeEpoch);
+const blocked = (m: Record<string, unknown>) => closing || (def(m.modeEpoch) && m.modeEpoch !== modeEpoch)
+  || [...runs()].some(r => r.epoch !== modeEpoch);
 
 async function recover(): Promise<void> {
   try {
@@ -54,10 +58,10 @@ async function recover(): Promise<void> {
       restored,
       quiet(loadViewerAccess()),
       quiet(ensurePermissionRules()),
+      quiet(ensureSwRules()),
       quiet(clearStaleHandovers()),
     ]);
-    if (!panicId && isStr(saved[K_PANIC])) panicId = saved[K_PANIC];
-    if (!panicId && isStr(saved[K_RESUMED])) resumedId = saved[K_RESUMED];
+    if (!panicId) { if (isStr(saved[K_PANIC])) panicId = saved[K_PANIC]; else if (isStr(saved[K_RESUMED])) resumedId = saved[K_RESUMED]; }
     install = saved[K_INST] || uuid();
     if (install !== saved[K_INST]) await quiet(local.set({ [K_INST]: install }));
     if (nonEmpty(saved[K_PROF])) profile = saved[K_PROF];
@@ -73,14 +77,14 @@ async function recover(): Promise<void> {
         if (tab && originOf(tabUrl(tab)) === origin) shareTab(id, origin);
         else pruned = true;
       }
-      if (pruned) go(persistShared());
+      if (pruned) saveShared();
     }
   } finally {
     configureViewer({
       post: payload => post('viewer', { payload }),
-      isBlocked: url => !!blockedSiteOrigin(sitePolicy, url),
+      isBlocked: url => !!siteBlocked(url),
       isTabBusy: tabId => {
-        for (const r of running.values()) if (r.t.has(tabId)) return true;
+        for (const r of runs()) if (r.t.has(tabId)) return true;
         return false;
       },
       cancelTab,
@@ -120,7 +124,7 @@ let workingTimer: ReturnType<typeof setTimeout> | undefined;
 function working(tabId?: number): void {
   stopTimer(workingTimer); workingTimer = undefined;
   go(showBadge({ working: true }));
-  if (tabId !== undefined && !workingTabs.has(tabId)) { workingTabs.add(tabId); go(colorSpaces([tabId], true)); }
+  if (def(tabId) && !workingTabs.has(tabId)) { workingTabs.add(tabId); go(colorSpaces([tabId], true)); }
 }
 
 function idle(): void {
@@ -167,7 +171,7 @@ function connect(): void {
     connected = false; port = undefined;
     revokeAll(); stopRunning(); go(stopViewer());
     // Nobody owns these tabs any more: loosen them now instead of leaving groups the popup cannot list.
-    go(releaseSpaces(undefined, true));
+    releaseAll();
     const cleanup = stopAll(); go(cleanup); schedule(() => cleanup);
     reconnect();
   }
@@ -201,7 +205,7 @@ function connect(): void {
 }
 
 function cancelTab(tabId: number, reason?: string): void {
-  for (const r of running.values()) if (r.t.has(tabId)) r.c.abort(reason);
+  for (const r of runs()) if (r.t.has(tabId)) r.c.abort(reason);
   void abortAllSessions(tabId);
 }
 
@@ -209,15 +213,15 @@ const hasSiteRules = () => !sitePolicy || !!(sitePolicy.allow.length || sitePoli
 // Only what the user blocked by name: an allowed page keeps its payment or captcha frame.
 gateFrames(url => blockedSiteOrigin({ allow: [], block: sitePolicy?.block ?? [] }, url));
 function okSite(url: string): void {
-  const origin = blockedSiteOrigin(sitePolicy, url);
+  const origin = siteBlocked(url);
   if (origin) fail(E_SITE + origin);
 }
 
 async function guardSiteNavigation(tabId: number, url: string, committed: boolean): Promise<void> {
   if (url === BLANK) return;
-  const origin = blockedSiteOrigin(sitePolicy, url);
+  const origin = siteBlocked(url);
   if ((!origin && (!committed || !blockedSites.has(tabId))) || !(await isOwnedAgentTab(tabId))) return;
-  const key = blockedSiteKey + tabId;
+  const key = bsKey(tabId);
   if (origin) {
     const err = E_SITE + origin;
     blockedSites.set(tabId, err); cancelTab(tabId, err);
@@ -247,7 +251,7 @@ onModeChange(async permissionLevel => {
   await restored;
   ++closing;
   await local.set({ permissionLevel, modeEpoch: invalidate() });
-  go(releaseSpaces(undefined, true));
+  releaseAll();
   --closing;
 });
 
@@ -256,13 +260,13 @@ async function panic(): Promise<void> {
   clearBatchApprovals();
   if (!port) await restored;
   panicAck = { epoch: invalidate(true), latched: true, revokedAt: now() };
-  go(persistShared());
-  go(releaseSpaces(undefined, true));
+  saveShared();
+  releaseAll();
   post('panic', { panicAck });
   await all([savePanic(() => local.set({ panicId: id })), local.set({ modeEpoch, panicAck })]);
 }
 
-const stopRunning = () => { cancelPendingReload(); for (const { c } of running.values()) c.abort(); return abortAllSessions(); };
+const stopRunning = () => { cancelPendingReload(); for (const { c } of runs()) c.abort(); return abortAllSessions(); };
 const currentHost = (m: Record<string, unknown>) => m.connectionId === connectionId && m.panicId === panicId;
 
 async function exec(msg: Record<string, unknown>, execPort: chrome.runtime.Port): Promise<void> {
@@ -282,19 +286,21 @@ async function exec(msg: Record<string, unknown>, execPort: chrome.runtime.Port)
   if (blocked(msg)) return execError(stale() ?? 'MODE_REVOKED');
   const deadline = isNum(deadlineAt) && isFin(deadlineAt) ? deadlineAt : undefined;
   const c = new AbortController(), request = { c, t: st<number>(), epoch: modeEpoch };
-  if (msg.ownerId !== undefined && !validId(msg.ownerId)) return execError(E_INV);
+  if (def(msg.ownerId) && !validId(msg.ownerId)) return execError(E_INV);
   const args = isRecord(msg.args) ? msg.args : {};
   // v2 tab commands omit the space. Resolve it only inside this connection.
   const doc = isRecord(args.target) && isRecord(args.target.document) ? args.target.document : args;
   const implicit = isNum(doc.tabId) ? ownership(doc.tabId)?.space : undefined;
-  const listAll = msg.ownerId === undefined && (action === 'tabs.list' || action === 'spaces.list');
-  const ownerId = listAll ? undefined : msg.ownerId === undefined ? ':' + connectionId + ':' + spaceName(args.space ?? implicit) : '/' + msg.ownerId;
+  const listAll = !def(msg.ownerId) && (action === 'tabs.list' || action === 'spaces.list');
+  const ownerId = listAll ? undefined : !def(msg.ownerId) ? ':' + connectionId + ':' + spaceName(args.space ?? implicit) : '/' + msg.ownerId;
+  const sendChunk = (type: string, data: object) => !c.signal.aborted && livePort() && post(type, { requestId, ...data });
+  const viewerEv = (tabId: number, state: 'start' | 'end') => emitViewerActivity(tabId, action, state);
   const ctx: LiveExecContext = {
-    ...(ownerId !== undefined && { ownerId }),
-    signal: c.signal, ...(deadline !== undefined && { deadline }),
-    onTab: (tabId, on = true) => { if (!on) { request.t.delete(tabId); emitViewerActivity(tabId, action, 'end'); return; } request.t.add(tabId); working(tabId); emitViewerActivity(tabId, action, 'start'); },
-    sendPdf: (step, pdf) => !c.signal.aborted && livePort() && post('pdf', { requestId, step, ...pdf }),
-    ...(action === 'tab.collect' && { sendCollect: chunk => !c.signal.aborted && livePort() && post('collect', { requestId, ...chunk }) }),
+    ...(def(ownerId) && { ownerId }),
+    signal: c.signal, ...(def(deadline) && { deadline }),
+    onTab: (tabId, on = true) => { if (!on) { request.t.delete(tabId); viewerEv(tabId, 'end'); return; } request.t.add(tabId); working(tabId); viewerEv(tabId, 'start'); },
+    sendPdf: (step, pdf) => sendChunk('pdf', { step, ...pdf }),
+    ...(action === 'tab.collect' && { sendCollect: chunk => sendChunk('collect', chunk) }),
     okSite,
     get noNew() { return hasSiteRules(); },
     async auth(tabId, access, target) {
@@ -307,8 +313,7 @@ async function exec(msg: Record<string, unknown>, execPort: chrome.runtime.Port)
           const curOrigin = originOf(tabUrl(await getTab(tabId)));
           if (curOrigin && curOrigin !== expected) {
             unshareTab(tabId);
-            go(persistShared());
-            refresh();
+            dropShare();
             fail(E_AUTH);
           }
         }
@@ -329,7 +334,7 @@ async function exec(msg: Record<string, unknown>, execPort: chrome.runtime.Port)
     async onlyMine(list) {
       const ownedIds = st(await listOwnedTabIds(ownerId));
       checkContext(ctx);
-      return list.filter(t => t.id !== undefined && (isSharedTab(t.id) || (ownedIds.has(t.id) && (ownerId === undefined || owns(t.id, ownerId)))));
+      return list.filter(t => def(t.id) && (isSharedTab(t.id) || (ownedIds.has(t.id) && (!def(ownerId) || owns(t.id, ownerId)))));
     },
   };
   if (running.has(requestId)) return execError(E_INV);
@@ -350,21 +355,28 @@ async function exec(msg: Record<string, unknown>, execPort: chrome.runtime.Port)
     execError(c.signal.aborted && panicId ? E_PANIC : ((request.epoch !== modeEpoch && stale()) || (isStr(aborted) ? aborted : reason)));
   } finally {
     if (running.get(requestId) === request) running.delete(requestId);
-    for (const tabId of request.t) emitViewerActivity(tabId, action, 'end');
+    for (const tabId of request.t) viewerEv(tabId, 'end');
     go(touchSpaces(request.t));
     idle();
     refresh();
   }
 }
 
+let resumingPanicId = '';
 async function resume(): Promise<boolean> {
   if (panicId) {
     const id = panicId;
-    await savePanic(() => local.remove(K_PANIC));
-    if (panicId !== id) return false;
-    panicId = '';
-    // With the local process away, the next connection tells it which stop the user ended.
-    if (!post('resume')) { resumedId = id; await quiet(local.set({ [K_RESUMED]: id })); }
+    if (resumingPanicId === id) return false;
+    resumingPanicId = id;
+    try {
+      await savePanic(() => local.remove(K_PANIC));
+      if (panicId !== id) return false;
+      panicId = '';
+      // With the local process away, the next connection tells it which stop the user ended.
+      if (!post('resume')) { resumedId = id; await quiet(local.set({ [K_RESUMED]: id })); }
+    } finally {
+      if (resumingPanicId === id) resumingPanicId = '';
+    }
   }
   refresh();
   return true;
@@ -384,7 +396,7 @@ function getUiHandlers() {
     'close-space': async m => {
       if (!isStr(m.space) || !m.space.trim()) return false;
       const gid = isStr(m.key) && /^\d+$/.test(m.key) ? Number(m.key) : undefined;
-      await closeSpace(spaceName(m.space), gid !== undefined ? { groupId: gid } : undefined);
+      await closeSpace(spaceName(m.space), def(gid) ? { groupId: gid } : undefined);
       return refresh(), true;
     },
     profile: async m => {
@@ -413,13 +425,14 @@ function getUiHandlers() {
           return t ? { tabId, title: t.title ?? '', url: tabUrl(t) } : undefined;
         })).then(a => a.filter((t): t is { tabId: number; title: string; url: string } => !!t)),
       ]);
-      const cur = active?.[0];
+      const cur = active?.[0], cid = cur?.id;
       const curUrl = tabUrl(cur);
-      const currentTab = cur?.id !== undefined
-        ? { id: cur.id, own: owns(cur.id), shared: isSharedTab(cur.id), shareable: isWeb(curUrl), origin: originOf(curUrl) }
+      const currentTab = def(cid)
+        ? { id: cid, own: owns(cid), shared: isSharedTab(cid), shareable: isWeb(curUrl), origin: originOf(curUrl) }
         : undefined;
+      const panicked = !!panicId;
       return {
-        connected, panicked: !!panicId, panicLatched: !!panicId, panicAck: panicId ? panicAck : undefined, modeEpoch, runningCount: running.size,
+        connected, panicked, panicLatched: panicked, panicAck: panicked ? panicAck : undefined, modeEpoch, runningCount: running.size,
         ...(currentTab && { currentTab }),
         sharedTabs,
         recording: activeRecording(),
@@ -431,7 +444,7 @@ function getUiHandlers() {
 }
 
 function dropTab(tabId: number): void {
-  if (unshareTab(tabId)) go(persistShared());
+  if (unshareTab(tabId)) saveShared();
   revoke(tabId); release(tabId);
 }
 
@@ -440,7 +453,7 @@ function tabClosed(tabId: number): void {
   cancelTab(tabId, E_CLOSED);
   dropTab(tabId);
   schedule(async () => {
-    if (blockedSites.delete(tabId)) await quiet(journal.remove(blockedSiteKey + tabId));
+    if (blockedSites.delete(tabId)) await quiet(journal.remove(bsKey(tabId)));
     await quiet(forgetTab(tabId));
   });
 }
@@ -488,7 +501,7 @@ toggleListeners([
   [tabs.onUpdated, (id: number, ch: { discarded?: boolean; groupId?: number }) => {
     const r = ownership(id);
     if (ch.discarded) dropTab(id);
-    else if (r && ch.groupId !== undefined && (ch.groupId < 0 || (r.groupId !== undefined && ch.groupId !== r.groupId))) {
+    else if (r && def(ch.groupId) && (ch.groupId < 0 || (def(r.groupId) && ch.groupId !== r.groupId))) {
       // A tab that closes itself leaves its group first. The right to it ends now; the reason waits a moment, so the agent hears that it closed.
       leftGroup = true; revoke(id); leftGroup = false;
     }
@@ -504,21 +517,18 @@ toggleListeners([
   [runtime.onStartup, dropSpaces],
   [runtime.onInstalled, dropSpaces],
   [webNav.onBeforeNavigate, ({ tabId, frameId, url }: { tabId: number; frameId: number; url: string }) => {
-    if (frameId === 0 && blockedSiteOrigin(sitePolicy, url)) schedule(() => guardSiteNavigation(tabId, url, false));
+    if (frameId === 0 && siteBlocked(url)) schedule(() => guardSiteNavigation(tabId, url, false));
   }],
   [webNav.onCommitted, ({ tabId, frameId, url, documentLifecycle, documentId, transitionType, transitionQualifiers }: chrome.webNavigation.WebNavigationTransitionCallbackDetails) => {
     if (documentLifecycle !== S_ACT) return;
     if (url !== BLANK || ownership(tabId)?.frames.has(frameId) || isSharedTab(tabId)) committed(tabId, frameId, documentId);
     if (frameId === 0) {
       const expected = sharedOrigin(tabId);
-      if (expected && originOf(url) !== expected && unshareTab(tabId)) {
-        go(persistShared());
-        refresh();
-      }
+      if (expected && originOf(url) !== expected && unshareTab(tabId)) dropShare();
       recordingNavigation(tabId, url, transitionType + transitionQualifiers);
       if (hasSiteRules() || blockedSites.has(tabId)) schedule(() => guardSiteNavigation(tabId, url, true));
     }
-    if (/^https?:/.test(url)) go(isOwnedAgentTab(tabId).then(owned => owned && guardNewFrame(tabId, frameId)));
+    if (isWeb(url)) go(isOwnedAgentTab(tabId).then(owned => owned && guardNewFrame(tabId, frameId)));
   }],
   [webNav.onHistoryStateUpdated, sameDoc],
   [webNav.onReferenceFragmentUpdated, sameDoc],

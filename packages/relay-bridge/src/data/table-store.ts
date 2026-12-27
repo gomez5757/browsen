@@ -95,6 +95,7 @@ interface Snapshot {
   description: TableDescription;
   rows: Row[];
   expiresAt: number;
+  lastUsed: number;
   totalsCache?: Map<string, ReturnType<typeof moneyTotals>>;
   commaCache?: Map<string, Comma>;
   collection?: {
@@ -383,10 +384,19 @@ export class TableStore {
       ...(totalRows === undefined ? {} : { totalRows }),
     };
     const description = { ...summary, tabId, origin, frameUrl, caption };
-    this.snapshots.set(snapshotId, { description, rows: records, expiresAt: now + this.ttlMs });
-    const tables = [...this.snapshots].filter(([, snapshot]) => !snapshot.collection);
-    if (tables.length > this.maxTables) this.removeSnapshot(tables[0]![0]);
+    this.evictIfFull();
+    this.snapshots.set(snapshotId, { description, rows: records, expiresAt: now + this.ttlMs, lastUsed: now });
     return { ...summary, columns: [...columns] };
+  }
+
+  private evictIfFull(keepId?: string): void {
+    let count = 0, victim: string | undefined, victimUsed = Infinity;
+    for (const [id, snapshot] of this.snapshots) {
+      if (snapshot.collection || id === keepId) continue;
+      count++;
+      if (snapshot.lastUsed < victimUsed) { victim = id; victimUsed = snapshot.lastUsed; }
+    }
+    if (count >= this.maxTables && victim !== undefined) this.removeSnapshot(victim);
   }
 
   requireCollectionCapacity(reserved = 0): void {
@@ -397,9 +407,10 @@ export class TableStore {
   createCollection(tabId: number, origin: string): string {
     this.requireCollectionCapacity();
     const snapshotId = 'c_' + randomBytes(10).toString('hex');
+    const ts = this.now();
     this.snapshots.set(snapshotId, {
       description: { snapshotId, columns: ['_row'], rowCount: 0, tabId, origin, frameUrl: origin },
-      rows: [], expiresAt: this.now() + collectionTtl,
+      rows: [], expiresAt: ts + collectionTtl, lastUsed: ts,
       collection: {
         keys: new Set(), raw: [], rawByKey: new Map(), weakValues: new Map(),
         columnCache: new Map(), columnSet: new Set(['_row']), bytes: 0,
@@ -474,12 +485,12 @@ export class TableStore {
 
   putRecipeReport(snapshotId: string, origin: string, rows: Row[]) {
     const columns = ['_row', 'item', 'status', 'error', 'attempts'];
-    this.purgeExpired(this.now());
-    const tables = [...this.snapshots].filter(([, snapshot]) => !snapshot.collection);
-    if (!this.snapshots.has(snapshotId) && tables.length >= this.maxTables) this.removeSnapshot(tables[0]![0]);
+    const ts = this.now();
+    this.purgeExpired(ts);
+    this.evictIfFull(snapshotId);
     this.snapshots.set(snapshotId, {
       description: { snapshotId, columns, rowCount: rows.length, origin, frameUrl: origin, tabId: 0 },
-      rows, expiresAt: this.now() + this.ttlMs,
+      rows, expiresAt: ts + this.ttlMs, lastUsed: ts,
     });
     return columns;
   }
@@ -838,7 +849,10 @@ export class TableStore {
     this.purgeExpired(now);
     const snapshot = this.snapshots.get(snapshotId);
     if (!snapshot) throw new Error('SNAPSHOT_UNKNOWN');
+    snapshot.lastUsed = now;
     if (snapshot.collection) snapshot.expiresAt = now + collectionTtl;
+    this.snapshots.delete(snapshotId);
+    this.snapshots.set(snapshotId, snapshot);
     return snapshot;
   }
 

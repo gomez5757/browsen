@@ -552,7 +552,7 @@ function setUpDebugger(evaluate = (_expression: string): unknown => undefined) {
 }
 
 describe('live action dispatch', () => {
-  it.each(['ask_sensitive', 'no_ask'])('asks before a legacy selector click that changes access, except in no_ask (%s)', async level => {
+  it.each(['ask_sensitive', 'no_ask'])('asks before a legacy selector click that changes access, including in no_ask (%s)', async level => {
     const click = vi.fn();
     const button = {
       tagName: 'BUTTON', textContent: 'Grant access', click, scrollIntoView: vi.fn(),
@@ -573,10 +573,9 @@ describe('live action dispatch', () => {
     const { executeLiveAction } = await import('../src/mv3/live-exec.js');
     const run = executeLiveAction('tab.act', { tabId: 7, kind: 'click', selector: '#settings' },
       { ...createContext(), auth: async () => {} });
-    if (level === 'no_ask') await run;
-    else await expect(run).rejects.toThrow('NOTIFICATIONS_BLOCKED');
-    expect(getPermissionLevel).toHaveBeenCalledTimes(level === 'no_ask' ? 0 : 1);
-    expect(click).toHaveBeenCalledTimes(level === 'no_ask' ? 1 : 0);
+    await expect(run).rejects.toThrow('NOTIFICATIONS_BLOCKED');
+    expect(getPermissionLevel).toHaveBeenCalledTimes(1);
+    expect(click).toHaveBeenCalledTimes(0);
   });
 
   it('filters listings and authorizes tab access before attaching or updating', async () => {

@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFile, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -6,14 +6,29 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { rolldown } from 'rolldown';
 import { buildPageScripts } from './page-scripts.mjs';
-import { buildPermissionRulesJson } from './permission-rules.mjs';
+import { buildPermissionRulesJson, buildSwRulesJson } from './permission-rules.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const output = resolve(root, 'dist/chrome');
 const require = createRequire(import.meta.url);
-execFileSync(process.execPath, [require.resolve('typescript/bin/tsc'), '-p', 'tsconfig.build.json'], {
-  cwd: root, stdio: 'inherit',
+
+// tsconfig.build.json has noEmit: true, so run typecheck concurrently with bundling.
+const typecheckTask = new Promise((done, reject) => {
+  const child = spawn(process.execPath, [require.resolve('typescript/bin/tsc'), '-p', 'tsconfig.build.json'], {
+    cwd: root, stdio: 'inherit',
+  });
+  child.on('error', reject);
+  child.on('close', code => code === 0 ? done() : reject(new Error(`tsc exited with code ${code}`)));
 });
+typecheckTask.catch(() => {});
+
+const sideBundles = Promise.all([
+  buildPageScripts(root),
+  buildPageScripts(root, './src/page/frames.ts'),
+  buildPermissionRulesJson(root),
+  buildSwRulesJson(root),
+]);
+sideBundles.catch(() => {});
 
 const bundle = await rolldown({
   cwd: root,
@@ -35,43 +50,44 @@ try {
   }
   await rm(output, { recursive: true, force: true });
   await bundle.write({ dir: output, format: 'esm', comments: false, minify: { compress: true, mangle: { toplevel: true } } });
-  await mkdir(resolve(output, 'popup'), { recursive: true });
-  await copyFile(resolve(root, 'src/mv3/handover-card.css'), resolve(output, 'mv3/handover-card.css'));
   const firefoxOnlyKeys = new Set([
     'firefoxDescription', 'firefoxIntro', 'firefoxShare', 'firefoxPermissionDenied',
     'firefoxDelivered', 'firefoxDeliveryFailed', 'firefoxTabUnavailable',
   ]);
-  for (const locale of await readdir(resolve(root, '_locales'))) {
-    const data = JSON.parse(await readFile(resolve(root, '_locales', locale, 'messages.json'), 'utf8'));
-    for (const key of firefoxOnlyKeys) delete data[key];
-    await mkdir(resolve(output, '_locales', locale), { recursive: true });
-    await writeFile(resolve(output, '_locales', locale, 'messages.json'), JSON.stringify(data));
-  }
-  for (const asset of ['popup.html', 'popup.css']) {
-    await copyFile(resolve(root, 'src/popup', asset), resolve(output, 'popup', asset));
-  }
-  for (const asset of ['log.html', 'log.css']) {
-    await copyFile(resolve(root, 'src/log', asset), resolve(output, 'log', asset));
-  }
-  await mkdir(resolve(output, 'icons'), { recursive: true });
-  for (const size of [16, 32, 48, 128]) {
-    await copyFile(resolve(root, `icons/icon-${size}.png`), resolve(output, `icons/icon-${size}.png`));
-  }
   const repoRoot = resolve(root, '../..');
-  for (const notice of ['LICENSE', 'NOTICE-UPSTREAM-MIT.txt']) {
-    await copyFile(resolve(repoRoot, notice), resolve(output, notice));
-  }
+  const [, locales, , , , , , [pageScripts, frameScripts, permissionRules, swRules]] = await Promise.all([
+    mkdir(resolve(output, 'popup'), { recursive: true })
+      .then(() => Promise.all(['popup.html', 'popup.css'].map(asset => copyFile(resolve(root, 'src/popup', asset), resolve(output, 'popup', asset))))),
+    readdir(resolve(root, '_locales')),
+    mkdir(resolve(output, 'log'), { recursive: true })
+      .then(() => Promise.all(['log.html', 'log.css'].map(asset => copyFile(resolve(root, 'src/log', asset), resolve(output, 'log', asset))))),
+    mkdir(resolve(output, 'icons'), { recursive: true })
+      .then(() => Promise.all([16, 32, 48, 128].map(size => copyFile(resolve(root, `icons/icon-${size}.png`), resolve(output, `icons/icon-${size}.png`))))),
+    mkdir(resolve(output, 'page'), { recursive: true }),
+    copyFile(resolve(root, 'src/mv3/handover-card.css'), resolve(output, 'mv3/handover-card.css')),
+    Promise.all(['LICENSE', 'NOTICE-UPSTREAM-MIT.txt'].map(notice => copyFile(resolve(repoRoot, notice), resolve(output, notice)))),
+    sideBundles,
+  ]);
+  // Page scripts that only some tools use: minified like the worker and packaged as page/scripts.json, which the
+  // worker reads with chrome.runtime.getURL when a tool needs one (see src/mv3/page-scripts.ts).
+  const frames = Object.entries(frameScripts).map(([name, source]) => `${name}:${source}`);
+  await Promise.all([
+    ...locales.map(async locale => {
+      const data = JSON.parse(await readFile(resolve(root, '_locales', locale, 'messages.json'), 'utf8'));
+      for (const key of firefoxOnlyKeys) delete data[key];
+      await mkdir(resolve(output, '_locales', locale), { recursive: true });
+      await writeFile(resolve(output, '_locales', locale, 'messages.json'), JSON.stringify(data));
+    }),
+    writeFile(resolve(output, 'page/scripts.json'), JSON.stringify(pageScripts)),
+    // The functions that run through chrome.scripting, in every frame, as one file it can inject (see src/mv3/foreign-frames.ts).
+    writeFile(resolve(output, 'page/frames.js'), `globalThis.__browsenFrames={${frames.join(',')}};\n`),
+    writeFile(resolve(output, 'mv3/permissions-rules.json'), JSON.stringify(permissionRules)),
+    writeFile(resolve(output, 'mv3/sw-rules.json'), JSON.stringify(swRules)),
+  ]);
 } finally {
   await bundle.close();
 }
-// Page scripts that only some tools use: minified like the worker and packaged as page/scripts.json, which the
-// worker reads with chrome.runtime.getURL when a tool needs one (see src/mv3/page-scripts.ts).
-await mkdir(resolve(output, 'page'), { recursive: true });
-await writeFile(resolve(output, 'page/scripts.json'), JSON.stringify(await buildPageScripts(root)));
-// The functions that run through chrome.scripting, in every frame, as one file it can inject (see src/mv3/foreign-frames.ts).
-const frames = Object.entries(await buildPageScripts(root, './src/page/frames.ts')).map(([name, source]) => `${name}:${source}`);
-await writeFile(resolve(output, 'page/frames.js'), `globalThis.__browsenFrames={${frames.join(',')}};\n`);
-await writeFile(resolve(output, 'mv3/permissions-rules.json'), JSON.stringify(await buildPermissionRulesJson(root)));
+await typecheckTask;
 // Chrome keeps running the stored worker of a loaded folder, even after a restart, until both the version and the worker's
 // address change (tried in Chrome on 2026-12-23: either one alone is not enough). So both follow the content: a fourth
 // version number and a one-line loader. version_name shows the plain version.

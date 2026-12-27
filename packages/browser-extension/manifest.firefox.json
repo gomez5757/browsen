@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "incognito": "not_allowed",
   "name": "Browsen",
-  "version": "0.14.4",
+  "version": "0.14.5",
   "default_locale": "en",
   "description": "__MSG_firefoxDescription__",
   "icons": {

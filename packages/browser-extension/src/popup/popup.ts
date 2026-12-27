@@ -751,17 +751,29 @@ async function requestChange(type: string, fields: object): Promise<'ok' | 'unav
   }
 }
 
-async function send(type: string, fields: object = {}): Promise<void> {
-  const result = await requestChange(type, fields);
-  await refresh();
-  if (result === 'ok') {
-    say('', get('resume'));
-  } else if (closeModal.open) closeFeedback.textContent = changeError(result);
-  else say(changeError(result), get('resume'));
+async function send(type: string, fields: object = {}, button?: HTMLButtonElement): Promise<void> {
+  if (button?.disabled) return;
+  if (button) button.disabled = true;
+  const feedbackBefore = feedback.textContent;
+  try {
+    const result = await requestChange(type, fields);
+    await refresh();
+    if (result === 'ok') {
+      if (feedback.textContent === feedbackBefore) say('', get('resume'));
+    } else if (closeModal.open) closeFeedback.textContent = changeError(result);
+    else say(changeError(result), get('resume'));
+  } finally {
+    if (button) button.disabled = false;
+  }
 }
 
-get('panic').onclick = () => void send('browsen:panic');
-get('resume').onclick = () => void send('browsen:resume');
+const panicButton = get<HTMLButtonElement>('panic');
+const resumeButton = get<HTMLButtonElement>('resume');
+panicButton.onclick = () => void send('browsen:panic', {}, panicButton);
+resumeButton.addEventListener('click', event => {
+  if (!event.isTrusted) return;
+  void send('browsen:resume', {}, resumeButton);
+});
 chrome.runtime.onMessage.addListener((message, sender) => {
   if (sender.id === chrome.runtime.id && !sender.tab && message?.type === 'browsen:refresh') {
     void refresh();

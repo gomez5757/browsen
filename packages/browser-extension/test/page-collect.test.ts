@@ -465,3 +465,10 @@ it('reloads before starting screencast and skips screencast when aborted right a
   await expect(collectPage(tab, ctx, { expectedOrigin: origin, source: 'dom', fresh: true, settleMs: 0, idle: 2 })).rejects.toThrow('CANCELLED');
   expect(order).toEqual(['reload']);
 });
+
+it('propagates WAIT_TIMEOUT when fresh reload times out instead of swallowing it', async () => {
+  const { tab, ctx } = setup();
+  vi.mocked(reload).mockRejectedValueOnce(new Error('WAIT_TIMEOUT'));
+  await expect(collectPage(tab, ctx, { expectedOrigin: origin, source: 'dom', fresh: true, settleMs: 0, idle: 2 }))
+    .rejects.toThrow('WAIT_TIMEOUT');
+});

@@ -111,7 +111,7 @@ it.each([
   ['checkbox', 'Delete forever', undefined, 'borrar para siempre'],
   ['link', 'Continue', 'https://app.test/oauth/authorize?client_id=demo', 'autorizar el acceso de una aplicación'],
   ['button', 'Continue', 'https://app.test/oauth/authorize?redirect_uri=x', 'autorizar el acceso de una aplicación'],
-])('asks before a %s "%s" click in ask_sensitive', async (role, name, destination, message) => {
+])('asks before a %s "%s" click in no_ask', async (role, name, destination, message) => {
   const { session, sendCommand } = pointerPage();
   const original = sendCommand.getMockImplementation()!;
   sendCommand.mockImplementation(async (target, method, params) => {
@@ -121,14 +121,14 @@ it.each([
     if (method === 'Runtime.callFunctionOn' && String(params?.functionDeclaration).includes('a[href],area[href]')) return { result: { value: destination ? [destination] : [''] } };
     return original(target, method, params);
   });
-  vi.stubGlobal('chrome', { ...chrome, storage: { local: { get: async () => ({ permissionLevel: 'ask_sensitive' }) } } });
+  vi.stubGlobal('chrome', { ...chrome, storage: { local: { get: async () => ({ permissionLevel: 'no_ask' }) } } });
   await expect(runSteps(session, { snapshot: false, steps: [{ do: 'click', ref: 'e1' }] }))
     .resolves.toMatchObject({ ok: false, results: [{ error: 'APPROVAL_DENIED' }] });
   expect(handover).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining(message) }));
   expect(mouseEvents(sendCommand)).toEqual([]);
 });
 
-it('never asks in no_ask even for sensitive changes like Público', async () => {
+it('asks in no_ask before sensitive changes like Público', async () => {
   const { session, sendCommand } = pointerPage();
   const original = sendCommand.getMockImplementation()!;
   sendCommand.mockImplementation(async (target, method, params) => {
@@ -137,8 +137,9 @@ it('never asks in no_ask even for sensitive changes like Público', async () => 
   });
   vi.stubGlobal('chrome', { ...chrome, storage: { local: { get: async () => ({ permissionLevel: 'no_ask' }) } } });
   await expect(runSteps(session, { snapshot: false, steps: [{ do: 'click', ref: 'e1' }] }))
-    .resolves.toMatchObject({ ok: true, results: [{ ok: true, approvedBy: 'level' }] });
-  expect(handover).not.toHaveBeenCalled();
+    .resolves.toMatchObject({ ok: false, results: [{ error: 'APPROVAL_DENIED' }] });
+  expect(handover).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('Público') }));
+  expect(mouseEvents(sendCommand)).toEqual([]);
 });
 
 // Found by the tester on 2026-12-24: the button read "Eliminar cuenta" and its accessible name said "Ver detalle".
@@ -195,7 +196,7 @@ it.each([{ do: 'fill', ref: 'e1', value: 'Ana' }, { do: 'wait', ms: 1 }, { do: '
   expect(sendCommand.mock.calls.some(([, method]) => /^(?:Page\.(?:navigate|reload)|Input\.)/.test(method))).toBe(false);
 });
 
-it('asks before typed text submits a form to an OAuth authorization in ask_sensitive', async () => {
+it('asks before typed text submits a form to an OAuth authorization in no_ask', async () => {
   const { session, sendCommand } = setUp();
   const original = sendCommand.getMockImplementation()!;
   sendCommand.mockImplementation(async (target, method, params) => {
@@ -205,7 +206,7 @@ it('asks before typed text submits a form to an OAuth authorization in ask_sensi
     }
     return original(target, method, params);
   });
-  vi.stubGlobal('chrome', { ...chrome, storage: { local: { get: async () => ({ permissionLevel: 'ask_sensitive' }) } } });
+  vi.stubGlobal('chrome', { ...chrome, storage: { local: { get: async () => ({ permissionLevel: 'no_ask' }) } } });
   await expect(runSteps(session, { snapshot: false, steps: [{ do: 'type', text: 'me\n' }] }))
     .resolves.toMatchObject({ ok: false, results: [{ error: 'APPROVAL_DENIED' }] });
   expect(handover).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('autorizar el acceso de una aplicación') }));
@@ -216,7 +217,7 @@ it('asks before typed text submits a form to an OAuth authorization in ask_sensi
 // so it sent "Delete forever" unasked. Enter acts through the form's default button.
 it.each([
   [{ do: 'press', key: 'Enter' }], [{ do: 'type', text: 'SI\n' }],
-])('asks before %o submits a form whose button deletes forever in ask_sensitive', async step => {
+])('asks before %o submits a form whose button deletes forever in no_ask', async step => {
   const { session, sendCommand } = setUp();
   const original = sendCommand.getMockImplementation()!;
   sendCommand.mockImplementation(async (target, method, params) => {
@@ -227,21 +228,21 @@ it.each([
     if (method === 'Runtime.callFunctionOn' && String(params?.functionDeclaration).includes('a[href],area[href]')) return { result: { value: ['https://app.test/delete'] } };
     return original(target, method, params);
   });
-  vi.stubGlobal('chrome', { ...chrome, storage: { local: { get: async () => ({ permissionLevel: 'ask_sensitive' }) } } });
+  vi.stubGlobal('chrome', { ...chrome, storage: { local: { get: async () => ({ permissionLevel: 'no_ask' }) } } });
   await expect(runSteps(session, { snapshot: false, steps: [step] }))
     .resolves.toMatchObject({ ok: false, results: [{ error: 'APPROVAL_DENIED' }] });
   expect(handover).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('borrar para siempre') }));
   expect(sendCommand.mock.calls.some(([, method]) => method === 'Input.dispatchKeyEvent')).toBe(false);
 });
 
-// Found by the final tester on 2026-12-18: three ways past "always ask" in ask_sensitive.
+// Found by the final tester on 2026-12-18: three ways past "always ask" in no_ask.
 it('asks before a drag that releases on a button that deletes forever', async () => {
   const { session, sendCommand } = pointerPage();
   const original = sendCommand.getMockImplementation()!;
   sendCommand.mockImplementation(async (target, method, params) => method === 'Accessibility.getPartialAXTree'
     ? { nodes: [{ nodeId: 'x', role: { value: 'button' }, name: { value: params?.objectId === 'obj-1' ? 'Card' : 'Delete forever' } }] }
     : original(target, method, params));
-  vi.stubGlobal('chrome', { ...chrome, storage: { local: { get: async () => ({ permissionLevel: 'ask_sensitive' }) } } });
+  vi.stubGlobal('chrome', { ...chrome, storage: { local: { get: async () => ({ permissionLevel: 'no_ask' }) } } });
   await expect(runSteps(session, { snapshot: false, steps: [{ do: 'drag', ref: 'e1', toRef: 'e2' }] }))
     .resolves.toMatchObject({ ok: false, results: [{ error: 'APPROVAL_DENIED' }] });
   expect(handover).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('borrar para siempre') }));
@@ -346,7 +347,7 @@ describe('where a click can lead', () => {
   });
 });
 
-it('asks before clicking a menu row that wraps an OAuth link in ask_sensitive', async () => {
+it('asks before clicking a menu row that wraps an OAuth link in no_ask', async () => {
   const { session, sendCommand } = pointerPage();
   const original = sendCommand.getMockImplementation()!;
   sendCommand.mockImplementation(async (target, method, params) => {
@@ -356,15 +357,15 @@ it('asks before clicking a menu row that wraps an OAuth link in ask_sensitive', 
     }
     return original(target, method, params);
   });
-  vi.stubGlobal('chrome', { ...chrome, storage: { local: { get: async () => ({ permissionLevel: 'ask_sensitive' }) } } });
+  vi.stubGlobal('chrome', { ...chrome, storage: { local: { get: async () => ({ permissionLevel: 'no_ask' }) } } });
   await expect(runSteps(session, { snapshot: false, steps: [{ do: 'click', ref: 'e1' }] }))
     .resolves.toMatchObject({ ok: false, results: [{ error: 'APPROVAL_DENIED' }] });
   expect(mouseEvents(sendCommand)).toEqual([]);
 });
 
-it('asks before an OAuth goto in ask_sensitive', async () => {
+it('asks before an OAuth goto in no_ask', async () => {
   const { session, sendCommand } = setUp();
-  vi.stubGlobal('chrome', { ...chrome, storage: { local: { get: async () => ({ permissionLevel: 'ask_sensitive' }) } } });
+  vi.stubGlobal('chrome', { ...chrome, storage: { local: { get: async () => ({ permissionLevel: 'no_ask' }) } } });
   await expect(runSteps(session, { snapshot: false, steps: [{ do: 'goto', url: 'https://github.com/login/oauth/authorize?client_id=x' }] }))
     .resolves.toMatchObject({ ok: false, results: [{ error: 'APPROVAL_DENIED' }] });
   expect(handover).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('autorizar el acceso de una aplicación') }));
@@ -568,9 +569,9 @@ it('rechecks expectedOrigin before clicking a dropdown option', async () => {
 });
 
 // Found by the tester on 2026-12-17: choosing a menu option skipped the approval that clicking it asks for.
-it('asks before choosing a permanent deletion in ask_sensitive', async () => {
+it('asks before choosing a permanent deletion in no_ask', async () => {
   const { session, sendCommand } = dropdown({ names: ['Rename', 'Delete account permanently'] });
-  vi.stubGlobal('chrome', { ...chrome, storage: { local: { get: async () => ({ permissionLevel: 'ask_sensitive' }) } } });
+  vi.stubGlobal('chrome', { ...chrome, storage: { local: { get: async () => ({ permissionLevel: 'no_ask' }) } } });
   await expect(runSteps(session, { snapshot: false, steps: [{ do: 'choose', ref: 'e1', option: 'Delete account permanently' }] }))
     .resolves.toMatchObject({ ok: false, results: [{ error: 'APPROVAL_DENIED' }] });
   expect(handover).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('borrar para siempre') }));
@@ -619,12 +620,12 @@ it.each([
   [{ do: 'fill', ref: 'e5', value: 'borrar' }, 'NOT_A_SELECT', { ok: true, selected: 'Eliminar cuenta definitivamente' }],
   [{ do: 'press', ref: 'e5', key: 'ArrowDown' }, 'radiogroup', ['Keep private', 'Make public']],
   [{ do: 'type', ref: 'e5', text: 'd' }, 'radiogroup', ['Rename', 'Delete account permanently']],
-])('asks before %j reaches a risky choice in ask_sensitive', async (step, marker, value) => {
+])('asks before %j reaches a risky choice in no_ask', async (step, marker, value) => {
   const { session, sendCommand } = setUp();
   const original = sendCommand.getMockImplementation()!;
   sendCommand.mockImplementation(async (target, method, params) => method === 'Runtime.callFunctionOn'
     && String(params?.functionDeclaration).includes(marker) ? { result: { value } } : original(target, method, params));
-  vi.stubGlobal('chrome', { ...chrome, storage: { local: { get: async () => ({ permissionLevel: 'ask_sensitive' }) } } });
+  vi.stubGlobal('chrome', { ...chrome, storage: { local: { get: async () => ({ permissionLevel: 'no_ask' }) } } });
   await expect(runSteps(session, { snapshot: false, steps: [step] }))
     .resolves.toMatchObject({ ok: false, results: [{ error: 'APPROVAL_DENIED' }] });
   expect(handover).toHaveBeenCalled();

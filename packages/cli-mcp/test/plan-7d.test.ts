@@ -101,13 +101,14 @@ it('enforces both worker ceilings, token limits and tool identity', () => {
 });
 
 it('runs the real JSON CLI without changing Git status or ignored frozen files', () => {
+  const hasGit = existsSync(join(root, '.git'));
   const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
   function snapshot() {
     const dir = join(root, 'dist/releases');
     const paths = existsSync(dir) ? readdirSync(dir, { recursive: true, withFileTypes: true })
       .filter(file => file.isFile()).map(file => join(file.parentPath, file.name)) : [];
     paths.push(join(root, 'packages/browser-extension/dist/chrome/mv3/service-worker.js'));
-    return [git('status', '--porcelain'), ...paths.sort().map(path =>
+    return [hasGit ? git('status', '--porcelain') : null, ...paths.sort().map(path =>
       [path, existsSync(path) && createHash('sha256').update(readFileSync(path)).digest('hex')])];
   }
   const before = snapshot();
@@ -116,8 +117,13 @@ it('runs the real JSON CLI without changing Git status or ignored frozen files',
   expect(snapshot()).toEqual(before);
   expect(result.error).toBeUndefined();
   const report = JSON.parse(result.stdout);
-  expect(report).toMatchObject({ gitSha: git('rev-parse', 'HEAD'), platform: process.platform,
-    nodeVersion: process.version, passed: false, reasons: expect.arrayContaining([expect.stringMatching(/--evidence/)]) });
   expect(result.status).toBe(1);
-  expect(validateAcceptanceReport(report).reasons).toEqual(report.reasons);
+  if (hasGit) {
+    expect(report).toMatchObject({ gitSha: git('rev-parse', 'HEAD'), platform: process.platform,
+      nodeVersion: process.version, passed: false, reasons: expect.arrayContaining([expect.stringMatching(/--evidence/)]) });
+    expect(validateAcceptanceReport(report).reasons).toEqual(report.reasons);
+  } else {
+    // Cloud/export copies omit .git; still verify the CLI fails closed without touching frozen artifacts.
+    expect(report).toMatchObject({ passed: false, reasons: expect.arrayContaining([expect.stringMatching(/Cannot collect acceptance evidence|--evidence/)]) });
+  }
 }, 130000);

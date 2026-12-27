@@ -43,7 +43,7 @@ input { border-color: var(--edge); }
 #filters { display: flex; flex-wrap: wrap; gap: .4rem; }
 #filters button { border-radius: 99px; white-space: nowrap; }
 #filters button[aria-pressed="true"] { background: var(--text); border-color: var(--text); color: var(--page); }
-#filters span { display: inline-block; margin-inline-start: .3rem; font-weight: 500; font-variant-numeric: tabular-nums; opacity: .75; }
+#filters span { display: inline-block; margin-inline-start: .1rem; font-weight: 500; font-variant-numeric: tabular-nums; opacity: .75; }
 #status { margin: 0; color: var(--muted); }
 #status:not(:empty) { padding: 3rem 1rem; text-align: center; }
 #status .clear-filters { display: block; margin: .75rem auto 0; }
@@ -87,6 +87,10 @@ dialog p { margin: .6rem 0 0; color: var(--muted); }
 .card-meta { margin: .2rem 0 0; color: var(--muted); font-size: .8125rem; overflow-wrap: anywhere; }
 .card-actions { display: flex; align-items: center; gap: .5rem; flex-shrink: 0; }
 .card-actions button { white-space: nowrap; }
+.inline-confirm { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .4rem; }
+.confirm-text { color: var(--bad); font-size: .8125rem; font-weight: 600; }
+.card-actions button.danger { background: var(--bad-soft); border-color: var(--bad); color: var(--bad); }
+.card-actions button.danger:hover:not(:disabled) { background: var(--bad); color: var(--page); }
 .tag.ok { background: var(--ok-soft); color: var(--ok); }
 .tag.fail { background: var(--bad-soft); color: var(--bad); }
 @media (max-width: 38rem) {
@@ -98,9 +102,15 @@ dialog p { margin: .6rem 0 0; color: var(--muted); }
   .days input { flex: 1; min-inline-size: 0; }
   #filters { flex-wrap: nowrap; gap: .3rem; inline-size: 100%; overflow-x: auto; }
   #filters button { flex: 1 1 auto; padding-inline: .5rem; font-size: .8125rem; }
-  #filters span { margin-inline-start: .25rem; }
+  #filters span { margin-inline-start: .1rem; }
   #rows li { grid-template-columns: 3rem minmax(0, 1fr); padding: .75rem .8rem; }
   .tags { grid-column: 2; flex-flow: row wrap; align-items: start; justify-content: start; }
   .card-list li { flex-wrap: wrap; padding: .75rem .8rem; }
   .card-actions { inline-size: 100%; justify-content: flex-end; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition: none;
+    animation: none;
+  }
 }

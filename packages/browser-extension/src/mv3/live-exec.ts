@@ -24,6 +24,7 @@ import { dropFilesAt, fileInputError, handover, HANDOVER_REASONS, setFileInput, 
 import { redactUrl } from './urls.js';
 import { startRecording, stopRecording } from './recipe-recording.js';
 import { approvalImage, approveAction, approveBatch, approveNavigation, askApproval, batchApproval, classifyAction, ensurePermissionRules, readLevel, requireWrite, scheduleApprovalMessage, updatePermission } from './permissions.js';
+import { ensureSwRules } from './sw-rules.js';
 import { collectPage } from './page-collect.js';
 
 export type { LiveExecContext } from './cdp-session.js';
@@ -44,9 +45,9 @@ function pick<T = JsonRecord>(args: JsonRecord, spec: string): T {
   return out as T;
 }
 
-const resolveFindQuery = tryParseFind;
-
+const optTid = (a: JsonRecord) => isInt(a.tabId) ? a.tabId : undefined;
 const tabIdOf = (args: JsonRecord): number => isInt(args.tabId) && args.tabId >= 0 ? args.tabId : fail('MISSING_TAB_ID');
+const isUnmasked = (a: JsonRecord) => a.maskSensitive === false || a.emulate !== undefined;
 
 const withTab = <T>(id: number, ctx: LiveExecContext, fn: (tab: TabSession) => Promise<T>,
   focus = false, access: 'read' | 'write' = 'read', target?: TabAuthorizationTarget,
@@ -56,9 +57,8 @@ async function normalWindowId(): Promise<number | undefined> {
   const w = ch()?.windows, q = { windowTypes: ['normal'] as ['normal'] };
   if (!w) return;
   const f = await quiet(w.getLastFocused?.(q));
-  const safe = (x?: chrome.windows.Window) => x?.type === 'normal' && !x.incognito && x.id !== undefined && x.id >= 0;
-  if (safe(f)) return f!.id;
-  return (await quiet(w.getAll?.(q)))?.find(safe)?.id;
+  const safe = (x?: chrome.windows.Window) => x?.type === 'normal' && !x.incognito && (x.id ?? -1) >= 0;
+  return safe(f) ? f!.id : (await quiet(w.getAll?.(q)))?.find(safe)?.id;
 }
 
 async function discard(tab: chrome.tabs.Tab, ctx: LiveExecContext) {
@@ -74,7 +74,7 @@ async function waitForTabComplete(
   tabId: number, ctx?: Pick<LiveExecContext, 'signal' | 'deadline'>,
   { expectNavigation = false, previousUrl, timeoutMs = 15_000 }: { expectNavigation?: boolean; previousUrl?: string; timeoutMs?: number } = {},
 ): Promise<chrome.tabs.Tab> {
-  if (ctx) checkContext(ctx);
+  checkContext(ctx);
   const { signal, deadline } = ctx ?? {}, rem = deadline === undefined ? Infinity : deadline - now(), tabs = ch()?.tabs;
   return pr((resolve, reject) => {
     let settled = false, nav = false, grace: ReturnType<typeof setTimeout> | undefined, off: () => void = nop;
@@ -85,11 +85,11 @@ async function waitForTabComplete(
       if (info.status === 'loading' || (info.url !== undefined && info.url !== previousUrl)) nav = true;
       if ((info.status ?? tab.status) === DONE && (!expectNavigation || nav || tab.url !== previousUrl)) finish(tab);
     };
-    const pairs: [{ addListener?: Function; removeListener?: Function } | undefined, Function][] = [[tabs?.onUpdated, onUpdated], [tabs?.onRemoved, onRemoved]];
+    const pairs = [[tabs?.onUpdated, onUpdated], [tabs?.onRemoved, onRemoved]] as const;
     const finish = (res: chrome.tabs.Tab | Error) => {
       if (settled) return;
       settled = true; stopTimer(t); stopTimer(grace); toggleListeners(pairs, false); off();
-      try { if (ctx) checkContext(ctx); if (res instanceof Error) throw res; resolve(res); } catch (e) { reject(e); }
+      try { checkContext(ctx); if (res instanceof Error) throw res; resolve(res); } catch (e) { reject(e); }
     };
     const readCur = async (after = false) => {
       const cur = await getTab(tabId);
@@ -118,19 +118,20 @@ const addControls = (dest: JsonRecord[], src: JsonRecord[], limit: number) =>
 
 async function snapshotTab(session: TabSession, limit: number, pinned?: Awaited<ReturnType<typeof snapshotFrame>>) {
   const expr = pageCall(await pageScript(10), 10, limit);
-  const readPinned = async ({ target, frame }: NonNullable<typeof pinned>) => {
-    const world = await isolatedWorld(target, frame.id) || fail(E_WORLD);
+  const evalFrame = async (target: TabSession['root'], frameId: string, req = false) => {
+    const w = await isolatedWorld(target, frameId);
+    if (!w) return req ? fail(E_WORLD) : undefined;
     session.check();
-    return evaluate(target, expr, world);
+    return evaluate(target, expr, w) as Promise<Snapshot | undefined>;
   };
-  const main = (pinned ? await readPinned(pinned) : await evaluateIsolated(session, expr)) as Snapshot | undefined;
+  const main = pinned ? await evalFrame(pinned.target, pinned.frame.id, true) : await evaluateIsolated(session, expr) as Snapshot | undefined;
   if (!main) return { supportsOriginGuard: true };
   main.textSummary = main.textSummary.slice(0, limit);
   if (!pinned && (!main.textSummary || !(main.inputs.length + main.buttons.length + main.links.length))) {
     const frames = await listTabFrames(session, 12, { order: 'snapshot' });
     session.check();
     const snaps = await all(frames.map(async ({ frame, target }) => {
-      try { const w = await isolatedWorld(target, frame.id); session.check(); if (w) return await evaluate(target, expr, w) as Snapshot | undefined; } catch { /* detached */ }
+      try { return await evalFrame(target, frame.id); } catch { /* detached */ }
     }));
     session.check();
     for (const c of snaps) {
@@ -153,14 +154,14 @@ async function snapshotFrame(tab: TabSession, { origin, frameId, documentId }: {
       (cur.documentLifecycle !== undefined && cur.documentLifecycle !== S_ACT) || urlOrigin(cur.url) !== origin))) fail(E_STALE);
   const tree = await frameTree(tab.root).catch(() => fail(E_STALE));
   let match = { target: tab.root, frame: tree.frame, fk: '' };
+  const fullUrl = (f: { url: string; urlFragment?: string }) => f.url + (f.urlFragment ?? '');
   if (frameId !== 0) {
     if (!cur) fail(E_STALE);
-    const ms = (await listTabFrames(tab, Infinity, { root: tree })).filter(({ frame: f }) => f.id !== tree.frame.id && f.url + (f.urlFragment ?? '') === cur.url);
+    const ms = (await listTabFrames(tab, Infinity, { root: tree })).filter(({ frame: f }) => f.id !== tree.frame.id && fullUrl(f) === cur.url);
     if (ms.length !== 1) fail(E_STALE);
     match = ms[0]!;
   }
-  if ((match.frame.securityOrigin ?? urlOrigin(match.frame.url)) !== origin ||
-      (cur && match.frame.url + (match.frame.urlFragment ?? '') !== cur.url)) fail(E_STALE);
+  if ((match.frame.securityOrigin ?? urlOrigin(match.frame.url)) !== origin || (cur && fullUrl(match.frame) !== cur.url)) fail(E_STALE);
   tab.check();
   return match;
 }
@@ -280,21 +281,21 @@ function getHandlers(): Partial<Record<LiveActionName, LiveHandler>> {
     }));
   },
   async 'tabs.open'(args, ctx) {
-    const level = ctx.auth ? await readLevel() : undefined, ck = () => checkContext(ctx), tidArg = isInt(args.tabId) ? args.tabId : undefined;
+    const level = ctx.auth ? await readLevel() : undefined, ck = () => checkContext(ctx), tidArg = optTid(args), hasTid = isNum(args.tabId);
     if (level) requireWrite(level);
     const url = txt(args.url), target = HTTP_RE.test(url) ? parseUrl(url) : null;
     if (!target) fail(E_URL);
     ctx.okSite?.(url);
-    const dm = rec(args.__daemon), batch = level !== undefined && isStr(dm.planId), privUrl = batch && dm.privateUrl === true;
+    const dm = rec(args.__daemon), probe = dm.probe === true, batch = level !== undefined && isStr(dm.planId), privUrl = batch && dm.privateUrl === true;
     const checkNav = async () => {
-      if (batch) { const cur = await readLevel(); if (dm.probe === true) requireWrite(cur); else batchApproval(cur, url, dm); }
+      if (batch) { const cur = await readLevel(); if (probe) requireWrite(cur); else batchApproval(cur, url, dm); }
       ck(); ctx.okSite?.(url);
     };
     if (level) {
       if (tidArg !== undefined && ctx.ownerId !== undefined) await ctx.auth!(tidArg, WRITE);
       const from = tidArg !== undefined ? (await getTab(tidArg))?.url : undefined;
-      if (dm.probe !== true || classifyAction(url) === 'oauth') {
-        await approveNavigation(level, url, from, undefined, dm.probe === true || (batch ? batchApproval(level, url, dm) : dm.approval === 'schedule'));
+      if (!probe || classifyAction(url) === 'oauth') {
+        await approveNavigation(level, url, from, undefined, probe || (batch ? batchApproval(level, url, dm) : dm.approval === 'schedule'));
       }
       ck();
     }
@@ -317,15 +318,15 @@ function getHandlers(): Partial<Record<LiveActionName, LiveHandler>> {
       if (args.reuseExisting !== false && !privUrl) {
         let openTabs = space ? await spaceTabs(space, ownerId) : await ct.query({});
         if (!space && ctx.onlyMine) openTabs = await ctx.onlyMine(openTabs);
-        const hidden = await privateTabIds();
+        const hidden = await privateTabIds(), exact = args.reuseExactUrl === true;
         const existing = openTabs.find(t => {
           const cur = t.id !== undefined && !hidden.includes(t.id) && !isHandedOver(t.id) && t.url ? parseUrl(t.url) : null;
           // The tab the user is looking at is never taken to another page.
-          return !!cur && (args.reuseExactUrl === true ? cur.href === target.href : cur.origin === target.origin && !(space && t.active));
+          return !!cur && (exact ? cur.href === target.href : cur.origin === target.origin && !(space && t.active));
         });
         // A page with unsaved changes keeps its tab: reusing it would lose them or raise Chrome's question.
         // A recipe starts from the page as it opens, not from what its last run left there.
-        const keep = args.reuseExactUrl === true && !args.fresh;
+        const keep = exact && !args.fresh;
         if (existing?.id !== undefined && (keep || !await asksToStay(existing.id, false))) {
           await ctx.auth?.(existing.id, WRITE);
           ck();
@@ -373,7 +374,7 @@ function getHandlers(): Partial<Record<LiveActionName, LiveHandler>> {
     const tabId = tab.id;
     ctx.onTab?.(tabId);
     let stillLoading = false;
-    const abandon = async (e: unknown) => { if (newTabSpace && !reused && !isNum(args.tabId)) await discard(tab!, ctx); throw e; };
+    const abandon = async (e: unknown) => { if (newTabSpace && !reused && !hasTid) await discard(tab!, ctx); throw e; };
     const loaded = await waitForTabComplete(tabId, ctx, { expectNavigation, ...(previousUrl !== undefined && { previousUrl }) }).catch(async (e: unknown) => {
       if (!isErr(e, 'TAB_LOAD_TIMEOUT')) throw e;
       const cur = await getTab(tabId);
@@ -390,7 +391,7 @@ function getHandlers(): Partial<Record<LiveActionName, LiveHandler>> {
     const resultSpace = reused ? space : newTabSpace;
     return {
       id: loaded.id ?? tabId, ...tabLocation({ ...loaded, id: tabId, url: loaded.url ?? url }, await privateTabIds()), active: !!loaded.active,
-      ...(moved && { redirectedTo: found }), ...(reused ? { reused } : {}), ...(stillLoading ? { stillLoading } : {}), ...(resultSpace && !isNum(args.tabId) ? { space: resultSpace } : {}),
+      ...(moved ? { redirectedTo: found } : {}), ...(reused ? { reused } : {}), ...(stillLoading ? { stillLoading } : {}), ...(resultSpace && !hasTid ? { space: resultSpace } : {}),
     };
   },
   async 'extension.reload'() {
@@ -407,7 +408,7 @@ function getHandlers(): Partial<Record<LiveActionName, LiveHandler>> {
   })),
   'tab.read': withPick('maxChars:n,scope:s,includeLinks:b,search:s', readPageArticle),
   'tab.screenshot': (args, ctx) => {
-    const { format, ref } = args, find = resolveFindQuery(args.find);
+    const { format, ref } = args, find = tryParseFind(args.find);
     const opts: ScreenshotOptions = {
       ...(format === 'webp' || format === 'png' || format === 'jpeg' ? { format } : {}),
       ...pick(args, 'quality:n,fullPage:b,maxWidth:n,maskSensitive:b,annotate:b'),
@@ -415,7 +416,7 @@ function getHandlers(): Partial<Record<LiveActionName, LiveHandler>> {
       ...(args.region !== undefined && { region: rec(args.region) as unknown as NonNullable<ScreenshotOptions['region']> }),
     };
     return withResult(args, ctx, tab => withEmulation(tab, args.emulate, () => captureTabScreenshot(tab, opts)),
-      opts.maskSensitive === false || args.emulate !== undefined ? WRITE : 'read', !!find?.within);
+      isUnmasked(args) ? WRITE : 'read', !!find?.within);
   },
   'tab.diagnostics': (args, ctx) => withResult(args, ctx, tab => {
     const options = pick<Parameters<typeof readPageDiagnostics>[1]>(args,
@@ -431,9 +432,9 @@ function getHandlers(): Partial<Record<LiveActionName, LiveHandler>> {
   'tab.accessibility': withPick('limit:n', auditPageAccessibility),
   'tab.webmcp_list': withPick(K_ORG, listWebmcpTools),
   'tab.webmcp_call': (args, ctx) => {
-    if (!nonEmpty(args.name)) fail('WEBMCP_TOOL_NOT_FOUND');
-    const call = { name: args.name, input: args.input ?? {}, ...pick(args, K_ORG) };
-    return withResult(args, ctx, tab => callWebmcpTool(tab, call, ctx.auth), WRITE);
+    const name = args.name;
+    if (!nonEmpty(name)) fail('WEBMCP_TOOL_NOT_FOUND');
+    return withResult(args, ctx, tab => callWebmcpTool(tab, { ...pick(args, K_ORG), name, input: args.input ?? {} }, ctx.auth), WRITE);
   },
   'tab.storage': (args, ctx) => withResult(args, ctx, readSiteStorage),
   'tab.session_export': (args, ctx) => withResult(args, ctx, exportSiteSession, WRITE),
@@ -454,30 +455,25 @@ function getHandlers(): Partial<Record<LiveActionName, LiveHandler>> {
     return withTab(tabId, ctx, tab => extractFields(tab, selectors));
   },
   'tab.fetch': (args, ctx) => {
-    const tabId = tabIdOf(args);
-    if (!isStr(args.url)) fail(E_URL);
-    ctx.okSite?.(args.url);
+    const tabId = tabIdOf(args), url = args.url;
+    if (!isStr(url)) fail(E_URL);
+    ctx.okSite?.(url);
     return withResult(args, ctx, async tab => {
-      const url = args.url as string;
       // With the person's session a plain address can sign out or delete, so it asks as going there does.
       await approveNavigation(await readLevel(), url, url, tab);
       return fetchInSession(tab, url, pick(args, 'maxChars:n'));
     }, WRITE, false, tabId);
   },
   async 'user.handover'(args, ctx) {
-    const reason = args.reason as Parameters<typeof handover>[0]['reason'], hid = isStr(args.handoverId) ? args.handoverId : undefined;
+    const reason = args.reason as Parameters<typeof handover>[0]['reason'], hid = isStr(args.handoverId) ? args.handoverId : undefined, tid = optTid(args);
     if (args.handoverId !== undefined && !hid) fail('HANDOVER_UNKNOWN');
     if (!hid && !HANDOVER_REASONS.includes(reason!)) fail('INVALID_REASON');
-    if (isInt(args.tabId)) await ctx.auth?.(args.tabId, WRITE);
-    let point: { backendNodeId: number } | undefined;
-    if (nonEmpty(args.ref)) {
-      const { fk, backendNodeId } = lookupRef(tabIdOf(args), args.ref);
-      if (!fk) point = { backendNodeId };
-    }
+    if (tid !== undefined) await ctx.auth?.(tid, WRITE);
+    const pt = nonEmpty(args.ref) ? lookupRef(tabIdOf(args), args.ref) : undefined;
     checkContext(ctx);
     return handover({
-      ...(reason && { reason }), ...(hid && { handoverId: hid }), ...(point && { point }),
-      ...(isInt(args.tabId) && { tabId: args.tabId }), ...(ctx.signal && { signal: ctx.signal }),
+      ...(reason && { reason }), ...(hid && { handoverId: hid }), ...(pt && !pt.fk && { point: { backendNodeId: pt.backendNodeId } }),
+      ...(tid !== undefined && { tabId: tid }), ...(ctx.signal && { signal: ctx.signal }),
       ...(hid && args.end === true && { end: true }), ...pick(args, 'message:s,timeoutMs:n'),
     });
   },
@@ -508,7 +504,7 @@ function getHandlers(): Partial<Record<LiveActionName, LiveHandler>> {
       requireWrite(level);
       // Each name keeps its ending, which tells what kind of file it is.
       const names = paths.map(p => p.split(/[\\/]/).pop()!.replace(/^(.{28}).{4,}(.{12})$/s, '$1…$2'));
-      const drop = args.drop === true, find = resolveFindQuery(args.find), at = rec(args.at);
+      const drop = args.drop === true, find = tryParseFind(args.find), at = rec(args.at);
       const ref = isStr(args.ref) ? args.ref : find ? await (drop ? findElement(tab, find) : uploadRef(tab, find)) : undefined;
       if (!ref && !(drop && isNum(at.x) && isNum(at.y) && at.x >= 0 && at.y >= 0)) fail('INVALID_DROP_TARGET');
       const info = ref ? lookupRef(tabId, ref) : undefined, target = info ? tab.target(info.fk) : tab.root;
@@ -541,9 +537,10 @@ function getHandlers(): Partial<Record<LiveActionName, LiveHandler>> {
   async 'tab.act'(args, ctx) {
     const tabId = tabIdOf(args), { kind } = args;
     if (kind !== 'click' && kind !== 'fill' && kind !== 'submit') fail('UNSUPPORTED_ACT_KIND');
+    const isFill = kind === 'fill';
     const options: TabAction = {
       ...pick<Partial<TabAction>>(args, K_ORG), kind, selector: txt(args.selector),
-      text: kind === 'click' ? txt(args.text) : '', value: kind === 'fill' ? txt(args.value) : '', sensitive: args.sensitive === true,
+      text: kind === 'click' ? txt(args.text) : '', value: isFill ? txt(args.value) : '', sensitive: args.sensitive === true,
     };
     const actScript = await pageScript(11), expr = pageCall(actScript, 11, options);
     const response = await withTab(tabId, ctx, async tab => {
@@ -556,9 +553,9 @@ function getHandlers(): Partial<Record<LiveActionName, LiveHandler>> {
           const fullUrl = ft.frame.url ?? url, name = txt(label);
           return { fullUrl, name, risk: classifyAction(fullUrl, 'button', name) };
         };
-        const nav = tab.navs, target = kind === 'fill' ? undefined : await inspect();
+        const nav = tab.navs, target = isFill ? undefined : await inspect();
         await approveAction(level, kind === 'submit' ? 'press' : kind,
-          { url, delicate: kind !== 'fill', kind: target?.risk, force: !!target?.risk }, tab);
+          { url, delicate: !isFill, kind: target?.risk, force: !!target?.risk }, tab);
         if (target) {
           const cur = await inspect();
           if (tab.navs !== nav || cur.fullUrl !== target.fullUrl || cur.name !== target.name) fail(E_CHG);
@@ -566,7 +563,7 @@ function getHandlers(): Partial<Record<LiveActionName, LiveHandler>> {
         if (await readFrameOrigin(tab.root) !== url) fail(E_CHG);
       }
       tab.check();
-      return evaluateIsolated(tab, expr).catch(e => { if (kind === 'fill' && options.sensitive) fail('SENSITIVE_FILL_FAILED'); throw e; });
+      return evaluateIsolated(tab, expr).catch(e => { if (isFill && options.sensitive) fail('SENSITIVE_FILL_FAILED'); throw e; });
     }, false, WRITE);
     const res = rec(response);
     return kind === 'click' && isStr(res.url) ? { ...res, url: redactUrl(res.url) } : response;
@@ -578,14 +575,14 @@ export async function executeLiveAction(action: string, rawArgs: unknown, ctx: L
   checkContext(ctx);
   const h = getHandlers();
   if (!hasOwn(h, action)) fail('UNSUPPORTED_ACTION');
-  await ensurePermissionRules();
-  const args = rec(rawArgs), tid = isInt(args.tabId) ? args.tabId : undefined, isClose = action === 'tab.close';
+  await Promise.all([ensurePermissionRules(), ensureSwRules()]);
+  const args = rec(rawArgs), tid = optTid(args), isClose = action === 'tab.close';
   if (tid !== undefined && !isClose) checkEmulation(tid,
     action === 'tab.run' || action === 'tab.screenshot' ? args.emulate : undefined);
   for (const step of evalSteps(action, args)) await checkEval(step, tabIdOf(args), ctx.ownerId);
   if (ctx.ownerId !== undefined && tid !== undefined && !owns(tid, ctx.ownerId)) fail(E_AUTH);
   if (!isClose && tid !== undefined && !isStr(rec(args.__daemon).planId) && (await privateTabIds()).includes(tid)) fail('TAB_PRIVATE_BATCH');
   if (ctx.auth && (/^(?:tab\.(?:close|fetch)|space\.close|extension\.reload)$/.test(action) ||
-      (action === 'tab.screenshot' && (args.maskSensitive === false || args.emulate !== undefined)))) requireWrite(await readLevel());
+      (action === 'tab.screenshot' && isUnmasked(args)))) requireWrite(await readLevel());
   return h[action as LiveActionName]!(args, ctx);
 }

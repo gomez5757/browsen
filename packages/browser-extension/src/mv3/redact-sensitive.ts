@@ -78,14 +78,33 @@ const SECRET_ASSIGNMENT = new RegExp(
   '(' + SECRET_PAIR + ')' + /(?:"(?:\\.|[^"\\])*"?|'(?:\\.|[^'\\])*'?|`(?:\\.|[^`\\])*`?|(?:(?:Bearer|Basic)\s+)?(?:\[REDACTED\]|[^\s"'`,;}&\]<>])+)/.source, 'gi',
 );
 const URL_RE = /\b(?:[a-z][a-z\d+.-]*:\/\/|data:|blob:|file:|mailto:|javascript:|about:)[^\s<>"'`]+/gi;
-const AUTH_RE = /\b(?:[Bb][Ee][Aa][Rr][Ee][Rr]|[Bb][Aa][Ss][Ii][Cc])\s+[^\s"'`,;}&\]()<>]+/;
+const AUTH_RE = /\b(?:[Bb][Ee][Aa][Rr][Ee][Rr]|[Bb][Aa][Ss][Ii][Cc])(?:[ \t]+|(?:%(?:25){0,3}20|\+)+)[^\s"'`,;}&\]()<>]+/;
+const ENCODED_AUTH_SPAN_RE = /[^\s"'`,;}&\]()<>]*%[0-9a-f]{2}[^\s"'`,;}&\]()<>]*/gi;
+const UNIX_MS_RE = /^1[5-9]\d{11}$/;
 const DIRECT = `\\beyJ[\\w-]*\\.[\\w-]*(?:\\.[\\w-]*){1,3}|${TOKEN_SOURCE}`;
 // Without "/", "?", "=" and "&", or it would eat the address it stands in.
 const EMAIL_RE = /(?<![\p{L}\p{N}\p{M}.!#$%'*+^_`{|}~-])[\p{L}\p{N}\p{M}.!#$%'*+^_`{|}~-]{1,64}@(?:[\p{L}\p{N}-]+\.)+\p{L}[\p{L}\p{N}-]+/gu;
 const valueRe = (email: string, flags: string) => new RegExp(`(${AUTH_RE.source})|${DIRECT}${email}|(${CARD_RUN.source})|(${IBAN_SRC}|${ID_SRC})`, flags);
 const VALUE_RE = valueRe('|' + EMAIL_RE.source, 'gu'), VALUE_NO_EMAIL_RE = valueRe('', 'g');
 // Every redactor needs one of these markers, including characters normalised before redaction.
-const SENSITIVE_HINT = /[@:=_]|[^\x20-\x7e\xa1-\xac\xae-\u02ff]|\b(?:eyJ|sk-|xox|A[KSI]|[Bb][Aa][Ss][Ii][Cc] |[Bb][Ee][Aa][Rr][Ee][Rr] |[A-Za-z]{2}\d{2})|\d{2}\.\d{3}|\d(?:[ -]?\d){6}/;
+const SENSITIVE_HINT = /[@:=_]|[^\x20-\x7e\xa1-\xac\xae-\u02ff]|\b(?:eyJ|sk-|xox|A[KSI]|(?:[Bb][Aa][Ss][Ii][Cc]|[Bb][Ee][Aa][Rr][Ee][Rr])[ \t+]|[A-Za-z]{2}\d{2})|%[0-9a-fA-F]{2}|\d{2}\.\d{3}|\d(?:[ -]?\d){6}/;
+
+function decodePercentPasses(value: string, maxPasses = 4): string {
+  let current = value;
+  for (let pass = 0; pass < maxPasses && current.includes('%'); pass++) {
+    let next: string;
+    try {
+      next = decodeURIComponent(current);
+    } catch {
+      next = current.replace(/(?:%[0-9a-f]{2})+/gi, chunk => {
+        try { return decodeURIComponent(chunk); } catch { return chunk; }
+      });
+    }
+    if (next === current) break;
+    current = next;
+  }
+  return current;
+}
 
 export const opaqueVisual = /^(canvas|video|iframe|frame)$/i;
 
@@ -135,9 +154,16 @@ export function redactSensitiveText(
     } else clean = clean.replace(URL_RE, u => redactUrl(u));
   }
   if (!skipAssign && (hasColon || clean.includes('='))) clean = clean.replace(SECRET_ASSIGNMENT, `$1${REDACTED}`);
-  return clean.replace(clean.includes('@') ? VALUE_RE : VALUE_NO_EMAIL_RE, (_value, auth?: string, card?: string, id?: string) => auth
-    ? /^[Bb]asic\s+[A-Z]?[a-z]+$/.test(auth) ? auth : REDACTED
-    : card ? luhnValid(card, true) ? REDACTED : card.replace(CARD_GROUPS, REDACTED)
+  const redacted = clean.replace(clean.includes('@') ? VALUE_RE : VALUE_NO_EMAIL_RE, (_value, auth?: string, card?: string, id?: string) => auth
+    ? /^[Bb]asic\s+[A-Z]?[a-z]+$/.test(decodePercentPasses(auth).replaceAll('+', ' ')) ? auth : REDACTED
+    : card ? !UNIX_MS_RE.test(card) && luhnValid(card, true) ? REDACTED : card.replace(CARD_GROUPS, REDACTED)
       // What only looked like an account may hold something else further on.
       : id && !realId(id) ? id.slice(0, 4) + redactSensitiveText(id.slice(4)) : REDACTED);
+  if (!redacted.includes('%')) return redacted;
+  return redacted.replace(ENCODED_AUTH_SPAN_RE, span => {
+    if (span.length > 4096) return span;
+    const decoded = decodePercentPasses(span).replaceAll('+', ' ');
+    return decoded !== span && /\b(?:[Bb][Ee][Aa][Rr][Ee][Rr]|[Bb][Aa][Ss][Ii][Cc])[ \t]+\S+/.test(decoded) &&
+      !/\b[Bb]asic[ \t]+[A-Z]?[a-z]+$/.test(decoded) ? REDACTED : span;
+  });
 }

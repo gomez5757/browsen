@@ -289,12 +289,57 @@ it('keeps every request of a full capture with response headers and bodies, but 
   expect(result.calls).toEqual([]);
   expect(result.log).toEqual([
     { method: 'GET', url: expect.not.stringContaining('t1'), type: 'Fetch', status: 200, mime: 'application/json', startedAt: 1_000_000,
-      durationMs: 250, bytes: 321, headers: { 'Content-Type': 'application/json', 'X-Trace': 'z' }, body: '{"token":"abc"}' },
+      durationMs: 250, bytes: 321, headers: { 'Content-Type': 'application/json', 'X-Trace': 'z' }, body: '{"token":"[REDACTED]"}' },
     { method: 'GET', url: 'https://app.test/logo.png', type: 'Image', status: 200, mime: 'image/png', startedAt: 1_000_000,
       durationMs: 250, bytes: 321, headers: { 'Content-Type': 'image/png', 'X-Trace': 'z' }, base64: true },
     { method: 'GET', url: 'https://app.test/site.css', type: 'Stylesheet', status: 200, mime: 'text/css', startedAt: 1_000_000,
       durationMs: 250, bytes: 321, headers: { 'Content-Type': 'text/css', 'X-Trace': 'z' }, body: 'body{}' },
   ]);
-  expect(JSON.stringify(result)).not.toMatch(/Bearer|sid=1/);
+  expect(JSON.stringify(result)).not.toMatch(/Bearer|sid=1|"abc"/);
   expect(sendCommand).toHaveBeenCalledWith(root, 'Network.getResponseBody', { requestId: 'img' });
+});
+
+it('redacts sensitive headers and bodies at origin in both full and stream captures', async () => {
+  const secretBody = JSON.stringify({ apiKey: 'sk-live-CANARY0123456789ABCDEF', note: 'Bearer CANARY_BEARER_1234' });
+  const plainBody = 'Authorization failed for ana@example.test';
+  const { session, emit } = setUp({
+    full1: { body: secretBody },
+    full2: { body: plainBody },
+    s1: { body: secretBody },
+  });
+  const fullCapture = await startNetworkCapture(session, { full: true });
+  for (const [id, mime] of [['full1', 'application/json'], ['full2', 'text/plain']] as const) {
+    emit('Network.requestWillBeSent', { requestId: id, type: 'Fetch', wallTime: 1000, timestamp: 1,
+      request: { url: 'https://app.test/api', method: 'GET' } });
+    emit('Network.responseReceived', { requestId: id, response: { status: 200, mimeType: mime, headers: {
+      'Set-Cookie': 'sid=CANARY_COOKIE',
+      Authorization: 'Bearer CANARY_AUTH',
+      'Proxy-Authorization': 'Basic CANARY_PROXY',
+      'X-Api-Key': 'CANARY_API_KEY',
+      'X-Note': 'Contact ana@example.test',
+      'Cache-Control': 'max-age=60',
+    } } });
+    emit('Network.loadingFinished', { requestId: id, timestamp: 1.1 });
+  }
+  const fullResult = await fullCapture.stop();
+  expect(fullResult.log?.[0]?.headers).toEqual({
+    'X-Api-Key': '[REDACTED]',
+    'X-Note': 'Contact [REDACTED]',
+    'Cache-Control': 'max-age=60',
+  });
+  expect(fullResult.log?.[0]?.body).toBe('{"apiKey":"[REDACTED]","note":"[REDACTED]"}');
+  expect(fullResult.log?.[1]?.body).toBe('Authorization failed for [REDACTED]');
+  expect(JSON.stringify(fullResult)).not.toMatch(/CANARY|ana@example\.test/);
+
+  const stream = vi.fn();
+  const streamCapture = await startNetworkCapture(session, { stream, allowUrl: () => true });
+  emit('Network.requestWillBeSent', { requestId: 's1', type: 'Fetch', request: { url: 'https://app.test/api', method: 'GET' } });
+  emit('Network.responseReceived', { requestId: 's1', response: { status: 200, mimeType: 'application/json' } });
+  emit('Network.loadingFinished', { requestId: 's1' });
+  await streamCapture.stop();
+  expect(stream).toHaveBeenCalledWith({
+    url: 'https://app.test/api',
+    status: 200,
+    body: '{"apiKey":"[REDACTED]","note":"[REDACTED]"}',
+  });
 });

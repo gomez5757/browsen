@@ -232,6 +232,7 @@ export function compareTokenReports(current, baseline) {
   const headlineDeltas = {
     catalogInteractiveTokens: deltaMetric(ch.catalogInteractiveTokens ?? 0, bh.catalogInteractiveTokens ?? 0),
     catalogReadTokens: deltaMetric(ch.catalogReadTokens ?? 0, bh.catalogReadTokens ?? 0),
+    catalogInstructionsTokens: deltaMetric(ch.catalogInstructionsTokens ?? 0, bh.catalogInstructionsTokens ?? 0),
     avgTaskTokens: deltaMetric(ch.avgTaskTokens ?? 0, bh.avgTaskTokens ?? 0),
     avgPerCallTokens: deltaMetric(ch.avgPerCallTokens ?? 0, bh.avgPerCallTokens ?? 0),
     coldSessionTokens: deltaMetric(ch.coldSessionTokens ?? 0, bh.coldSessionTokens ?? 0),

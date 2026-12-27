@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -35,7 +35,7 @@ export async function buildPageScripts(root, entry = './src/page/scripts.ts') {
       if (typeof fn !== 'function') throw new Error(`Page script ${name} is not a function`);
       return [name, fn.toString()];
     }));
-    const body = (await readFile(file, 'utf8')).replace(/export\s*\{[^}]*\};?\s*$/, '');
+    const body = chunk.code.replace(/export\s*\{[^}]*\};?\s*$/, '');
     if (body.length !== Object.values(sources).reduce((total, source) => total + source.length, 0)) {
       throw new Error('Page scripts must not share top-level code: each function has to work on its own');
     }

@@ -8,7 +8,9 @@ const glows = mp<number, Glow>();
 
 export function setActivityGlow(on: boolean): void { enabled = on; }
 const cmd = (tabId: number, m: string, p?: Record<string, unknown>) => send({ tabId }, m, p);
-const queue = (g: Glow, work: () => Promise<unknown>): Promise<void> => (g.c = g.c.then(work).catch(nop)).then(nop);
+const queue = (g: Glow, work: () => Promise<unknown>) => (g.c = g.c.then(work).catch(nop));
+const drop = (tabId: number, g: Glow) => { stopTimer(g.i); stopTimer(g.m); glows.delete(tabId); };
+const frame = (tabId: number, g: Glow) => { if (glows.get(tabId) === g) void queue(g, () => drawFrame(tabId)); };
 
 async function drawFrame(tabId: number): Promise<void> {
   const vp = (await layoutMetrics<{ cssLayoutViewport?: { clientWidth: number; clientHeight: number } }>({ tabId }))?.cssLayoutViewport;
@@ -18,9 +20,9 @@ async function drawFrame(tabId: number): Promise<void> {
 export function glowStart(tabId: number): void {
   if (!enabled) return;
   let g = glows.get(tabId);
-  if (g) { stopTimer(g.i); delete g.i; }
+  if (g) stopTimer(g.i);
   else { glows.set(tabId, g = { c: res() }); void queue(g, () => all([cmd(tabId, 'DOM.enable'), cmd(tabId, OV + 'enable')])); }
-  void queue(g, () => drawFrame(tabId));
+  frame(tabId, g);
 }
 
 export function glowEnd(tabId: number): void {
@@ -29,7 +31,7 @@ export function glowEnd(tabId: number): void {
   stopTimer(g.i);
   g.i = timer(() => {
     if (glows.get(tabId) !== g) return;
-    stopTimer(g.m); glows.delete(tabId);
+    drop(tabId, g);
     void queue(g, () => all([cmd(tabId, HIDE), cmd(tabId, OV + 'disable')]));
   }, 2500);
 }
@@ -39,7 +41,7 @@ export function glowMark(tabId: number, x: number, y: number): void {
   if (!g) return;
   stopTimer(g.m);
   void queue(g, () => cmd(tabId, HL, { x: round(x - 9), y: round(y - 9), width: 18, height: 18, color: FILL, outlineColor: LINE }));
-  g.m = timer(() => { if (glows.get(tabId) === g) void queue(g, () => drawFrame(tabId)); }, 450);
+  g.m = timer(() => frame(tabId, g), 450);
 }
 
 export async function withoutGlow<T>(tabId: number, work: () => Promise<T>): Promise<T> {
@@ -47,10 +49,10 @@ export async function withoutGlow<T>(tabId: number, work: () => Promise<T>): Pro
   if (!g) return work();
   stopTimer(g.m);
   await queue(g, () => cmd(tabId, HIDE));
-  try { return await work(); } finally { if (glows.get(tabId) === g) void queue(g, () => drawFrame(tabId)); }
+  try { return await work(); } finally { frame(tabId, g); }
 }
 
 export function glowForget(tabId: number): void {
   const g = glows.get(tabId);
-  if (g) { stopTimer(g.i); stopTimer(g.m); glows.delete(tabId); }
+  if (g) drop(tabId, g);
 }

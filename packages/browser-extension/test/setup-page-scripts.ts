@@ -24,3 +24,31 @@ vi.mock('../src/mv3/permission-rules.js', async () => {
     getPermissionRules: () => compiled,
   };
 });
+
+// Tests read static SW tables from their source data; the build writes the same JSON to mv3/sw-rules.json.
+vi.mock('../src/mv3/sw-rules.js', async () => {
+  const { buildSwRules } = await import('../src/mv3/sw-data.js');
+  const raw = buildSwRules();
+  const compiled = {
+    roles: raw.roles,
+    noiseFrame: new RegExp(raw.noiseFrame, 'i'),
+    secretCol: new RegExp(raw.secretCol, 'i'),
+    userCol: new RegExp(raw.userCol, 'i'),
+    keys: raw.keys,
+    modifiers: raw.modifiers,
+    stepFlags: raw.stepFlags,
+    authHost: new RegExp(raw.authHost, 'i'),
+    authPath: new RegExp(raw.authPath, 'i'),
+    extraSecretKey: new RegExp(raw.extraSecretKey, 'i'),
+    nativePicker: new RegExp(raw.nativePicker),
+    frameRole: new RegExp(raw.frameRole, 'i'),
+    metricNames: new Set(raw.metricNames),
+    cookieKeys: raw.cookieKeys,
+    traceCats: raw.traceCats,
+  };
+  return {
+    compileSwRules: () => compiled,
+    ensureSwRules: async () => compiled,
+    getSwRules: () => compiled,
+  };
+});

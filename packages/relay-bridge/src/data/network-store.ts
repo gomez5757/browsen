@@ -194,9 +194,9 @@ function harEntry({ summary, responseHeaders, body, startedAt, timing }: StoredE
     .filter(([name]) => !omittedHeaders.has(name.trim().toLowerCase()))
     .map(([name, value]) => ({
       name: scrubText(name),
-      value: isSensitive(name.replaceAll('-', '_')) || /[?&=]/.test(value) ? redacted : scrubCollectionText(value),
+      value: hidesValue(name.replaceAll('-', '_')) ? redacted : scrubCollectionText(value),
     }));
-  const text = !strict && body !== undefined && summary.mime === 'text/plain' && !/[?=&]/.test(body)
+  const text = !strict && body !== undefined && summary.mime === 'text/plain'
     ? scrubBody(body) : undefined;
   return {
     startedDateTime: new Date(startedAt).toISOString(),

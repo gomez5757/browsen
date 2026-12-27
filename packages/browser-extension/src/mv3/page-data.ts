@@ -3,6 +3,7 @@ import { lookupRef } from './page-tree.js';
 import { isSecretName, REDACTED, redactSensitiveText, secretNameSource } from './redact-sensitive.js';
 import { pageScript } from './page-scripts.js';
 import { redactUrl } from './urls.js';
+import { getSwRules } from './sw-rules.js';
 
 type Target = TabSession['root'];
 interface TableSummary { index: number; frameUrl: string; caption: string; headers: string[]; rowCount: number }
@@ -14,7 +15,7 @@ export type TableScan = { count: number; closedShadow?: boolean; selected?: Fram
 export interface StateBlock { source: 'next' | 'nuxt' | 'react_query' | 'apollo' | 'json_ld'; text: string }
 export interface FetchResult { status: number; ok: boolean; contentType: string; url: string; text: string; truncated: boolean; binary?: boolean; bytes?: number | null }
 
-const STATE_LIMIT = 1_000_000, MAX_STATE_BYTES = 4 << 20, MAX_DATA_BYTES = 8 << 20, DATA_WORLD = 'browsen-data';
+const STATE_LIMIT = 1e6, MAX_STATE_BYTES = 4 << 20, MAX_DATA_BYTES = 8 << 20, DATA_WORLD = 'browsen-data';
 const cleanUrl = (raw: string) => { const u = parseUrl(raw); return u ? redactUrl(u.origin + u.pathname.replace(/;[^/]*/g, '')) : ''; };
 const jsonBytes = (v: unknown) => enc.encode(jStr(v)).byteLength;
 export const shadowReader = async (op: 7 | 13, ...helpers: string[]) =>
@@ -68,23 +69,23 @@ export async function extractTables(session: TabSession, opts: TableOptions): Pr
     const scans = await all(frames.map(readFrame)), tables: TableSummary[] = [];
     let remaining = MAX_DATA_BYTES - 128, truncated = false;
     for (const [i, scan] of scans.entries()) {
-      if (!scan?.summaries) continue;
+      const summaries = scan?.summaries;
+      if (!summaries) continue;
       const frameUrl = cleanUrl(frames[i]!.frame.url);
-      for (const { index, caption, headers, rowCount, truncated: cut } of scan.summaries) {
+      for (const { index, caption, headers, rowCount, truncated: cut } of summaries) {
         const summary = { index: offset + index, frameUrl, caption, headers, rowCount };
         if ((remaining -= jsonBytes(summary) + 1) < 0) return { tables, truncated: true };
         tables.push(summary);
         truncated ||= !!cut;
       }
-      truncated ||= scan.summaries.length < scan.count;
+      truncated ||= summaries.length < scan.count;
       offset += scan.count;
     }
     // A CDP isolated world may lack chrome.dom. A null shadowRoot alone proves nothing.
     type DomNode = { shadowRootType?: string; shadowRoots?: DomNode[]; children?: DomNode[]; contentDocument?: DomNode };
     const closed = (n?: DomNode): boolean | undefined => n && (n.shadowRootType === 'closed' ||
       n.shadowRoots?.some(closed) || n.children?.some(closed) || closed(n.contentDocument));
-    const targets = st(frames.map(f => f.target));
-    const closedShadow = scans.some(s => s?.closedShadow) || (!tables.length && (await all([...targets].map(async target => {
+    const closedShadow = scans.some(s => s?.closedShadow) || (!tables.length && (await all([...st(frames.map(f => f.target))].map(async target => {
       const n = await quiet(dataEval<number>(target, { expression: 'document.all.length' }));
       return !(n && n > 2000) && closed((await sendQ(target, DOM_DOC, { depth: -1, pierce: true }) as { root?: DomNode } | undefined)?.root);
     }))).some(Boolean));
@@ -116,13 +117,12 @@ export async function collectStateBlocks(session: TabSession): Promise<StateBloc
   return blocks;
 }
 
-const EXTRA_SECRET_KEY = /(?:^|[_-])(?:session|csrf|xsrf|auth|jwt|cookie)$/i;
 const JWT = 'eyJ[A-Za-z0-9_-]{8,}\\.eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}';
 const SECRET_VALUE = new RegExp(`^(?:${JWT}$|Bearer\\s+\\S{8,})`);
 const S_Q = '"(?:[^"\\\\]|\\\\[\\s\\S])*', S_U = S_Q + '(?:"|\\\\?$)';
 const STRINGS_RE = new RegExp(`(${S_Q}")(\\s*:\\s*)(${S_U})|${S_U}`, 'g');
 const BARE_TOKENS_RE = new RegExp(`\\b(?:${JWT}|Bearer\\s+[^\\s"\\\\,}\\]]{8,})`, 'g');
-const isSecretKey = (k: string) => isSecretName(k) || EXTRA_SECRET_KEY.test(k);
+const isSecretKey = (k: string) => isSecretName(k) || getSwRules().extraSecretKey.test(k);
 const readJsonStr = (q: string) => { try { return jParse(q) as string; } catch { return q.slice(1, q.endsWith('"') ? -1 : undefined); } };
 
 function maskSecrets(text: string): string {
@@ -132,9 +132,8 @@ function maskSecrets(text: string): string {
     ));
   } catch {
     return text.replace(STRINGS_RE, (m, k?: string, sep?: string, v?: string) =>
-      k !== undefined && v !== undefined
-        ? (isSecretKey(readJsonStr(k)) || SECRET_VALUE.test(readJsonStr(v)) ? `${k}${sep}"${REDACTED}"` : m)
-        : (SECRET_VALUE.test(readJsonStr(m)) ? `"${REDACTED}"` : m),
+      k ? (isSecretKey(readJsonStr(k)) || SECRET_VALUE.test(readJsonStr(v!)) ? `${k}${sep}"${REDACTED}"` : m)
+        : SECRET_VALUE.test(readJsonStr(m)) ? `"${REDACTED}"` : m,
     ).replace(BARE_TOKENS_RE, REDACTED);
   }
 }
@@ -151,7 +150,7 @@ export async function fetchInSession(session: TabSession, url: string, opts: { m
       const contextId = await isolatedWorld(root, frame.id, DATA_WORLD); session.check();
       const origin = await dataEval<string>(root, { contextId, expression: 'location.origin' }); session.check();
       if (req.origin !== origin) fail(E_OM);
-      const timeoutMs = clampNumber(session.left(), 1000, 30_000), maxChars = clamp(opts.maxChars, 500, 200_000, 20_000);
+      const timeoutMs = clampNumber(session.left(), 1000, 3e4), maxChars = clamp(opts.maxChars, 500, 2e5, 2e4);
       const key = `browsen-fetch:${uuid()}`;
       abortFetch = () => void sendQ(root, RT_EVAL, { contextId, expression: `globalThis[${jStr(key)}]?.abort()` });
       const res = await dataEval<FetchResult | { redirect: true } | null>(root, {

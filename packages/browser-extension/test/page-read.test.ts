@@ -391,15 +391,15 @@ it('keeps links within the size asked for', async () => {
   expect(size).toBeLessThanOrEqual(125);
 });
 
-it('deduplicates redacted link destinations, limits to 50 and omits the links key on request', async () => {
+it('deduplicates redacted link destinations, limits to 20 and omits the links key on request', async () => {
   const duplicate = ['First order', 'Second order'].map((text, index) =>
     attr('a', { href: `/orders?token=${index ? 'second' : 'first'}` }, text));
   const links = Array.from({ length: 51 }, (_, i) => attr('a', { href: `/orders/${i}` }, `Order ${i}`));
   const { session } = setUp({ id: 'main', document: new TestDocument(el('body', ...duplicate, ...links)) });
   const result = await readPageArticle(session);
-  expect(result.links).toHaveLength(50);
+  expect(result.links).toHaveLength(20);
   expect(result.links?.[0]).toEqual({ text: 'First order', href: 'https://reader.test/orders?token=REDACTED' });
-  expect(result.links?.[49]?.href).toBe('https://reader.test/orders/48');
+  expect(result.links?.[19]?.href).toBe('https://reader.test/orders/18');
   expect(await readPageArticle(session, { includeLinks: false })).not.toHaveProperty('links');
 });
 
@@ -450,7 +450,7 @@ it('caps DOM visits, depth and inspected links inside the isolated world', async
     deep, ...links, ...rest, el('p', 'Late sentinel'))) });
   const result = await readPageArticle(session);
   expect(result).toMatchObject({ text: 'Shallow', truncated: true });
-  expect(result.links).toHaveLength(50);
+  expect(result.links).toHaveLength(20);
   expect(visits).toBeGreaterThan(24_000);
   expect(visits).toBeLessThan(25_000);
 });
@@ -477,6 +477,17 @@ it('reads text inside open shadow roots and what their slots show', async () => 
   const { session } = setUp({ id: 'main', document });
   expect(await readPageArticle(session)).toMatchObject({ text: 'Light intro\n\nBloque Shadow visible\n\nOwner: Slotted name' });
   expect(await searched(session, { search: 'bloque shadow' })).toMatchObject({ matches: 1 });
+});
+
+it('prioritizes redacted token links, truncates long link text to 80 chars, and caps at 15 when text exceeds 8000 chars', async () => {
+  const fillers = Array.from({ length: 25 }, (_, i) => attr('a', { href: `/item/${i}` }, `Item ${i}`));
+  const tokenLink = attr('a', { href: '/auth?token=secret-value' }, 'L'.repeat(120));
+  const { session } = setUp({ id: 'main', document: new TestDocument(el('body', el('p', 'a'.repeat(8500)), ...fillers, tokenLink)) });
+  const result = await readPageArticle(session);
+  expect(result.links).toHaveLength(15);
+  expect(result.links?.[0]?.href).toBe('https://reader.test/auth?token=REDACTED');
+  expect(result.links?.[0]?.text).toHaveLength(78);
+  expect(result.links?.[0]?.text.endsWith('…')).toBe(true);
 });
 
 it.each([['कमरा खाली नहीं है ', 'रद्द'], ['مُحَمَّدٌ رَسُولٌ كَرِيمٌ ', 'شحنة']])('shows what it found in a long line of %s', async (filler, word) => {

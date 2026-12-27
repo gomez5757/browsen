@@ -238,10 +238,10 @@ describe('readPageTree', () => {
       return base(target, method, params);
     });
     const lines = (await api.readPageTree(session, {})).text.split('\n');
-    expect(lines.filter(line => line.includes('file input (hidden)'))).toHaveLength(10);
+    expect(lines.filter(line => line.includes('file input (hidden)'))).toHaveLength(5);
     expect(lines.at(-1)).toBe('... more hidden file inputs: filter by label');
     expect((await api.readPageTree(session, { filter: 'anexo 14' })).text).toMatch(/^\[e\d+\] file input \(hidden\) "Anexo 14"$/);
-    expect(limits).toEqual(['11', '50']);
+    expect(limits).toEqual(['6', '50']);
   });
 
   // Found by the tester on 2026-12-17: a display:none file input behind a styled label had no ref, so nothing could be uploaded.
@@ -464,8 +464,8 @@ describe('readPageTree', () => {
     const long = 'Párrafo de relleno '.repeat(30);
     const { session } = setUp({ nodes: { main: [root('Title', 'p'), ax('p', 'StaticText', long)] } });
     const tree = await api.readPageTree(session);
-    const kept = long.trim().slice(0, 300);
-    expect(tree.text).toBe(`${kept}… (+${long.trim().length - 300} chars: browsen_read)`);
+    const kept = long.trim().slice(0, 180);
+    expect(tree.text).toBe(`${kept}… (+${long.trim().length - 180} chars: browsen_read)`);
   });
 
   it('limits concurrent AX reads across root and child targets to four', async () => {
@@ -825,22 +825,24 @@ describe('readPageTree diff', () => {
     ] } });
 
     const tree = await api.readPageTree(session);
-    expect(tree.text).toContain('(+7 more in navigation)');
+    expect(tree.text).toContain('(+7 in navigation)');
     expect(tree.text).not.toContain('Nav 2');
     expect(tree.text).toContain('searchbox "Search site"');
-    expect(tree.text).toContain('Extra 6');
-    expect(tree.text).toContain('(+5 more rows)');
+    expect(tree.text).toContain('Extra 1');
+    expect(tree.text).toContain('(+5 links)');
+    expect(tree.text).not.toContain('Extra 6');
+    expect(tree.text).toContain('(+5 rows)');
     expect(tree.text).toContain('R0A | R0B');
     expect(tree.text).toContain('R1A | R1B');
     expect(tree.text).not.toContain('R2A');
-    expect(tree.text).toContain('(+9 more links)');
+    expect(tree.text).toContain('(+9 links)');
     expect(tree.text).not.toContain('ItemLink 2');
-    expect(tree.text).toContain('(+8 similar items)');
+    expect(tree.text).toContain('(+8 items)');
     expect(tree.text).not.toContain('Card 2');
 
     const filtered = await api.readPageTree(session, { filter: 'Card 8' });
     expect(filtered.text).toContain('## Card 8');
-    expect(filtered.text).not.toContain('similar items');
+    expect(filtered.text).not.toContain('items)');
 
     const filteredRow = await api.readPageTree(session, { filter: 'R5A' });
     expect(filteredRow.text).toBe('R5A | R5B');
@@ -1262,5 +1264,138 @@ describe('page text and refs', () => {
     expect(axCalls()).toHaveLength(5);
     expect((await api.readPageTree(session, { maxChars: 5 })).truncated).toBe(true);
     expect(axCalls()).toHaveLength(10);
+  });
+});
+
+describe('readPageTree fail-safe diff cache', () => {
+  function makeProbeEnv(initialUrl = MAIN.url) {
+    type FakeEl = {
+      localName: string;
+      value?: string;
+      checked?: boolean;
+      indeterminate?: boolean;
+      selectedIndex?: number;
+      disabled?: boolean;
+      readOnly?: boolean;
+      hidden?: boolean;
+      multiple?: boolean;
+      options?: { selected: boolean }[];
+      files?: { length: number };
+      textContent?: string;
+      shadowRoot?: object | null;
+      attrs?: Record<string, string>;
+      hasAttribute?: (name: string) => boolean;
+      getAttribute?: (name: string) => string | null;
+    };
+    const elements: FakeEl[] = [];
+    const sheets: { disabled: boolean; href: string; media: { mediaText: string }; rules?: { cssText: string }[]; xorigin?: boolean }[] = [];
+    const observers: { cb: () => void; disconnected: boolean }[] = [];
+    const adoptedStyleSheets: object[] = [];
+    const location = { href: initialUrl };
+    const document: Record<string, unknown> = {
+      documentElement: {},
+      activeElement: null as FakeEl | null,
+      adoptedStyleSheets,
+      querySelector: (sel: string) => sel === 'iframe,frame' ? elements.find(e => e.localName === 'iframe' || e.localName === 'frame') ?? null : null,
+      getElementsByTagName: (tag: string) => tag === '*' ? elements : [],
+      get styleSheets() {
+        return sheets.map(s => ({
+          disabled: s.disabled,
+          href: s.href,
+          media: s.media,
+          get cssRules() {
+            if (s.xorigin) throw new Error('SecurityError');
+            return s.rules;
+          },
+        }));
+      },
+    };
+    class FakeMO {
+      cb: () => void;
+      constructor(cb: () => void) { this.cb = cb; observers.push({ cb, disconnected: false }); }
+      observe() {}
+      disconnect() { const entry = observers.find(o => o.cb === this.cb); if (entry) entry.disconnected = true; }
+    }
+    const Element = { prototype: { attachShadow: function (this: FakeEl, init: { mode: string }) { if (init.mode === 'open') this.shadowRoot = {}; return {}; } } };
+    const sandbox = { document, location, MutationObserver: FakeMO, Element, Symbol, WeakMap, Math, Object, String };
+    return {
+      elements, sheets, observers, adoptedStyleSheets, location, document, Element,
+      mutate: () => { for (const o of observers) if (!o.disconnected) o.cb(); },
+      evaluate: (expr: string) => expr.includes('browsen.dp') ? { result: { value: runInNewContext(expr, sandbox) } } : undefined,
+    };
+  }
+
+  it('serves unchanged:true from cache without re-reading AX only when probe confirms clean state', async () => {
+    const env = makeProbeEnv();
+    const input = { localName: 'input', value: 'hello', checked: false, selectedIndex: -1, disabled: false };
+    env.elements.push(input);
+    env.sheets.push({ disabled: false, href: '', media: { mediaText: '' }, rules: [{ cssText: 'body { color: black; }' }] });
+    env.document.activeElement = input;
+    const { session, axCalls } = setUp({ nodes: { main: [root('Title'), button(1)] }, evaluate: env.evaluate });
+    expect((await api.readPageTree(session, { diff: true })).diff).toBe(false);
+    expect(axCalls()).toHaveLength(1);
+    const hit = await api.readPageTree(session, { diff: true });
+    expect(hit).toMatchObject({ diff: true, unchanged: true, unchangedLines: 1, text: '(no changes since last read)' });
+    expect(axCalls()).toHaveLength(1);
+  });
+
+  it.each([
+    ['mutation observer dirty', (env: ReturnType<typeof makeProbeEnv>) => { env.mutate(); }],
+    ['input.value changed', (env: ReturnType<typeof makeProbeEnv>) => { env.elements[0]!.value = 'changed'; }],
+    ['checkbox.checked changed', (env: ReturnType<typeof makeProbeEnv>) => { env.elements[1]!.checked = true; }],
+    ['select.selectedIndex changed', (env: ReturnType<typeof makeProbeEnv>) => { env.elements[2]!.selectedIndex = 1; }],
+    ['select.multiple option changed', (env: ReturnType<typeof makeProbeEnv>) => { env.elements[3]!.options![1]!.selected = true; }],
+    ['control disabled changed', (env: ReturnType<typeof makeProbeEnv>) => { env.elements[0]!.disabled = true; }],
+    ['activeElement focus changed', (env: ReturnType<typeof makeProbeEnv>) => { env.document.activeElement = env.elements[1]!; }],
+    ['iframe added', (env: ReturnType<typeof makeProbeEnv>) => { env.elements.push({ localName: 'iframe' }); }],
+    ['frame added', (env: ReturnType<typeof makeProbeEnv>) => { env.elements.push({ localName: 'frame' }); }],
+    ['open shadowRoot present', (env: ReturnType<typeof makeProbeEnv>) => { env.elements[0]!.shadowRoot = {}; }],
+    ['attachShadow called (closed)', (env: ReturnType<typeof makeProbeEnv>) => { env.Element.prototype.attachShadow.call(env.elements[0]!, { mode: 'closed' }); }],
+    ['web component present', (env: ReturnType<typeof makeProbeEnv>) => { env.elements.push({ localName: 'my-widget' }); }],
+    ['declarative shadow template present', (env: ReturnType<typeof makeProbeEnv>) => { env.elements.push({ localName: 'template', hasAttribute: (n: string) => n === 'shadowrootmode' }); }],
+    ['CSSOM insertRule', (env: ReturnType<typeof makeProbeEnv>) => { env.sheets[0]!.rules!.push({ cssText: '.hide { display: none; }' }); }],
+    ['CSSOM rule mutated', (env: ReturnType<typeof makeProbeEnv>) => { env.sheets[0]!.rules![0]!.cssText = 'body { display: none; }'; }],
+    ['CSSOM sheet disabled', (env: ReturnType<typeof makeProbeEnv>) => { env.sheets[0]!.disabled = true; }],
+    ['CSSOM media changed', (env: ReturnType<typeof makeProbeEnv>) => { env.sheets[0]!.media = { mediaText: 'print' }; }],
+    ['CSSOM cross-origin SecurityError', (env: ReturnType<typeof makeProbeEnv>) => { env.sheets.push({ disabled: false, href: 'https://cdn.other.test/a.css', media: { mediaText: '' }, xorigin: true }); }],
+    ['CSSOM > 200 rules', (env: ReturnType<typeof makeProbeEnv>) => { env.sheets[0]!.rules = Array.from({ length: 201 }, (_, i) => ({ cssText: `.c${i}{}` })); }],
+    ['adoptedStyleSheets present', (env: ReturnType<typeof makeProbeEnv>) => { env.adoptedStyleSheets.push({}); }],
+    ['URL changed (SPA)', (env: ReturnType<typeof makeProbeEnv>) => { env.location.href = MAIN.url + 'next'; }],
+  ])('invalidates diff cache on %s and performs a real AX read', async (_reason, trigger) => {
+    const env = makeProbeEnv();
+    const textInput = { localName: 'input', value: 'a', checked: false, selectedIndex: -1, disabled: false };
+    const checkbox = { localName: 'input', value: 'on', checked: false, selectedIndex: -1, disabled: false };
+    const select = { localName: 'select', value: 'x', selectedIndex: 0, disabled: false };
+    const multi = { localName: 'select', value: 'x', selectedIndex: 0, disabled: false, multiple: true, options: [{ selected: true }, { selected: false }] };
+    env.elements.push(textInput, checkbox, select, multi);
+    env.sheets.push({ disabled: false, href: '', media: { mediaText: '' }, rules: [{ cssText: 'body { color: black; }' }] });
+    env.document.activeElement = textInput;
+    const { session, axCalls } = setUp({ nodes: { main: [root('Title'), button(1)] }, evaluate: env.evaluate });
+    expect((await api.readPageTree(session, { diff: true })).diff).toBe(false);
+    expect(axCalls()).toHaveLength(1);
+    trigger(env);
+    await api.readPageTree(session, { diff: true });
+    expect(axCalls()).toHaveLength(2);
+  });
+
+  it('invalidates diff cache when the probe throws or returns invalid data or session.navs changes', async () => {
+    const env = makeProbeEnv();
+    env.elements.push({ localName: 'input', value: 'a', checked: false, selectedIndex: -1, disabled: false });
+    let failProbe = false;
+    const { session, axCalls } = setUp({
+      nodes: { main: [root('Title'), button(1)] },
+      evaluate: expr => failProbe ? (() => { throw new Error('Eval failed'); })() : env.evaluate(expr),
+    });
+    expect((await api.readPageTree(session, { diff: true })).diff).toBe(false);
+    expect(axCalls()).toHaveLength(1);
+    failProbe = true;
+    await api.readPageTree(session, { diff: true });
+    expect(axCalls()).toHaveLength(2);
+    failProbe = false;
+    await api.readPageTree(session, { diff: true });
+    expect(axCalls()).toHaveLength(3);
+    session.navs = 99;
+    await api.readPageTree(session, { diff: true });
+    expect(axCalls()).toHaveLength(4);
   });
 });

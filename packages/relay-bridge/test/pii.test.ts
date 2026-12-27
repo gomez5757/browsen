@@ -1,7 +1,7 @@
 import fc from 'fast-check';
 import { expect, it, vi } from 'vitest';
 import { hideLabelled, isSensitive, scrubText } from '../src/data/scrub.js';
-import { PiiScrubber } from '../src/pii/scrubber.js';
+import { PiiScrubber, redactSessionSecrets, registerSessionSecret, trackScopedSecrets } from '../src/pii/scrubber.js';
 import { BatchedRecorder, ConsoleBuffer, replaceLiteral, sanitizeOutput } from '../src/security/log-sanitizer.js';
 
 const destination = { sessionId: 'session', sourceOrigin: 'https://shop.test', targetField: 'payment-form/iban' };
@@ -388,5 +388,38 @@ it('keeps the number that names a listing photo, and still hides phones and card
   for (const url of ['https://img4.idealista.com/blur/WEB_LISTING/0/id.pro.es.image.master/ab/cd/1234567890.jpg',
     'https://static.fotocasa.es/images/612345678.webp?rule=original']) expect(scrubText(url), url).toBe(url);
   for (const text of ['https://wa.me/34612345678', 'https://shop.test/a.jpg?tel=612345678', 'llama al 612345678.jpg',
-    'https://shop.test/612345678.jpg/perfil']) expect(scrubText(text), text).not.toContain('612345678');
+    'https://shop.test/612345678.jpg/perfil', 'https://cdn.test/user/612345678/avatar.jpg',
+    'https://612345678.cdn.test/avatar.jpg']) expect(scrubText(text), text).not.toContain('612345678');
+  expect(scrubText('https://cdn.test/user/4111111111111111/avatar.png')).not.toContain('4111111111111111');
+});
+
+it('redacts encoded Bearer session secrets across %20, +, %2520 and iterative decoding layers', () => {
+  const canary = 'CANARY_JWT_TOKEN_1234567890';
+  const cases = [
+    `https://app.example.test/img/photo-Bearer%20${canary}.jpg`,
+    `https://app.example.test/img/photo-Bearer%2520${canary}.jpg`,
+    `https://app.example.test/img/photo-Bearer%252520${canary}.jpg`,
+    `https://app.example.test/img/photo-Bearer+${canary}.jpg`,
+    `https://app.example.test/img/photo-%42earer%20${canary}.jpg`,
+    `{"title":"Aviso","detail":"Clave filtrada: Bearer%20${canary}","url":"https://x.test/"}`,
+    `{"title":"Aviso","detail":"Clave filtrada: Bearer%2520${canary}","url":"https://x.test/"}`,
+  ];
+  for (const input of cases) expect(sanitizeOutput(input), input).not.toContain(canary);
+  registerSessionSecret(`Bearer ${canary}`);
+  for (const input of cases) expect(redactSessionSecrets(input), input).not.toContain(canary);
+  const untrack = trackScopedSecrets(new Set(['scoped secret val']));
+  try {
+    for (const encoded of ['scoped secret val', 'scoped%20secret%20val', 'scoped+secret+val', 'scoped%2520secret%2520val', 'scoped%252520secret%252520val']) {
+      expect(redactSessionSecrets(`url?x=${encoded}`), encoded).not.toContain('secret');
+    }
+  } finally { untrack(); }
+});
+
+it('keeps 13-digit Unix millisecond timestamps while still redacting real phones and cards', () => {
+  for (const text of ['changed-1766836249123', 'changed-1700000000004', 'ts=1700000000000', '1999999999999', 'ts=1400000000000']) {
+    expect(sanitizeOutput(text), text).toBe(text);
+  }
+  for (const secret of ['4111111111119', '4111111111111111', '+1700000000000', 'Tel: 1700000000000', '612345678', '+34 612 345 678']) {
+    expect(sanitizeOutput(secret), secret).toContain('[REDACTED]');
+  }
 });

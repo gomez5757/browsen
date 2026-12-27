@@ -9,7 +9,7 @@ export type PanicAck = { epoch: number; latched: true; revokedAt: number };
 export const PROTOCOL_VERSION = 2, MIN_PROTOCOL_VERSION = 1, MAX_PDF_BYTES = 12_000_000;
 // Opt-in ceiling. The service worker still offers v2.
 export const MAX_PROTOCOL_VERSION = 3;
-export const isId = (v: unknown): v is string => isStr(v) && v.length > 0 && v.length <= 256 && v.trim() === v;
+export const isId = (v: unknown): v is string => isStr(v) && !!v && v.length <= 256 && v.trim() === v;
 const isNonNegInt = (v: unknown): v is number => isInt(v) && v >= 0;
 const exactKeys = (o: unknown, spec: string): o is Record<string, unknown> => {
   if (!isRecord(o)) return false;
@@ -18,26 +18,27 @@ const exactKeys = (o: unknown, spec: string): o is Record<string, unknown> => {
   for (const k in o) { if (!hasOwn(o, k) || !keys.includes(k)) return false; n++; }
   return n === keys.length;
 };
-const originOf = (u: URL) => `${u.protocol}//${u.hostname.replace(/\.$/, '')}${u.port ? ':' + u.port : ''}`;
+const hostOf = (u: URL) => u.hostname.replace(/\.$/, '');
+const originOf = (u: URL, h = hostOf(u)) => `${u.protocol}//${h}${u.port && ':' + u.port}`;
 
 export function normalizeSitePattern(input: string): string | undefined {
   const p = input.trim(), origin = isWeb(p), wild = p.startsWith('*.');
-  const auth = origin ? p.replace(/^https?:\/\//i, '').replace(/\/$/, '') : wild ? p.slice(2) : p;
+  const auth = origin ? p.replace(/^https?:\/\/|\/$/gi, '') : wild ? p.slice(2) : p;
   if (!auth || p.length > 512 || /[\s\\/?#@%*]/.test(auth) || (!origin && auth.includes(':') && !/^\[[a-f\d:]+\]$/i.test(auth))) return;
   const u = parseUrl(origin ? p : `https://${auth}`);
   if (!u) return;
-  const host = u.hostname.replace(/\.$/, '');
-  if (!host.startsWith('[') && !host.split('.').every(l => /^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/.test(l))) return;
-  if (wild && (host.startsWith('[') || /^[\d.]+$/.test(host))) return;
-  return origin ? originOf(u) : wild ? `*.${host}` : host;
+  const host = hostOf(u);
+  if (host[0] !== '[' && !host.split('.').every(l => /^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/.test(l))) return;
+  if (wild && (host[0] === '[' || /^[\d.]+$/.test(host))) return;
+  return origin ? originOf(u, host) : wild ? `*.${host}` : host;
 }
 
 export function blockedSiteOrigin(policy: SitePolicy | null, value: unknown): string | undefined {
   if (!isStr(value) || (policy && !policy.allow.length && !policy.block.length)) return;
   const u = parseUrl(value);
   if (!u) return;
-  if (u.protocol !== 'http:' && u.protocol !== 'https:') return !policy || policy.allow.length ? u.origin : undefined;
-  const host = u.hostname.replace(/\.$/, ''), orig = originOf(u);
+  if (!/^https?:$/.test(u.protocol)) return !policy || policy.allow.length ? u.origin : undefined;
+  const host = hostOf(u), orig = originOf(u, host);
   const m = (p: string) => p === orig || (p.startsWith('*.') ? host.endsWith(p.slice(1)) : !p.includes('://') && (host === p || host.endsWith('.' + p)));
   if (!policy || policy.block.some(m) || (policy.allow.length && !policy.allow.some(m))) return u.origin;
 }
@@ -47,22 +48,19 @@ function parseCapList(input: unknown): string[] | undefined {
   const seen = st<string>();
   for (let i = 0; i < input.length; i++) {
     const v = input[i];
-    if (!hasOwn(input, i) || !isStr(v) || v.length > 64 || !/^[a-z][a-z0-9-]*$/.test(v) || seen.has(v)) return;
+    if (!hasOwn(input, i) || !isStr(v) || !/^[a-z][a-z\d-]{0,63}$/.test(v) || seen.has(v)) return;
     seen.add(v);
   }
   return [...seen];
 }
 
-export function parseHandshakeResponse(input: unknown): { ok: true; version: number; capabilities: { features: string[]; security: string[] } } | { ok: false; code: string } | undefined {
+export function parseHandshakeResponse(input: unknown): { ok: true; version: number; capabilities: { features: string[]; security: string[] } } | undefined {
   if (exactKeys(input, 'ok,version,capabilities') && input.ok === true) {
     const { version, capabilities: cap } = input;
     if (isInt(version) && version > 0 && version <= MAX_PROTOCOL_VERSION && exactKeys(cap, 'features,security')) {
       const features = parseCapList(cap.features), security = parseCapList(cap.security);
       if (features && security && !security.some(n => features.includes(n))) return { ok: true, version, capabilities: { features, security } };
     }
-  } else if (exactKeys(input, 'ok,code') && input.ok === false && isStr(input.code) &&
-      /^(?:INVALID_HANDSHAKE|(?:VERSION|CAPABILITY)_INCOMPATIBLE|SECURITY_DOWNGRADE)$/.test(input.code)) {
-    return { ok: false, code: input.code };
   }
 }
 
@@ -89,19 +87,19 @@ export function parseHostSitePolicy(input: unknown): { connectionId: string; pan
 export function parseDocumentRef(input: unknown): { profileId: string; tabId: number; frameId: number; documentId: string; generation: number } | undefined {
   if (exactKeys(input, 'profileId,tabId,frameId,documentId,generation') &&
       isId(input.profileId) && isNonNegInt(input.tabId) && isNonNegInt(input.frameId) && isId(input.documentId) && isNonNegInt(input.generation)) {
-    return { profileId: input.profileId, tabId: input.tabId, frameId: input.frameId, documentId: input.documentId, generation: input.generation };
+    return { ...input } as { profileId: string; tabId: number; frameId: number; documentId: string; generation: number };
   }
 }
 
 export function safeFilePart(value: string, fallback: string, limit = 120): string {
   const clean = value.replace(/[<>:"/\\|?*\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, '_').trim().slice(0, limit).replace(/[. \uD800-\uDBFF]+$/u, '') || fallback;
-  return /^(?:con|prn|aux|nul|(?:com|lpt)[0-9¹²³]) *(?:\.|$)/i.test(clean) ? '_' + clean.slice(0, limit - 1) : clean;
+  return /^(?:con|prn|aux|nul|(?:com|lpt)[\d¹²³]) *(?:\.|$)/i.test(clean) ? '_' + clean.slice(0, limit - 1) : clean;
 }
 
 export const downloadFolder = (folder: unknown, url: string): string =>
   'Browsen/' + safeFilePart(isStr(folder) ? folder : parseUrl(url)?.hostname ?? '', 'page');
 
 export function datedFileStem(name: string, extension: string, d = new Date()): string {
-  const p = (n: number) => String(n).padStart(2, '0');
+  const p = (n: number) => n < 10 ? '0' + n : n;
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}-${safeFilePart(name, 'page', 109 - extension.length)}`;
 }

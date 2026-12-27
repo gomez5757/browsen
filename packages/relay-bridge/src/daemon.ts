@@ -2,9 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { EvalStepSchema, OriginSchema } from '@browsen/core-protocol';
 import { permissionLevel } from './recipes/plans.js';
 import { IsolatedSessionManager } from './isolated-session.js';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { blockedSiteOrigin, CollectSchema, ExtensionViewerPayloadSchema, HandshakeRequestSchema, negotiateCapabilities, PROTOCOL_VERSION, type SitePolicy } from '@browsen/core-protocol';
 import { startBridge } from '@browsen/native-host';
@@ -15,6 +15,7 @@ import { scrubPart, scrubText } from './data/scrub.js';
 import { CollectJobs, type CollectChunk } from './data/collect-jobs.js';
 import { parseRecording, saveRecording } from './io/recording.js';
 import { savePdf } from './io/pdf.js';
+import { writeVerifiedFile } from './io/verified-file.js';
 import { agentTools, createAgentToolContext, LONG_EXEC_MS, runAgentTool, type CallExtension } from './agent-tools.js';
 import { BatchReads, unsupportedBatch } from './jobs/batch.js';
 import { detectPasswordManagers, PasswordManagerHub } from './auth/password-managers.js';
@@ -265,7 +266,7 @@ class ClientScope {
       if (action === 'space.close') {
         if (!value.skippedActive) {
           for (const [id, group] of this.tabs) if (group === owner) this.tabs.delete(id);
-          this.spaces.delete(owner.space);
+          for (const [key, group] of this.spaces) if (group === owner) this.spaces.delete(key);
         }
         this.#forgetLast();
         return { ok: true, result: { ...value, space: scrubText(owner.space) } };
@@ -337,31 +338,54 @@ async function addPdfFiles(result: Record<string, Json>, saves?: PdfSaves): Prom
 
 const resultsDir = () => join(homedir(), '.browsen', 'results');
 const RESULT_TTL_MS = 24 * 60 * 60 * 1000;
+const MAX_SAVED_RESULT_BYTES = 8 * 1024 * 1024;
+
+function ensurePrivateResultsDir(dir: string): void {
+  const existing = lstatSync(dir, { throwIfNoEntry: false });
+  if (existing && (existing.isSymbolicLink() || !existing.isDirectory())) throw new Error('RESULT_SAVE_FAILED');
+  const parent = dirname(dir);
+  const parentInfo = lstatSync(parent, { throwIfNoEntry: false });
+  if (parentInfo && (parentInfo.isSymbolicLink() || !parentInfo.isDirectory())) throw new Error('RESULT_SAVE_FAILED');
+  if (!existing) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const after = lstatSync(dir);
+  if (after.isSymbolicLink() || !after.isDirectory()) throw new Error('RESULT_SAVE_FAILED');
+  if (process.platform !== 'win32') chmodSync(dir, 0o700);
+}
 
 /** Saved eval values hold page data: they do not outlive a day. */
 export function pruneResults(dir = resultsDir(), now = Date.now()): void {
-  if (!existsSync(dir)) return;
+  const info = lstatSync(dir, { throwIfNoEntry: false });
+  if (!info || info.isSymbolicLink() || !info.isDirectory()) return;
   for (const name of readdirSync(dir)) {
     if (!name.endsWith('.json')) continue;
     const file = join(dir, name);
-    try { if (now - lstatSync(file).mtimeMs > RESULT_TTL_MS) rmSync(file); } catch { /* another daemon removed it */ }
+    try {
+      const entry = lstatSync(file);
+      if (entry.isSymbolicLink() || !entry.isFile()) continue;
+      if (now - entry.mtimeMs > RESULT_TTL_MS) rmSync(file);
+    } catch { /* another daemon removed it */ }
   }
 }
 
-/** A large eval value goes to a file, already redacted, instead of the reply. */
-function saveEvalResults(result: Record<string, Json>): Record<string, Json> {
+async function saveEvalEntry(entry: Record<string, Json>, dir = resultsDir()): Promise<Record<string, Json>> {
+  if (entry.save !== true) return entry;
+  const { value, save: _save, ...rest } = entry;
+  const text = JSON.stringify(value ?? null);
+  const bytes = Buffer.from(text);
+  ensurePrivateResultsDir(dir);
+  pruneResults(dir);
+  const file = join(dir, `${randomUUID()}.json`);
+  await writeVerifiedFile(file, bytes, MAX_SAVED_RESULT_BYTES);
+  return { ...rest, file, bytes: bytes.length, ...(Array.isArray(value) && { items: value.length }) };
+}
+
+/** A large eval value goes to a private, verified file, already redacted, instead of the reply. */
+export async function saveEvalResults(result: Json, action = 'tab.run', dir = resultsDir()): Promise<Json> {
+  if (!objectValue(result)) return result;
+  if (action === 'tab.eval') return saveEvalEntry(result, dir);
   if (!Array.isArray(result.results)) return result;
-  return { ...result, results: result.results.map(step => {
-    if (!objectValue(step) || step.do !== 'eval' || step.save !== true) return step;
-    const { value, save, ...rest } = step;
-    const text = JSON.stringify(value);
-    const dir = resultsDir();
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    pruneResults(dir);
-    const file = join(dir, `${randomUUID()}.json`);
-    writeFileSync(file, text, { mode: 0o600, flag: 'wx' });
-    return { ...rest, file, bytes: Buffer.byteLength(text), ...(Array.isArray(value) && { items: value.length }) };
-  }) };
+  return { ...result, results: await Promise.all(result.results.map(step =>
+    objectValue(step) && step.do === 'eval' && step.save === true ? saveEvalEntry(step, dir) : step)) };
 }
 
 const nameOf = (file: Json | undefined) => file !== undefined && objectValue(file) && typeof file.filename === 'string'
@@ -687,7 +711,6 @@ export async function startDaemon(options: DaemonOptions = {}) {
       extensionWaiters.add(done);
     });
   }
-  const firefox: { latestSnapshot: Json } = { latestSnapshot: null };
   let firefoxPeer: BridgePeer | undefined;
   const pending = new Map<string, { extension: Extension; action: string; internal: boolean; activity: Activity | undefined; pdfs?: PdfSaves;
     tools: ReturnType<typeof createAgentToolContext>;
@@ -792,7 +815,6 @@ export async function startDaemon(options: DaemonOptions = {}) {
     }
     shutdown = isolatedSessions.closeAll();
     panicActive = true;
-    firefox.latestSnapshot = null;
     panic.abort('PANIC_ACTIVE');
     for (const request of pending.values()) if (!request.stopped) request.finish({ ok: false, error: 'PANIC_ACTIVE' });
     if (source) affected.set(source.browser, source.panicId);
@@ -1068,7 +1090,6 @@ export async function startDaemon(options: DaemonOptions = {}) {
           const extension = extensions.get(peer);
           if (message.type === 'extension:firefox-structure') {
             firefoxPeer = peer;
-            if (!panicActive) firefox.latestSnapshot = scrubResult(message.snapshot);
             await write({ type: 'host:firefox-structure-received' });
           } else if (message.type === 'extension:hello' && !extension) {
             const registered: Extension = {
@@ -1147,15 +1168,32 @@ export async function startDaemon(options: DaemonOptions = {}) {
                 let result: Result;
                 try {
                   if (image?.startsWith('del-sched:')) {
-                    await schedules.manage({ action: 'remove', scheduleId: image.slice(10) }).catch(() => undefined);
+                    await schedules.manage({ action: 'remove', scheduleId: image.slice(10) });
                   } else if (image?.startsWith('del-recipe:')) {
                     const recipeId = image.slice(11);
-                    await toolContext.recipes.remove(recipeId).catch(() => undefined);
+                    const recipePath = /^[a-z0-9][a-z0-9_-]{0,63}$/.test(recipeId)
+                      ? join(toolContext.recipes.dir, `${recipeId}.json`)
+                      : undefined;
+                    const recipeBackup = recipePath && existsSync(recipePath) && lstatSync(recipePath).isFile()
+                      ? readFileSync(recipePath) : null;
                     const current = await schedules.manage({ action: 'list' }) as { schedules?: { scheduleId: string; recipeId: string }[] };
-                    for (const item of current.schedules ?? []) {
-                      if (item.recipeId === recipeId) {
-                        await schedules.manage({ action: 'remove', scheduleId: item.scheduleId }).catch(() => undefined);
+                    const matching = (current.schedules ?? []).filter(item => item.recipeId === recipeId);
+                    await toolContext.recipes.remove(recipeId);
+                    try {
+                      for (const item of matching) {
+                        await schedules.manage({ action: 'remove', scheduleId: item.scheduleId });
                       }
+                    } catch (error) {
+                      if (recipePath && recipeBackup) {
+                        const tmp = join(toolContext.recipes.dir, `.${recipeId}.${randomUUID()}.tmp`);
+                        try {
+                          writeFileSync(tmp, recipeBackup, { flag: 'wx', mode: 0o600 });
+                          renameSync(tmp, recipePath);
+                        } finally {
+                          rmSync(tmp, { force: true });
+                        }
+                      }
+                      throw error;
                     }
                   }
                   const [rawRecipes, rawSchedules] = await Promise.all([
@@ -1287,9 +1325,22 @@ export async function startDaemon(options: DaemonOptions = {}) {
                     return { videoError, ...(videoError === 'RECORDING_EMPTY' && { videoHint: 'The steps ran, but there is no video: pages with frames, canvas or video are never filmed, because what they show cannot be hidden. Use browsen_screenshot there.' }) };
                   });
                 const files = addPdfFiles(rest, request.pdfs).then(files => finishSecretRun(files, request.secrets, secretDeps));
-                void Promise.all([files, video]).then(([files, video]) => request.finish({ ok: true,
-                  // The video and PDF entries are the daemon's own file paths: scrubbing took a number in them for a phone.
-                  result: attachSecrets({ ...saveEvalResults(keepFileNames(files.result, scrubActionResult('tab.run', files.result))), ...video, ...capture }, files.attach) }));
+                void Promise.all([files, video]).then(async ([files, video]) => {
+                  try {
+                    // The video and PDF entries are the daemon's own file paths: scrubbing took a number in them for a phone.
+                    const saved = await saveEvalResults(keepFileNames(files.result, scrubActionResult('tab.run', files.result)), 'tab.run');
+                    request.finish({ ok: true, result: attachSecrets({ ...(saved as Record<string, Json>), ...video, ...capture }, files.attach) });
+                  } catch {
+                    request.finish({ ok: false, error: 'RESULT_SAVE_FAILED' });
+                  }
+                });
+                continue;
+              }
+              if (message.ok && !request.internal && request.action === 'tab.eval') {
+                void saveEvalResults(scrubActionResult('tab.eval', result), 'tab.eval').then(
+                  saved => request.finish({ ok: true, result: saved }),
+                  () => request.finish({ ok: false, error: 'RESULT_SAVE_FAILED' }),
+                );
                 continue;
               }
               // The extension refused the whole run, so the page never got the new password.
@@ -1425,13 +1476,15 @@ export async function startDaemon(options: DaemonOptions = {}) {
           }
           if (action === 'tab.eval') {
             const input = z.strictObject({ tabId: z.int().nonnegative(), expectedOrigin: OriginSchema.optional(),
-              code: z.string(), world: z.enum(['ISOLATED', 'MAIN']).default('ISOLATED') }).safeParse(args);
+              code: z.string(), world: z.enum(['ISOLATED', 'MAIN']).default('ISOLATED'),
+              timeoutMs: z.int().min(1).max(30_000).optional(), saveResult: z.boolean().optional() }).safeParse(args);
             if (!input.success) {
               await reply(requestId, { ok: false, error: 'INVALID_REQUEST' });
               continue;
             }
-            const { tabId, expectedOrigin, ...step } = input.data;
-            args = { tabId, ...(expectedOrigin !== undefined ? { expectedOrigin } : {}), steps: [{ do: 'eval', ...step }] };
+            const { tabId, expectedOrigin, code, world, timeoutMs, saveResult } = input.data;
+            const step = { do: 'eval', code, world, ...(timeoutMs !== undefined && { timeoutMs }), ...(saveResult !== undefined && { saveResult }) };
+            args = { tabId, ...(expectedOrigin !== undefined ? { expectedOrigin } : {}), steps: [step] };
             action = 'tab.run';
           }
           const recordingRecipe = action === 'browsen_recipe_run' && args !== null &&
@@ -1649,7 +1702,6 @@ export async function startDaemon(options: DaemonOptions = {}) {
       acknowledgedPanic(peer);
       if (firefoxPeer === peer) {
         firefoxPeer = undefined;
-        firefox.latestSnapshot = null;
       }
       for (const request of pending.values()) {
         if (request.extension.peer === peer) {

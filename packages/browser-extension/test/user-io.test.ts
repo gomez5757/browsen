@@ -401,6 +401,26 @@ describe('handover', () => {
     expect(tabs.onRemoved.listeners.size).toBe(0);
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('redacts sensitive data and URLs in handover notification, card and link', async () => {
+    const { notifications, tabs } = setUp();
+    tabs.get.mockResolvedValue({ id: 7, url: 'https://example.test/reset/abcdef1234567890?token=secret123' });
+    const message = 'Visita https://u:p@example.test/?token=secret123 con Bearer CANARY_TOKEN_9999 y ana@example.test';
+    const waiting = await handover({ tabId: 7, reason: 'manual_step', message, timeoutMs: 0 });
+    expect(waiting.link).not.toContain('abcdef1234567890');
+    expect(waiting.link).not.toContain('secret123');
+    const [, options] = notifications.create.mock.calls[0]!;
+    expect(options.message).not.toContain('secret123');
+    expect(options.message).not.toContain('CANARY_TOKEN_9999');
+    expect(options.message).not.toContain('ana@example.test');
+    expect(options.message).not.toContain('u:p@');
+    const card = vi.mocked(showHandoverCard).mock.lastCall?.[1];
+    expect(card?.agent).not.toContain('secret123');
+    expect(card?.agent).not.toContain('CANARY_TOKEN_9999');
+    expect(card?.agent).not.toContain('ana@example.test');
+    expect(pendingApprovals()[0]?.text).not.toContain('CANARY_TOKEN_9999');
+    await handover({ handoverId: waiting.handoverId!, end: true });
+  });
 });
 
 function download(overrides: Partial<chrome.downloads.DownloadItem> = {}): chrome.downloads.DownloadItem {

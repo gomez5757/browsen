@@ -209,6 +209,39 @@ const cdpFields = new Map([
   ['Runtime.callFunctionOn', 'functionDeclaration'], ['PG_ADD_DOC', 'source'], ['Page.addScriptToEvaluateOnNewDocument', 'source'],
 ]);
 
+const evalPattern = new RegExp([
+  /\b(?:eval|Function)\s*(?:\/\*[^]*?\*\/\s*)?(?:\?\.)?\s*\(/.source,
+  /\(\s*(?:[^(),;\n]{1,64}\s*,\s*)+(?:(?:globalThis|window|self)\s*\.\s*)?(?:eval|Function)\s*\)\s*(?:\/\*[^]*?\*\/\s*)?(?:\?\.)?\s*\(/.source,
+  /\b(?:globalThis|window|self)\s*\[\s*['"`](?:eval|Function)['"`]\s*\]\s*(?:\?\.)?\s*\(/.source,
+].join('|'), 'g');
+// Audited exception: free-js.ts builds a CDP expression evaluated only in an owned tab under no_ask.
+const authorizedIndirectEval = new Map([
+  ['mv3/service-worker.js', ['Promise.resolve((0,eval)(']],
+]);
+const unwrapCallee = expr => {
+  while (expr && (ts.isParenthesizedExpression(expr) || (ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.CommaToken))) {
+    expr = ts.isParenthesizedExpression(expr) ? expr.expression : expr.right;
+  }
+  return expr;
+};
+
+export function evalFailures(browser, candidates) {
+  const hits = [];
+  for (const [path, content] of candidates) {
+    const text = content.toString('utf8');
+    const allowed = browser === 'chrome' ? authorizedIndirectEval.get(path) ?? [] : [];
+    for (const match of text.matchAll(evalPattern)) {
+      const idx = match.index;
+      const isAllowed = allowed.some(snippet => {
+        const offset = snippet.indexOf('(0,eval)(');
+        return offset >= 0 && text.slice(idx - offset, idx - offset + snippet.length) === snippet;
+      });
+      if (!isAllowed) { hits.push(path); break; }
+    }
+  }
+  return hits;
+}
+
 export function agentCodeFailures(files) {
   const failures = [];
   for (const [path, content] of files) {
@@ -237,7 +270,7 @@ export function agentCodeFailures(files) {
         if (codeArgument.has(key) || cdpFields.has(key)) aliases.set(node.name.text, key);
       }
       if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
-        const fn = name(node.expression), args = node.arguments ?? [];
+        const fn = name(unwrapCallee(node.expression)), args = node.arguments ?? [];
         const methodIndex = cdpFields.has(name(args[0])) ? 0 : 1;
         const method = name(args[methodIndex]);
         const field = fn === 'dataEval' ? 'expression' : cdpFields.get(method);
@@ -357,7 +390,7 @@ export async function audit(browser, target, load, optional = false, exception =
     if (!Array.isArray(values)) return [`${field}: expected array`];
     return values.filter(value => !allowed[field]?.includes(value)).map(value => `${field}: ${value}`);
   }));
-  record('eval() or new Function()', matching(/\b(?:eval|Function)\s*(?:\/\*[^]*?\*\/\s*)?(?:\?\.)?\s*\(/));
+  record('eval() or new Function()', evalFailures(browser, runtime));
   record('Ctrl+Shift+Esc shortcut', matching(/\b(?:Ctrl|Control)\s*\+\s*Shift\s*\+\s*Esc(?:ape)?\b/i,
     [...runtime, ['manifest.json', files.get('manifest.json')]]));
 
@@ -385,10 +418,11 @@ export async function audit(browser, target, load, optional = false, exception =
     record('Packaged page scripts', pageFiles.flatMap(([path, content]) => pageScriptFailures(path, content)),
       pageFiles.map(([path]) => path).join(', '));
     const permissions = [...(manifest.permissions ?? []), ...(manifest.optional_permissions ?? [])];
+    const hostPermissions = [...(manifest.host_permissions ?? []), ...(manifest.optional_host_permissions ?? [])];
     record('Forbidden permissions', permissions.filter(name => ['offscreen', 'identity.email'].includes(name)));
-    // Every permission needs its own reviewer justification row in the store notes.
+    // Every API and host permission needs its own reviewer justification row in the store notes.
     const notes = readFileSync(new URL('../../docs/store-submission/chrome-web-store.md', import.meta.url), 'utf8');
-    record('Permission justifications', permissions.filter(name => !notes.includes(`| \`${name}\` |`)));
+    record('Permission justifications', [...permissions, ...hostPermissions].filter(name => !notes.includes(`| \`${name}\` |`)));
   } else {
     record('Firefox incognito', manifest.incognito === 'not_allowed' ? [] : ['expected not_allowed']);
     const declaration = manifest.browser_specific_settings?.gecko?.data_collection_permissions;

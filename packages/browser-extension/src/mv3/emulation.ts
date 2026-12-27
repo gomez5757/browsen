@@ -10,35 +10,35 @@ const active = st<number>(), dirty = mp<number, Undo[]>(), quarantine = 'EMULATI
 
 export function checkEmulation(id: number, spec: unknown) {
   if (active.has(id)) fail('EMULATION_BUSY');
-  if (dirty.has(id) && !(isRecord(spec) && spec.reset === true)) fail(quarantine);
-  const { width, height, mobile, colorScheme, reducedMotion, network, geolocation, cpuRate } = isRecord(spec) ? spec : {};
-  const custom = isRecord(network) ? network : undefined, geo = geolocation as Spec | undefined;
+  const rec = isRecord(spec) ? spec : undefined;
+  if (dirty.has(id) && rec?.reset !== true) fail(quarantine);
+  const { width, height, mobile, colorScheme, reducedMotion, network, geolocation: geo, cpuRate } = rec ?? {};
+  const custom = isRecord(network) ? network : undefined;
   const okDim = (v: unknown) => v === undefined || (isInt(v) && v >= 200 && v <= 4000);
   const okBool = (v: unknown) => v === undefined || isBool(v);
   if (!okDim(width) || !okDim(height) || !okBool(mobile) || !okBool(reducedMotion) ||
       (colorScheme !== undefined && colorScheme !== 'dark' && colorScheme !== 'light') ||
       (cpuRate !== undefined && ![1, 2, 4, 6].includes(cpuRate as number)) ||
-      (custom ? (![custom.latencyMs, custom.downBps, custom.upBps].every(v => isFin(v) && Number(v) >= 0) || !okBool(custom.offline))
+      (custom ? (![custom.latencyMs, custom.downBps, custom.upBps].every(v => isFin(v) && (v as number) >= 0) || !okBool(custom.offline))
         : network !== undefined && !/^(?:offline|slow3g|fast3g)$/.test(String(network))) ||
-      (geo !== undefined && !(Math.abs(Number(geo.latitude)) <= 90 && Math.abs(Number(geo.longitude)) <= 180))) fail('INVALID_EMULATION');
-  return { width, height, mobile, colorScheme, reducedMotion, network, geo, cpuRate, custom };
+      (geo !== undefined && !(Math.abs(Number((geo as Spec).latitude)) <= 90 && Math.abs(Number((geo as Spec).longitude)) <= 180))) fail('INVALID_EMULATION');
+  return { width, height, mobile, colorScheme, reducedMotion, network, geo: geo as Spec | undefined, cpuRate, custom };
 }
 
 export async function withEmulation<T>(tab: TabSession, spec: unknown, work: () => Promise<T>): Promise<T> {
-  const { tabId, root } = tab;
+  const { tabId, root, children: framesById } = tab;
   const { width, height, mobile, colorScheme, reducedMotion, network, geo, cpuRate, custom } = checkEmulation(tabId, spec);
   if (spec === undefined) return work();
-  const undo: Undo[] = [], controller = new AbortController();
+  const undo: Undo[] = [], controller = new AbortController(), { signal } = controller;
   const stop = () => controller.abort(), detach = (t: Target) => { if (t.tabId === tabId) stop(); };
   const off = onAbort(tab.signal, stop);
-  const target = (frame: string): Target => frame ? { tabId, sessionId: tab.children.get(frame)?.sessionId ?? fail(quarantine) } : root;
+  const target = (frame: string): Target => frame ? { tabId, sessionId: framesById.get(frame)?.sessionId ?? fail(quarantine) } : root;
   const restore = async (list: Undo[]) => {
     const failed: Undo[] = [];
     for (const entry of list) {
       const [frame, method, params] = entry;
       // A frame that left with a reload took its emulation with it.
-      if (frame && !tab.children.has(frame)) continue;
-      try {
+      if (!frame || framesById.has(frame)) try {
         await interruptible(undefined, () => send(target(frame), method, params), { left: () => 1500, stop: nop });
       } catch { failed.push(entry); }
     }
@@ -46,7 +46,7 @@ export async function withEmulation<T>(tab: TabSession, spec: unknown, work: () 
     dirty.delete(tabId);
   };
   const apply = async (m: string, p: Spec, r: string, rp?: Spec, frame = '') => {
-    controller.signal.throwIfAborted();
+    signal.throwIfAborted();
     const t = target(frame), entry: Undo = [frame, r, rp];
     undo.push(entry);
     try { await send(t, m, p); } catch (e) {
@@ -59,12 +59,11 @@ export async function withEmulation<T>(tab: TabSession, spec: unknown, work: () 
   };
   let children = res(), childError: unknown;
   const throttle = async (frame: string) => {
-    const cpu = EMULATION_METHODS[0]!, net = EMULATION_METHODS[1]!;
-    if (cpuRate) await apply(cpu, { rate: cpuRate }, cpu, { rate: 1 }, frame);
+    const [cpu, net] = EMULATION_METHODS;
+    if (cpuRate) await apply(cpu!, { rate: cpuRate }, cpu!, { rate: 1 }, frame);
     if (network) {
-      const mkNet = (offline: unknown, latency: unknown, downloadThroughput: unknown, uploadThroughput: unknown) => ({ offline, latency, downloadThroughput, uploadThroughput });
-      const [l, d, u] = custom ? [custom.latencyMs, custom.downBps, custom.upBps] : NET[String(network)] ?? [0, -1, -1];
-      await apply(net, mkNet(custom?.offline ?? network === 'offline', l, d, u), net, mkNet(false, 0, -1, -1), frame);
+      const mkNet = (offline: unknown, [latency, downloadThroughput, uploadThroughput]: unknown[]) => ({ offline, latency, downloadThroughput, uploadThroughput });
+      await apply(net!, mkNet(custom?.offline ?? network === 'offline', custom ? [custom.latencyMs, custom.downBps, custom.upBps] : NET[String(network)] ?? [0, -1, -1]), net!, mkNet(false, [0, -1, -1]), frame);
     }
   };
   const attached = (src: Target, method: string, params?: object) => {
@@ -72,36 +71,34 @@ export async function withEmulation<T>(tab: TabSession, spec: unknown, work: () 
     if (src.tabId === tabId && method === TGT_ATT && info?.type === 'iframe')
       children = children.then(() => throttle(info.targetId)).catch(e => { childError = e; stop(); });
   };
+  const onDetach = cDbg().onDetach;
   active.add(tabId);
-  cDbg().onDetach?.addListener(detach);
+  onDetach?.addListener(detach);
   try {
     const previous = dirty.get(tabId);
     if (previous) await restore(previous);
-    return await interruptible(controller.signal, async () => {
+    return await interruptible(signal, async () => {
       tab.check();
       if (width || height || mobile) {
-        const [w, h] = await dataEval<[number, number]>(tab.root, { expression: '[innerWidth,innerHeight]' });
+        const [w, h] = await dataEval<[number, number]>(root, { expression: '[innerWidth,innerHeight]' });
         await apply(EM_SET_DEV, { width: width ?? (mobile ? 390 : w), height: height ?? (mobile ? 844 : h),
-          deviceScaleFactor: mobile ? 3 : 0, mobile: mobile === true }, EM_CLR_DEV);
-        const touch = EM + 'setTouchEmulationEnabled';
-        if (mobile) await apply(touch, { enabled: true }, touch, { enabled: false });
+          deviceScaleFactor: mobile ? 3 : 0, mobile: !!mobile }, EM_CLR_DEV);
+        if (mobile) { const touch = EM + 'setTouchEmulationEnabled'; await apply(touch, { enabled: true }, touch, { enabled: false }); }
       }
-      const features = [
-        ...(colorScheme ? [{ name: 'prefers-color-scheme', value: colorScheme }] : []),
-        ...(reducedMotion !== undefined ? [{ name: 'prefers-reduced-motion', value: reducedMotion ? 'reduce' : 'no-preference' }] : []),
-      ];
-      const em = EM + 'setEmulatedMedia';
-      if (features.length) await apply(em, { features }, em, { features: [] });
+      const features: Spec[] = [];
+      if (colorScheme) features.push({ name: 'prefers-color-scheme', value: colorScheme });
+      if (reducedMotion !== undefined) features.push({ name: 'prefers-reduced-motion', value: reducedMotion ? 'reduce' : 'no-preference' });
+      if (features.length) { const em = EM + 'setEmulatedMedia'; await apply(em, { features }, em, { features: [] }); }
       if (network) await trackNetwork(tab);
       if (cpuRate || network) {
         await throttle('');
-        const frames = [...tab.children.keys()];
+        const frames = [...framesById.keys()];
         onDebugger(attached);
         for (const frame of frames) await throttle(frame);
       }
       if (geo) await apply(EM + 'setGeolocationOverride', { latitude: geo.latitude, longitude: geo.longitude,
         accuracy: Number(geo.accuracy) > 0 ? geo.accuracy : 50 }, EM + 'clearGeolocationOverride');
-      controller.signal.throwIfAborted();
+      signal.throwIfAborted();
       const result = await work();
       await children;
       return result;
@@ -111,7 +108,7 @@ export async function withEmulation<T>(tab: TabSession, spec: unknown, work: () 
     if (cpuRate || network) offDebugger(attached);
     stop();
     off();
-    cDbg().onDetach?.removeListener(detach);
+    onDetach?.removeListener(detach);
     try { if (undo.length) await restore(cpuRate || custom ? undo.reverse() : undo); }
     finally { active.delete(tabId); }
     if (width || height || mobile) reapplyViewerViewport(tabId);

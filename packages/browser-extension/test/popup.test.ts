@@ -442,7 +442,7 @@ it('keeps identical message keys and complete substitutions in all 25 locales', 
   }
 });
 
-it('stops sessions from the stop button and resumes Browsen', async () => {
+it('stops sessions from the stop button and resumes Browsen only on a trusted click', async () => {
   const { node, sendMessage, setStatus } = await openPopup();
   setStatus(status({ panicked: true }));
   node('panic').click();
@@ -451,7 +451,12 @@ it('stops sessions from the stop button and resumes Browsen', async () => {
   expect(sendMessage.mock.calls.filter(([message]) => message.type === 'browsen:panic')).toHaveLength(1);
   expect(node('status').dataset.state).toBe('panicked');
   setStatus(status());
-  node('resume').click();
+  node('resume').dispatchEvent(new Event('click'));
+  await flush();
+  expect(sendMessage).not.toHaveBeenCalledWith({ type: 'browsen:resume' });
+  const click = new Event('click');
+  Object.defineProperty(click, 'isTrusted', { value: true });
+  node('resume').dispatchEvent(click);
   await flush();
 
   expect(sendMessage).toHaveBeenCalledWith({ type: 'browsen:resume' });

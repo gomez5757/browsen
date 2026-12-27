@@ -1,4 +1,4 @@
-import { E_DOC, E_INV, E_STALE, E_AUTH, dataEval, fail, frameTree, interruptible, isArr, isInt, isRecord, isolatedWorld, jParse, jStr, min, nonEmpty, sendQ, type TabSession } from './cdp-session.js';
+import { E_DOC, E_INV, E_STALE, E_AUTH, dataEval, enc, fail, frameTree, interruptible, isArr, isInt, isRecord, isolatedWorld, jParse, jStr, min, nonEmpty, sendQ, type TabSession } from './cdp-session.js';
 import { ownership } from './ownership.js';
 import { readLevel } from './permissions.js';
 
@@ -33,14 +33,14 @@ export async function freeJs(tab: TabSession, args: Args): Promise<Args> {
     const contextId = world === 'MAIN' ? undefined : await isolatedWorld(root, frame.id, 'browsen-eval');
     if (!frame.loaderId || world !== 'MAIN' && !isInt(contextId)) fail(E_STALE);
     check();
-    // This expression is evaluated only in the page. Bound the JSON before CDP copies it.
+    // This expression is evaluated only in the page. Bound UTF-8 bytes before CDP copies it, keeping surrogate pairs intact.
     const max = args.saveResult === true ? 2e6 : 65536;
-    const expression = 'Promise.resolve((0,eval)(' + jStr(code) + ')).then(x=>JSON.stringify(x??null).slice(0,' + (max + 1) + '))';
+    const expression = 'Promise.resolve((0,eval)(' + jStr(code) + ')).then(x=>{const s=JSON.stringify(x??null);let n=s.length;if(n>' + max + ')return"";for(let i=0;i<s.length&&n<=' + max + ';i++){const c=s.charCodeAt(i);if(c>127)n+=c<2048?1:c>55295&&c<56320&&(s.charCodeAt(i+1)&64512)==56320?(i++,2):2}return n>' + max + '?"":s})';
     const result = await dataEval<string>(root, { expression, contextId, awaitPromise: true, timeout: timeoutMs });
     check();
     if ((await frameTree(root)).frame.loaderId !== frame.loaderId) fail(E_DOC);
     check();
-    if (!nonEmpty(result) || result.length > max) fail('RESULT_TOO_LARGE');
+    if (!nonEmpty(result) || enc.encode(result).byteLength > max) fail('RESULT_TOO_LARGE');
     return { value: jParse(result), ...(args.saveResult === true && { save: true }) };
   }, {
     left: () => min(timeoutMs, tab.left()),

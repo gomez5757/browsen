@@ -8,7 +8,7 @@ export { cardScript, closeCard } from './card.js';
 export { keyReceiver } from './steps.js';
 export { frameText, pageHeading, screenshotMatcher, staysHere } from './text.js';
 export { acceptsDrop } from './steps.js';
-export { hasLargeCanvas, idleSample } from './probe.js';
+export { hasLargeCanvas, idleSample, diffProbe } from './probe.js';
 export { siteGuard } from './site.js';
 export { checkRecording } from './recording.js';
 export { summarizeTrace } from './performance.js';

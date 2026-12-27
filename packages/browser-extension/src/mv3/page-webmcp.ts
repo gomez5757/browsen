@@ -1,4 +1,4 @@
-import { debuggerLost, E_DEADLINE, E_DOC, E_HAND, E_ORIGIN, evaluate, fail, frameTree, interruptible, isBool, isErr, isFin, isHandedOver, isNum, isRecord, isStr, jParse, jStr, max, min, nop, now, pageCall, quiet, S_NAV, S_WR, sleep, type LiveExecContext, type TabSession } from './cdp-session.js';
+import { debuggerLost, E_DEADLINE, E_DOC, E_HAND, E_ORIGIN, errMsg, evaluate, fail, frameTree, interruptible, isBool, isErr, isFin, isHandedOver, isNum, isRecord, isStr, jParse, jStr, max, min, nop, now, pageCall, quiet, S_NAV, S_WR, sleep, type LiveExecContext, type TabSession } from './cdp-session.js';
 import { pageScript } from './page-scripts.js';
 import { approveAction, classifyAction, readLevel, requireWrite } from './permissions.js';
 import { redactJson } from './page-network.js';
@@ -36,7 +36,7 @@ export async function callWebmcpTool(
   let json: string;
   try {
     if (!isRecord(input)) fail('');
-    json = jStr(input, (_, v: unknown) => v === null || isStr(v) || isBool(v) || (isNum(v) && isFin(v)) || typeof v === 'object' ? v : fail(''));
+    json = jStr(input, (_, v: unknown) => isStr(v) || isBool(v) || (isNum(v) && isFin(v)) || typeof v === 'object' ? v : fail(''));
     if (!json.startsWith('{')) fail('');
   } catch { fail('INVALID_' + W + 'INPUT'); }
   s.check();
@@ -48,7 +48,8 @@ export async function callWebmcpTool(
   const ann = tool.annotations, label = `${name} ${tool.title}`, kind = classifyAction(frame.url, 'tool', label);
   const level = await readLevel();
   requireWrite(level);
-  if (isHandedOver(s.tabId)) fail(E_HAND);
+  const noHand = () => { if (isHandedOver(s.tabId)) fail(E_HAND); };
+  noHand();
   await auth?.(s.tabId, S_WR, { origin });
   s.check();
   await approveAction(level, 'webmcp', {
@@ -59,7 +60,7 @@ export async function callWebmcpTool(
   const cur = (await frameTree(s.root)).frame;
   if (cur.id !== frame.id || cur.loaderId !== frame.loaderId || cur.url !== frame.url) fail(E_DOC);
   s.check();
-  if (isHandedOver(s.tabId)) fail(E_HAND);
+  noHand();
   const timeoutMs = min(30_000, s.left()), deadline = now() + timeoutMs;
   const expr = pageCall(script, name, json, timeoutMs,
     { url, timeOrigin, fingerprint: tool.fingerprint });
@@ -70,7 +71,7 @@ export async function callWebmcpTool(
   } catch (e) {
     s.check();
     if (isErr(e, E_DEADLINE)) fail(W + 'TIMEOUT');
-    if (e instanceof Error && /execution context was destroyed|cannot find context/i.test(e.message) && (await quiet(frameTree(s.root)))?.frame.loaderId !== cur.loaderId) {
+    if (/execution context was destroyed|cannot find context/i.test(errMsg(e)) && (await quiet(frameTree(s.root)))?.frame.loaderId !== cur.loaderId) {
       return { status: S_NAV, ...trust };
     }
     fail(E_FAIL);
@@ -85,8 +86,8 @@ export async function callWebmcpTool(
 function cleanOutput(output: unknown): string {
   let value: unknown = output ?? null;
   if (isStr(output)) {
-    if (/^\s*[[{]/.test(output)) try { value = jParse(output); } catch { return redactSensitiveText(output, { preserveNewlines: true }); }
-    else return redactSensitiveText(output, { preserveNewlines: true });
+    try { if (!/^\s*[[{]/.test(output)) throw 0; value = jParse(output); }
+    catch { return redactSensitiveText(output, { preserveNewlines: true }); }
   }
   return jStr(redactJson(value), (_, e: unknown) => isNum(e) && redactSensitiveText(String(e)) !== String(e) ? REDACTED : e);
 }

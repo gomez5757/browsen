@@ -7,25 +7,23 @@ const SECRET_PATH = /^(?:reset|verify|invite|token|auth|magic|oauth|callback|ses
 const LEGACY_PATH = /^(?:confirm|activate|unsubscribe|share|download)$/i;
 const PUBLIC_PATH = /^(?:commit|commits|tree|blob|pull|issues)$/i;
 const REDIRECT = /^(?:return_?url|redirect(?:_?uri|_?url)?|next|continue|url|target|goto)$/i;
-const RED = 'REDACTED';
 
 const dec = (v: string) => { if (!v.includes('%')) return v; try { return decodeURIComponent(v); } catch { return v; } };
-const decQ = (v: string) => dec(v.includes('+') ? v.replace(/\+/g, ' ') : v), encU = encodeURIComponent;
-const isSensParam = (k: string) => SENSITIVE_PARAM.test(k) || (/[A-Z]/.test(k) && SENSITIVE_PARAM.test(k.replace(/([A-Z])([A-Z][a-z])/g, '$1_$2').replace(/([a-z0-9])([A-Z])/g, '$1_$2')));
-const sens = (k: string, v: string) => isSensParam(k) || (v.length >= 20 && v.charCodeAt(0) === 101 && JWT.test(v));
+const decQ = (v: string) => dec(v.replace(/\+/g, ' ')), encU = encodeURIComponent;
+const isSensParam = (k: string) => SENSITIVE_PARAM.test(k) || SENSITIVE_PARAM.test(k.replace(/([A-Z])([A-Z][a-z])/g, '$1_$2').replace(/([a-z0-9])([A-Z])/g, '$1_$2'));
+const sens = (k: string, v: string) => isSensParam(k) || JWT.test(v);
 
 function secretPath(v: string, prev: string): boolean {
   const n = v.length;
-  if (!n) return false;
-  if (n >= 20 && v.charCodeAt(0) === 101 && JWT.test(v)) return true;
-  if (prev.length >= 3 && prev.length <= 11 && SECRET_PATH.test(prev) && /^[a-z\d_.~+=/-]+$/i.test(v)) return true;
+  if (JWT.test(v)) return true;
+  if (SECRET_PATH.test(prev) && /^[a-z\d_.~+=/-]+$/i.test(v)) return true;
   if (n < 16 || (PUBLIC_PATH.test(prev) && /^[a-f\d]{7,64}$/i.test(v)) || !/^[a-z\d_-]{16,}$/i.test(v)) return false;
   if (LEGACY_PATH.test(prev) && !/^[a-z]+(?:-[a-z]+){2,}$/.test(v)) return true;
   if (n < 32 || /[a-z]{3}-[a-z]{2,}-[a-z]{2}/i.test(v)) return false;
-  const counts = new Map<string, number>();
-  for (const c of v) counts.set(c, (counts.get(c) ?? 0) + 1);
+  const counts: Record<string, number> = {};
+  for (const c of v) counts[c] = (counts[c] ?? 0) + 1;
   let h = 0;
-  for (const c of counts.values()) { const p = c / n; h -= p * Math.log2(p); }
+  for (const k in counts) { const p = counts[k]! / n; h -= p * Math.log2(p); }
   return (/^[\da-f]+$/i.test(v) && h >= 3.2) || (/[a-z]/i.test(v) && (/[A-Z]/.test(v) || /\d/.test(v)) && h >= 4);
 }
 
@@ -44,21 +42,12 @@ export function extractUrlSecrets(raw: string): string[] {
 }
 
 function redactQuery(query: string, depth: number, red: string): string {
-  const n = query.length;
-  let out = '', from = 0, i = 0;
-  while (i < n) {
-    let amp = query.indexOf('&', i);
-    if (amp < 0) amp = n;
-    if (amp > i) {
-      const eq = query.indexOf('=', i), hasEq = eq >= 0 && eq < amp;
-      const rk = query.slice(i, hasEq ? eq : amp), rv = hasEq ? query.slice(eq + 1, amp) : '';
-      const k = decQ(rk), v = decQ(rv);
-      const safe = sens(k, v) ? red : depth < 3 ? redactNested(k, v, depth + 1, red) : REDIRECT.test(k) || /[?=#]/.test(v) ? red : v;
-      if (safe !== v) { out += query.slice(from, i) + rk + '=' + (safe === red ? red : encU(safe)); from = amp; }
-    }
-    i = amp + 1;
-  }
-  return from ? out + query.slice(from) : query;
+  return query.replace(/[^&]+/g, m => {
+    const eq = m.indexOf('='), rk = eq < 0 ? m : m.slice(0, eq), rv = eq < 0 ? '' : m.slice(eq + 1);
+    const k = decQ(rk), v = decQ(rv);
+    const safe = sens(k, v) ? red : depth < 3 ? redactNested(k, v, depth + 1, red) : REDIRECT.test(k) || /[?=#]/.test(v) ? red : v;
+    return safe === v ? m : `${rk}=${safe === red ? red : encU(safe)}`;
+  });
 }
 
 const redactFrag = (f: string) => /=|%3d/i.test(f) || /eyJ[\w-]*\.[\w-]*/.test(f) || f.length > 60 ? '' : f;
@@ -75,9 +64,10 @@ function redactNested(key: string, val: string, depth: number, red: string): str
     else if (q.includes('=') && (qi >= 0 || REDIRECT.test(key))) safe = head.slice(0, qi + 1) + redactQuery(q, depth, red) + frag;
     else if (frag !== hash) safe = head;
     else {
-      if (!d.includes('%')) break;
-      if (l === 10) return /%25|%(?:3[ad]|2[f36])/i.test(d) ? red : val;
-      try { const next = decodeURIComponent(d); if (next === d) break; d = next; } catch { break; }
+      if (l === 10 && d.includes('%')) return /%25|%(?:3[ad]|2[f36])/i.test(d) ? red : val;
+      const next = dec(d);
+      if (next === d) break;
+      d = next;
       continue;
     }
     if (safe === d) break;
@@ -87,20 +77,15 @@ function redactNested(key: string, val: string, depth: number, red: string): str
   return val;
 }
 
-export const redactUrl = (raw: string, red = RED) => redactAbs(raw, 0, red);
+export const redactUrl = (raw: string, red = 'REDACTED') => redactAbs(raw, 0, red);
 
 function redactPath(path: string, red: string): string {
-  const n = path.length;
-  let out = '', from = 0, prev = '', i = path.charCodeAt(0) === 47 ? 1 : 0;
-  while (i <= n) {
-    let ns = path.indexOf('/', i);
-    if (ns < 0) ns = n;
-    const seg = dec(path.slice(i, ns));
-    if (seg && secretPath(seg, prev)) { out += path.slice(from, i) + red; from = ns; }
+  let prev = '';
+  return path.split('/').map(raw => {
+    const seg = dec(raw), p = prev;
     prev = seg;
-    i = ns + 1;
-  }
-  return from ? out + path.slice(from) : path;
+    return secretPath(seg, p) ? red : raw;
+  }).join('/');
 }
 
 function redactAbs(raw: string, depth: number, red: string): string {
@@ -112,11 +97,9 @@ function redactAbs(raw: string, depth: number, red: string): string {
     return !auth || u.origin === 'null' ? 'blob:' : 'blob:' + auth.replace(/^(https?:\/\/).*@/i, '$1');
   }
   const orig = depth ? u.href : '';
-  if (u.username || u.password) u.username = u.password = '';
-  const pn = u.pathname.includes(';') ? u.pathname.replace(/;(?:jsessionid|sid|sessionid)(?:=[^/;]*)?(?=[/;]|$)/gi, '') : u.pathname;
-  const sp = redactPath(pn, red);
-  if (sp !== u.pathname) u.pathname = sp;
+  u.username = u.password = '';
+  u.pathname = redactPath(u.pathname.replace(/;(?:jsessionid|sid|sessionid)(?:=[^/;]*)?(?=[/;]|$)/gi, ''), red);
   if (u.search) { const p = u.search.slice(1), n = redactQuery(p, depth, red); if (n !== p) u.search = n; }
-  if (u.hash) { const n = redactFrag(u.hash); if (n !== u.hash) u.hash = n; }
+  if (u.hash) u.hash = redactFrag(u.hash);
   return depth && u.href === orig ? raw : u.href;
 }

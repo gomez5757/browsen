@@ -12,7 +12,12 @@ const bundle = await rolldown({
   external: (id, importer, resolved) => Boolean(importer) && !resolved && !inline.has(id),
 });
 try {
-  const { output } = await bundle.generate({ format: 'esm', codeSplitting: false });
+  const { output } = await bundle.generate({
+    format: 'esm',
+    codeSplitting: false,
+    comments: false,
+    minify: { compress: true, mangle: { toplevel: true } },
+  });
   if (output.length !== 1 || !output[0].code?.startsWith('#!/usr/bin/env node')) {
     throw new Error('Expected a single executable CLI entry point');
   }

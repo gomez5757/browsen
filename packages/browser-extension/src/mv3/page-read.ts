@@ -15,7 +15,7 @@ export type Content = { text: string; links: Link[]; truncated?: boolean };
 export type Article = Content & { url: string; title: string };
 
 const articleFn = async () => pageFunction(await pageScript(4), '4', secretNameSource());
-const foldText = (v: string) => normSp(fold(v).normalize('NFC'));
+const foldText = (v: string) => normSp(fold(v));
 
 async function readWorld(tab: TabSession, target: Target, frameId: string): Promise<number> {
   tab.check();
@@ -91,15 +91,22 @@ export async function readPageArticle(tab: TabSession, opts: ReadPageOptions = {
   };
   if (opts.includeLinks !== false) {
     const seen = st<string>(), qWords = search ? foldText(search).split(' ').filter(Boolean) : [];
-    let room = max(limit - result.text.length, limit / 4);
-    result.links = [];
+    const maxLinks = result.text.length > 8_000 ? 15 : 20, prio: Link[] = [], rest: Link[] = [];
     for (const { href: raw, text: lt } of doc.links) {
       const href = safeArticleUrl(raw);
-      if (!href || seen.has(href) || (qWords.length && !qWords.every(w => foldText(redactSensitiveText(lt)).includes(w)))) continue;
-      if ((room -= href.length + lt.length) < 0) break;
+      if (!href || seen.has(href)) continue;
+      const clean = redactSensitiveText(scrub(lt)), matched = qWords.length > 0 && qWords.every(w => foldText(clean).includes(w));
+      if (qWords.length && !matched) continue;
       seen.add(href);
-      result.links.push({ href, text: redactSensitiveText(scrub(lt)) });
-      if (seen.size === 50) break;
+      const short = clean.length > 80 ? clean.slice(0, 77).trimEnd() + '…' : clean;
+      (matched || /token=\[?REDACTED\]?/.test(href) ? prio : rest).push({ href, text: short });
+    }
+    let room = max(limit - result.text.length, limit / 4);
+    result.links = [];
+    for (const link of [...prio, ...rest]) {
+      if ((room -= link.href.length + link.text.length) < 0) break;
+      result.links.push(link);
+      if (result.links.length === maxLinks) break;
     }
   }
   return result;

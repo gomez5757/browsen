@@ -1,15 +1,16 @@
-import { clampNumber, E_DENIED, E_HAND, E_MORE_DEL, E_ORIGIN, E_WAIT, evaluateIsolated, fail, INP_MOUSE, isErr, isHandedOver, isNum, isStr, jStr, min, mp, now, pageCall, parseUrl, send, sleep, st, trackNetwork, type LiveExecContext, type TabSession } from './cdp-session.js';
+import { clampNumber, E_DENIED, E_HAND, E_MORE_DEL, E_ORIGIN, evaluateIsolated, fail, INP_MOUSE, isHandedOver, isNum, isStr, jStr, min, mp, now, pageCall, parseUrl, send, sleep, st, trackNetwork, type LiveExecContext, type TabSession } from './cdp-session.js';
 import { startNetworkCapture, type CollectChunk } from './page-network.js';
 import { whilePainting } from './page-screenshot.js';
 import { batchApprovalEpoch, isDelicate, readLevel } from './permissions.js';
 import { reload, runSteps } from './run-steps.js';
+import { isWeb } from './protocol.js';
 import { shadowReader } from './page-data.js';
 import type { readList } from '../page/collect.js';
 
 const approvals = mp<string, { approvedLabel?: string }>();
 
 export async function collectPage(tab: TabSession, ctx: LiveExecContext, args: Record<string, unknown>) {
-  const { tabId, root } = tab, origin = args.expectedOrigin, site = isStr(origin) && /^https?:\/\//.test(origin) ? parseUrl(origin) : undefined;
+  const { tabId, root } = tab, origin = args.expectedOrigin, site = isStr(origin) && isWeb(origin) ? parseUrl(origin) : undefined;
   if (!site || site.origin !== origin) fail('INVALID_ORIGIN');
   const more = args.more as { name?: string; role?: string } | undefined;
   if (more && (!more.name || isDelicate('button', more.name))) fail(E_MORE_DEL);
@@ -29,12 +30,12 @@ export async function collectPage(tab: TabSession, ctx: LiveExecContext, args: R
   };
   const emit = (chunk: CollectChunk) => { if (ctx.sendCollect && !ctx.sendCollect(chunk)) transportFailed = true; };
   const readListScript = await shadowReader(13);
+  const guard = () => { tab.check(); if (isHandedOver(tabId)) fail(E_HAND); };
   const read = async (last?: string, rows = args.source !== 'api') => {
-    tab.check();
-    if (isHandedOver(tabId)) fail(E_HAND);
+    guard();
     const state = await evaluateIsolated(tab, pageCall(readListScript, rows, last)) as ReturnType<typeof readList> & { closedShadow?: boolean };
     closedShadow ||= !!state?.closedShadow;
-    if (state && /^\/(?:i\/flow\/login|login|signin|sign-in)(?:\/|$)/i.test(state.path)) fail('NEEDS_SIGN_IN');
+    if (state && /^\/(?:i\/flow\/login|login|sign-?in)(?:\/|$)/i.test(state.path)) fail('NEEDS_SIGN_IN');
     if (!state || state.origin !== origin) fail(E_ORIGIN);
     ctx.okSite?.(origin);
     if (state.visible !== visible) emit({ visible: visible = state.visible });
@@ -51,19 +52,19 @@ export async function collectPage(tab: TabSession, ctx: LiveExecContext, args: R
   const idleLimit = clampNumber(Number(args.idle) || 5, 2, 20), settleMs = clampNumber(isNum(args.settleMs) ? args.settleMs : 2500, 0, 2500);
   const emitted = st<string>();
   const publish = (s: Awaited<ReturnType<typeof read>>) => {
-    const fresh = s.rows.filter(r => !emitted.has(r.key) && (emitted.add(r.key), true));
-    for (let i = 0; i < fresh.length && !transportFailed; i += 100) emit({ dom: fresh.slice(i, i + 100) });
+    const fresh = s.rows.filter(r => !emitted.has(r.key) && emitted.add(r.key));
+    for (let i = 0; i < fresh.length && !transportFailed; i += 500) emit({ dom: fresh.slice(i, i + 500) });
   };
   try {
     let state = await read(undefined, args.fresh === true ? false : undefined), still = !!cursor?.still, top = !!cursor?.top;
     if (args.fresh === true) {
-      await reload(tab, false).catch((e: unknown) => { if (!isErr(e, E_WAIT)) throw e; });
+      await reload(tab, false);
       tab.check();
       state = await read();
     }
-    if (!cursor || cursor.idle === undefined) {
+    if (cursor?.idle === undefined) {
       publish(state);
-      if (state.rows.length) { await sleep(state.rows.length >= 500 ? 150 : 40, tab.signal); tab.check(); }
+      if (state.rows.length) { await sleep(state.rows.length >= 500 ? 30 : 15, tab.signal); tab.check(); }
     }
     return await whilePainting(root, async () => {
       while (idle < idleLimit && !rateLimited && !transportFailed && tab.left() > 3500 && rounds < 60) {
@@ -76,19 +77,18 @@ export async function collectPage(tab: TabSession, ctx: LiveExecContext, args: R
             if (!/^(?:FIND_(?:NO_MATCH|NOT_FOUND)|ELEMENT_DISABLED)$/.test(err)) fail(err);
           }
         }
-        tab.check();
-        if (isHandedOver(tabId)) fail(E_HAND);
+        guard();
         await send(root, INP_MOUSE, { type: 'mouseWheel', x: state.x, y: state.y, deltaX: 0, deltaY: top ? -1e6 : state.by });
         const start = now();
         let quietSince = start, sawTraffic = false;
         do {
-          await sleep(min(100, settleMs), tab.signal);
+          await sleep(min(sawTraffic ? 50 : 25, settleMs), tab.signal);
           tab.check();
           if (tab.reqs.size) { sawTraffic = true; quietSince = now(); }
-        } while (!rateLimited && now() - start < settleMs && now() - quietSince < (pressed ? sawTraffic ? 1500 : 200 : sawTraffic ? still ? 750 : 400 : domOnly || !still ? 200 : 750));
-        const next = await read(pressed ? state.rows.at(-1)?.key : undefined);
+        } while (!rateLimited && now() - start < settleMs && now() - quietSince < (sawTraffic ? pressed ? 1500 : still ? 750 : 400 : pressed || domOnly || !still ? 80 : 300));
+        const lastKey = state.rows.at(-1)?.key, next = await read(pressed ? lastKey : undefined);
         publish(next);
-        const moved = next.scroll !== state.scroll, same = next.rows.at(-1)?.key === state.rows.at(-1)?.key;
+        const moved = next.scroll !== state.scroll, same = next.rows.at(-1)?.key === lastKey;
         still = !moved && same; top = next.gone;
         if (moved && !scrolled) { scrolled = true; emit({ scrolled: true }); }
         idle = moved || !same || responses !== prevResp ? 0 : idle + 1;

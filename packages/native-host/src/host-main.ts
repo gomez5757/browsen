@@ -1,12 +1,7 @@
 import { resolve } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import type { Readable, Writable } from 'node:stream';
-import {
-  HandshakeRequestSchema, HandshakeResponseSchema, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION,
-} from '@browsen/core-protocol/handshake';
 import { nativeTransport, readFrames, writeFrame } from './native-stdio.js';
-import { connectBridge } from './transport.js';
 import type { TransportOptions } from './transport.js';
 
 const MAX_PENDING_FRAMES = 8;
@@ -63,6 +58,8 @@ async function serveHost(
 ): Promise<void> {
   const hello = await fromBrowser.next();
   if (hello.done) return;
+  const { HandshakeRequestSchema, HandshakeResponseSchema, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION } =
+    await import('@browsen/core-protocol/handshake');
   const request = HandshakeRequestSchema.safeParse(hello.value);
   if (!request.success) {
     await writeFrame(output, { ok: false, code: 'INVALID_HANDSHAKE' });
@@ -76,13 +73,16 @@ async function serveHost(
     }
   }
 
+  const { connectBridge } = await import('./transport.js');
   // Wait for the daemon instead of exiting: an exit makes the browser respawn this process every few seconds.
   let bridge: Awaited<ReturnType<typeof connectBridge>> | undefined;
+  let delay: (typeof import('node:timers/promises'))['setTimeout'] | undefined;
   while (!bridge && !disconnected.aborted) {
     try {
       bridge = await connectBridge({ ...options, role: options.role ?? 'extension', mode: 'interactive' }, disconnected);
     } catch {
       if (disconnected.aborted) return;
+      delay ??= (await import('node:timers/promises')).setTimeout;
       await delay(1000, undefined, { signal: disconnected }).catch(error => {
         if (!disconnected.aborted) throw error;
       });

@@ -41,6 +41,8 @@ export function updatePermission(level: unknown, fromPopup: boolean): Promise<Le
 export function requireWrite(level: Level): void {
   if (level === READ_ONLY) fail(E_DENIED);
 }
+const readWrite = async () => { const l = await readLevel(); requireWrite(l); return l; };
+const S_BAT = 'batch' as const, pathOf = (u: URL) => u.pathname + u.search + u.hash;
 
 const delicateCache = new WeakMap<object, Map<string, boolean>>();
 const classifyCache = new WeakMap<object, Map<string, ForcedAction | undefined>>();
@@ -66,7 +68,6 @@ export function isDelicate(role = '', name = '', submits = false): boolean {
 }
 
 type ForcedAction = Extract<ActionKind, 'oauth' | 'sensitive_change' | 'permanent_delete'>;
-const OAUTH_URL_HINT = /oauth|authorize|consent/i;
 const OAUTH_PATH_RE = /(?:^|[/_.-])(?:oauth2?|authorize|consent)(?=$|[/_.-])/i;
 
 // "%64elete" is "delete" to the site. Marks such as %23 stay: they would cut the address elsewhere. Found by the tester on 2026-12-25.
@@ -81,16 +82,16 @@ const plainUrl = (url: string) => {
 
 export function classifyAction(url: string, role = '', name = ''): ForcedAction | undefined {
   url = plainUrl(url);
-  if (url.includes('?') && OAUTH_URL_HINT.test(url)) {
+  if (url.includes('?')) {
     const p = parseUrl(url);
     if (p && /^https?:$/.test(p.protocol) && OAUTH_PATH_RE.test(p.pathname) &&
         ['client_id', 'redirect_uri', 'response_type'].some(k => p.searchParams.has(k))) return 'oauth';
   }
   if (!/^(?:button|link|tool)$|^menuitem/.test(role)) return;
-  const rules = getPermissionRules();
-  return memoRule(classifyCache, rules, (role === 'tool' ? 't:' : 'b:') + name, () => {
-    const label = normalizeName(role === 'tool' ? name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ') : name);
-    return (role === 'tool' && rules.oauthTool.test(label)) ? 'oauth'
+  const rules = getPermissionRules(), isTool = role === 'tool';
+  return memoRule(classifyCache, rules, (isTool ? 't:' : 'b:') + name, () => {
+    const label = normalizeName(isTool ? name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ') : name);
+    return (isTool && rules.oauthTool.test(label)) ? 'oauth'
       : rules.permanentDelete.test(label) ? 'permanent_delete'
       : rules.sensitiveChange.test(label) ? 'sensitive_change' : undefined;
   });
@@ -112,11 +113,23 @@ export async function removeSitePermission(host: unknown): Promise<true> {
   return true;
 }
 
+/** Whether no_ask skips explicit forced confirmations (oauth, permanent_delete, sensitive_change, session_restore).
+ * Keep false so irreversible actions always require an explicit user confirmation. */
+export const NO_ASK_ALLOWS_FORCED = false;
+
 type ApprovedBy = 'user' | 'level' | 'schedule' | 'batch' | 'loopback' | 'site';
-export function approvalSource(level: Level, url: string, delicate: boolean, scheduled: boolean | 'batch', force = false, siteExpiry?: number | null): ApprovedBy {
+export function approvalSource(
+  level: Level,
+  url: string,
+  delicate: boolean,
+  scheduled: boolean | 'batch',
+  force = false,
+  siteExpiry?: number | null,
+  allowForcedInNoAsk = NO_ASK_ALLOWS_FORCED,
+): ApprovedBy {
   requireWrite(level);
-  if (force && level !== NO_ASK) return 'user';
-  if (scheduled) return scheduled === 'batch' ? 'batch' : 'schedule';
+  if (force && (level !== NO_ASK || !allowForcedInNoAsk)) return 'user';
+  if (scheduled) return scheduled === S_BAT ? S_BAT : 'schedule';
   if (level === ASK_SENS && siteOrigin(url) && validGrant(siteExpiry)) return 'site';
   if (level === ASK_SENS && /^(?:127\.0\.0\.1|\[::1\]|(?:.*\.)?localhost)$/.test(parseUrl(url)?.hostname ?? '')) return 'loopback';
   return level === ASK_ALL || (delicate && level === ASK_SENS) ? 'user' : 'level';
@@ -151,7 +164,7 @@ export async function approveAction(
   const host = siteHost(url), origin = siteOrigin(url), key = sitePrefix + origin, siteOk = action !== 'webmcp' && !!origin && !scheduled && !force && !kind;
   const saved = siteOk && level === ASK_SENS ? (await ch()?.storage?.local.get(key))?.[key] : undefined;
   const by = approvalSource(level, url, !!delicate, scheduled, force || !!kind, validGrant(saved) ? saved : undefined);
-  if (by === 'site') { requireWrite(await readLevel()); tab?.check(); }
+  if (by === 'site') { await readWrite(); tab?.check(); }
   if (by === 'user') {
     const verb = tr('Action_' + (kind ?? action)), [open, close] = tr('Quotes'), short = label && action !== 'uploads' ? shortLabel(label) : label?.replaceAll('», «', `${close}, ${open}`);
     const quoted = short ? kind ? ` (${open}${short}${close})` : ` ${open}${short}${close}` : '';
@@ -167,7 +180,7 @@ export async function approveAction(
     const choice = await askApproval({ message, timeoutMs: (tab?.left() ?? 100_000) - 200, siteOptions: siteOk,
       signal: tab?.signal, ...(tab && { tabId: tab.tabId }), ...(point && { point }) });
     tab?.check();
-    requireWrite(await readLevel());
+    await readWrite();
     await validate?.();
     if (before !== await documentKey() || nav !== tab?.navs) fail(E_CHG);
     if (choice && siteOk) await local().set({ [key]: choice === 'site24h' ? now() + DAY : null });
@@ -189,12 +202,12 @@ export const carriesData = (url: URL) => url.search.length > 1 || url.hash.lengt
 
 export async function approveNavigation(level: Level, url: string, fromUrl: string | undefined, tab?: TabSession, scheduled: boolean | 'batch' = false, accepts = false) {
   await ensurePermissionRules();
-  const target = new URL(url), from = fromUrl ? siteOrigin(fromUrl) : '', label = target.pathname + target.search + target.hash;
+  const target = new URL(url), from = fromUrl ? siteOrigin(fromUrl) : '', label = pathOf(target);
   // A request without a page of its own (fetch) comes from its own address: what that address does is all there is to ask about.
   const delicate = accepts || (fromUrl === url ? getPermissionRules().actionUrl.test(plainUrl(label).replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase())
     : riskyLink(url) || target.origin !== from && !approvedHosts.has(target.origin) && carriesData(target));
   const kind = classifyAction(url), safe = parseUrl(redactUrl(url)) ?? target;
-  const shown = redactSensitiveText((safe.pathname + safe.search + safe.hash).replace(/^\/$/, ''));
+  const shown = redactSensitiveText(pathOf(safe).replace(/^\/$/, ''));
   return approveAction(level, 'goto', { url, delicate, label: shown, kind, force: !!kind }, tab, scheduled);
 }
 
@@ -204,7 +217,7 @@ export const scheduleApprovalMessage = (recipeId: string, summary = ''): string 
 };
 
 type BatchGrant = { o: string; p: string; r?: number; e: number };
-const batchGrants = mp<string, BatchGrant>();
+const batchGrants = mp<string, BatchGrant>(), delGrant = (t: string) => batchGrants.delete(t);
 let batchEpoch = 0;
 export function clearBatchApprovals(): void { batchEpoch++; batchGrants.clear(); }
 export const batchApprovalEpoch = () => batchEpoch;
@@ -214,13 +227,13 @@ const needBatch = (): never => fail('BATCH_APPROVAL_REQUIRED');
 
 export function batchApproval(level: Level, url: string, daemon: Record<string, unknown>): 'batch' {
   requireWrite(level);
-  if (level === NO_ASK) return 'batch';
-  const token = isStr(daemon.batchToken) ? daemon.batchToken : '', grant = batchGrants.get(token), t = now();
-  if (grant && grant.e <= t) batchGrants.delete(token);
-  if (!grant || grant.e <= t || !matchGrant(grant, level, urlOrigin(url), daemon.planId, daemon.row)) needBatch();
-  batchGrants.delete(token);
-  batchGrants.set(token, grant!);
-  return 'batch';
+  if (level === NO_ASK) return S_BAT;
+  const token = isStr(daemon.batchToken) ? daemon.batchToken : '', grant = batchGrants.get(token);
+  if (!grant || grant.e <= now()) { if (grant) delGrant(token); return needBatch(); }
+  if (!matchGrant(grant, level, urlOrigin(url), daemon.planId, daemon.row)) needBatch();
+  delGrant(token);
+  batchGrants.set(token, grant);
+  return S_BAT;
 }
 
 export async function approveBatch(args: Record<string, unknown>, context: { deadline?: number; signal?: AbortSignal }): Promise<{ token?: string }> {
@@ -228,23 +241,21 @@ export async function approveBatch(args: Record<string, unknown>, context: { dea
   if (!isStr(origin) || !isWeb(origin) || urlOrigin(origin) !== origin ||
       !nonEmpty(planId) || planId.length > 200 || !nonEmpty(summary) || summary.length > 4000 ||
       (row !== undefined && (!isInt(row) || row < 1))) return bad();
-  const level = await readLevel();
-  requireWrite(level);
+  const level = await readWrite();
   if (level === NO_ASK) return {};
   if (level === ASK_ALL && row === undefined) bad();
   for (const [token, g] of batchGrants) {
-    if (g.e <= now()) batchGrants.delete(token);
+    if (g.e <= now()) delGrant(token);
     else if (matchGrant(g, level, origin, planId, row)) return { token };
   }
   const epoch = batchEpoch, host = new URL(origin).host, label = `${level === ASK_ALL ? `#${row} · ` : ''}${redactSensitiveText(summary)}`;
   await askApproval({ message: tr('Batch', [host, label]),
     timeoutMs: (context.deadline ?? Infinity) - now() - 200, signal: context.signal });
-  const cur = await readLevel();
-  requireWrite(cur);
+  const cur = await readWrite();
   if (epoch !== batchEpoch || (cur === ASK_ALL && level !== ASK_ALL)) needBatch();
-  for (const [t, g] of batchGrants) if (g.p === planId && g.o === origin) batchGrants.delete(t);
+  for (const [t, g] of batchGrants) if (g.p === planId && g.o === origin) delGrant(t);
   const token = uuid();
-  if (batchGrants.size >= 64) batchGrants.delete(batchGrants.keys().next().value!);
+  if (batchGrants.size >= 64) delGrant(batchGrants.keys().next().value!);
   batchGrants.set(token, { o: origin, p: planId, ...(level === ASK_ALL && { r: row as number }), e: now() + DAY });
   return { token };
 }

@@ -102,7 +102,18 @@ it('discards a result after navigation', async () => {
 it('limits the result before CDP serialization', async () => {
   const { dispatch, evaluate } = await setup();
   expect(await dispatch({ code: '"x".repeat(90000)' })).toMatchObject({ error: 'RESULT_TOO_LARGE' });
-  expect(await evaluate.mock.results[0]!.value).toHaveLength(65537);
+  expect(await evaluate.mock.results[0]!.value).toBe('');
+});
+
+it.each([
+  ['"😀".repeat(17000)', false, 'RESULT_TOO_LARGE'],
+  ['"😀".repeat(16383)', false, 'ok'],
+  ['"😀".repeat(500000)', true, 'RESULT_TOO_LARGE'],
+] as const)('measures UTF-8 bytes and respects surrogate pairs for %s (save=%s)', async (code, saveResult, outcome) => {
+  const { dispatch } = await setup();
+  const res = await dispatch({ code, ...(saveResult && { saveResult: true }) });
+  if (outcome === 'ok') expect(res).toMatchObject({ ok: true, result: { value: '😀'.repeat(16383) } });
+  else expect(res).toMatchObject({ error: outcome });
 });
 
 it.each(['new Promise(()=>{})', 'while(true){}'])('interrupts %s', async code => {

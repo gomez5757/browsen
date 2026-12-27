@@ -87,7 +87,7 @@ function saveState(): void {
 const filters = ([['all', tr('logFilterAll', 'Todo')], ['delicate', tr('logFilterDelicate', 'Delicado')], ['failed', tr('logFilterFailed', 'Con fallos')]] as const).map(([name, label]) => {
   const button = make('button', '', label), count = make('span');
   button.type = 'button';
-  button.append(count);
+  button.append(' ', count);
   button.onclick = () => { only = name; void load(); };
   get('filters').append(button);
   return { name, button, count };
@@ -364,6 +364,41 @@ function formatDueAt(dueAt: number | string | null | undefined): string {
   return `${tr('logScheduleNext', 'Próxima:')} ${formatted}`;
 }
 
+function attachInlineConfirm(
+  actions: HTMLElement,
+  trigger: HTMLButtonElement,
+  promptText: string,
+  itemLabel: string,
+  action: string,
+): void {
+  trigger.onclick = () => {
+    const group = make('div', 'inline-confirm');
+    group.setAttribute('role', 'group');
+    group.setAttribute('aria-label', promptText);
+    const label = make('span', 'confirm-text', promptText);
+    const confirmBtn = make('button', 'danger', tr('logConfirmYes', 'Confirmar'));
+    confirmBtn.type = 'button';
+    confirmBtn.setAttribute('aria-label', `${confirmBtn.textContent} · ${itemLabel}`);
+    const cancelBtn = make('button', '', tr('logConfirmCancel', 'Cancelar'));
+    cancelBtn.type = 'button';
+    const restore = () => {
+      group.remove();
+      trigger.hidden = false;
+      trigger.focus();
+    };
+    group.onkeydown = event => { if (event.key === 'Escape') { event.preventDefault(); restore(); } };
+    cancelBtn.onclick = restore;
+    confirmBtn.onclick = async () => {
+      confirmBtn.disabled = cancelBtn.disabled = true;
+      try { await loadRecipes(action); } finally { confirmBtn.disabled = cancelBtn.disabled = false; }
+    };
+    trigger.hidden = true;
+    group.append(label, confirmBtn, cancelBtn);
+    actions.append(group);
+    cancelBtn.focus();
+  };
+}
+
 function renderRecipes(data: RecipesPayload): void {
   recipesContent.replaceChildren();
   if (!data.schedules.length && !data.recipes.length) {
@@ -389,11 +424,7 @@ function renderRecipes(data: RecipesPayload): void {
       }
       const removeBtn = make('button', '', tr('logScheduleRemove', 'Quitar'));
       removeBtn.type = 'button';
-      removeBtn.onclick = async () => {
-        if (!window.confirm(tr('logScheduleConfirmRemove', '¿Quitar esta tarea programada?'))) return;
-        removeBtn.disabled = true;
-        try { await loadRecipes(`del-sched:${s.scheduleId}`); } finally { removeBtn.disabled = false; }
-      };
+      attachInlineConfirm(actions, removeBtn, tr('logScheduleConfirmRemove', '¿Quitar esta tarea programada?'), s.recipeId, `del-sched:${s.scheduleId}`);
       actions.append(removeBtn);
       li.append(info, actions);
       ul.append(li);
@@ -419,11 +450,7 @@ function renderRecipes(data: RecipesPayload): void {
       if (metaParts.length) info.append(make('p', 'card-meta', metaParts.join(' · ')));
       const deleteBtn = make('button', '', tr('logRecipeDelete', 'Eliminar'));
       deleteBtn.type = 'button';
-      deleteBtn.onclick = async () => {
-        if (!window.confirm(tr('logRecipeConfirmDelete', '¿Eliminar esta receta y sus tareas programadas?'))) return;
-        deleteBtn.disabled = true;
-        try { await loadRecipes(`del-recipe:${r.id}`); } finally { deleteBtn.disabled = false; }
-      };
+      attachInlineConfirm(actions, deleteBtn, tr('logRecipeConfirmDelete', '¿Eliminar esta receta y sus tareas programadas?'), r.id, `del-recipe:${r.id}`);
       actions.append(deleteBtn);
       li.append(info, actions);
       ul.append(li);

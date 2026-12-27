@@ -91,6 +91,9 @@ export function b64Decode(b64: string, pad = 0): Uint8Array<ArrayBuffer> {
   for (let i = 0; i < bin.length; i++) p[pad + i] = bin.charCodeAt(i);
   return p;
 }
+const delIf = <K, V>(m: Map<K, V>, k: K, v: V) => { if (m.get(k) === v) m.delete(k); };
+const isLive = (id: number) => sessionsByTab.has(id) || heldTabs.has(id) || tempAttached.has(id);
+const hasTemp = (id: number) => tempAttached.has(id) && !tempDetaching.has(id);
 const childSessions = mp<number, Map<string, FrameSession>>(), sessionsByTab = mp<number, TabSession>(), pendingAttach = mp<number, Set<Promise<unknown>>>();
 const tabLocks = mp<number, Promise<unknown>>(), tempAttached = st<number>(), tempDetaching = mp<number, Promise<void>>();
 let listening = false;
@@ -110,6 +113,9 @@ export const INP_MOUSE = 'Input.dispatchMouseEvent', INP_KEY = 'Input.dispatchKe
 export const EM_SET_DEV = 'Emulation.setDeviceMetricsOverride', EM_CLR_DEV = 'Emulation.clearDeviceMetricsOverride';
 export const ICON_128 = '/icons/icon-128.png', S_WR = 'write' as const, S_ACC = 'accept' as const, S_ACT = 'active' as const, S_NAV = 'navigated' as const;
 export const E_DEADLINE = 'RUN_DEADLINE', E_AUTH = 'TAB_NOT_AUTHORIZED', E_CHG = 'APPROVAL_TARGET_CHANGED', E_UNSUP = 'UNSUPPORTED_CAPABILITY', E_EVAL = 'EVALUATE_FAILED', E_CANCEL = 'CANCELLED', E_ORIGIN = 'ORIGIN_CHANGED', E_HAND = 'HANDOVER_IN_PROGRESS', E_NOMATCH = 'FIND_NO_MATCH', E_STALE = 'STALE_REF', E_NAV = 'NAVIGATION_FAILED', BLANK = 'about:blank', E_SITE = 'SITE_BLOCKED:', DONE = 'complete', E_CLOSED = 'TAB_CLOSED', E_FOCUS = 'FOCUS_CHANGED', E_DENIED = 'ACTION_NOT_ALLOWED', E_DOC = 'DOCUMENT_CHANGED', E_INV = 'INVALID_REQUEST', E_VIS = 'NOT_VISIBLE', E_WAIT = 'WAIT_TIMEOUT', E_FOC_FR = 'FOCUS_IN_FRAME', E_WORLD = 'ISOLATED_WORLD_UNAVAILABLE', E_MORE_DEL = 'MORE_CONTROL_DELICATE';
+export const def = <T>(v: T): v is Exclude<T, undefined> => v !== undefined;
+const ESC_RE = /["\\\x00-\x1f\ud800-\udfff]/;
+export const qs = (s: string) => ESC_RE.test(s) ? jStr(s) : '"' + s + '"';
 export const nop = (): undefined => undefined;
 export const quiet = <T>(p?: Promise<T>): Promise<T | undefined> => p ? p.catch(nop) : res(undefined);
 export const isStr = (v: unknown): v is string => typeof v === 'string';
@@ -227,9 +233,7 @@ export function pageCall(fn: string, ...args: unknown[]): string {
   return '(' + fn + ')(' + args.map(a => jStr(a)) + ')';
 }
 
-export function clampNumber(value: number, lo: number, hi: number): number {
-  return min(hi, max(lo, value));
-}
+export const clampNumber = (v: number, lo: number, hi: number): number => min(hi, max(lo, v));
 
 type RuntimeResult<T> = { result?: { value?: T }; exceptionDetails?: { text?: string; exception?: { description?: string; value?: string } } };
 type RuntimeArgument = { value: unknown } | { objectId: string };
@@ -382,7 +386,7 @@ function linger(tabId: number): void {
   }, lingerMs));
 }
 
-const takeLinger = (tabId: number) => clearLinger(tabId) && tempAttached.has(tabId) && !tempDetaching.has(tabId);
+const takeLinger = (tabId: number) => clearLinger(tabId) && hasTemp(tabId);
 
 async function detachTemporary(tabId: number): Promise<void> {
   glowForget(tabId);
@@ -392,9 +396,7 @@ async function detachTemporary(tabId: number): Promise<void> {
   if (pending) return pending;
   const detaching = detachTab(tabId).then(() => {
     if (tempDetaching.get(tabId) === detaching) tempAttached.delete(tabId);
-  }).finally(() => {
-    if (tempDetaching.get(tabId) === detaching) tempDetaching.delete(tabId);
-  });
+  }).finally(() => { delIf(tempDetaching, tabId, detaching); });
   tempDetaching.set(tabId, detaching);
   return detaching;
 }
@@ -408,7 +410,7 @@ function track(tabId: number, work: Promise<unknown>): void {
   pendingAttach.set(tabId, set);
   const done = quiet(work).finally(() => {
     set.delete(done);
-    if (!set.size && pendingAttach.get(tabId) === set) pendingAttach.delete(tabId);
+    if (!set.size) delIf(pendingAttach, tabId, set);
   });
   set.add(done);
 }
@@ -428,7 +430,7 @@ function listen(): void {
     const tabId = source.tabId;
     if (tabId === undefined || typeof params !== 'object' || params === null) return;
     const p = params as {
-      sessionId?: string; requestId?: string; type?: string; frameId?: string;
+      sessionId?: string; requestId?: string; type?: string; frameId?: string; data?: unknown;
       message?: string; loaderId?: string; frame?: { id: string; loaderId?: string };
       targetInfo?: { type?: string; targetId?: string; url?: string };
     };
@@ -437,7 +439,7 @@ function listen(): void {
       const key = `${source.sessionId ?? ''}:${p.requestId ?? ''}`;
       if (method === NET_REQ && p.type !== 'WebSocket' && p.type !== 'EventSource') session.reqs.set(key, now());
       else if (method === NET_FIN || method === NET_FAIL) session.reqs.delete(key);
-      else if (method === 'Input.dragIntercepted') session.dragData = (params as { data?: unknown }).data;
+      else if (method === 'Input.dragIntercepted') session.dragData = p.data;
       else if (method === PG_DLG_OPEN && session.dlgOn) {
         const target = source.sessionId ? { tabId, sessionId: source.sessionId } : session.root;
         const dialog = { type: String(p.type ?? 'alert'), message: String(p.message ?? '') }, unload = dialog.type === 'beforeunload';
@@ -496,7 +498,7 @@ function listen(): void {
   });
 }
 
-const mainFrames = mp<number, string>(), REQUEST_TTL_MS = 10_000, MAX_TAB_REQUESTS = 128, tabRequests = mp<number, Map<string, number>>();
+const mainFrames = mp<number, string>(), REQUEST_TTL_MS = 5_000, MAX_TAB_REQUESTS = 128, tabRequests = mp<number, Map<string, number>>();
 let requestsWatched = false;
 export const tabSession = (id: number) => sessionsByTab.get(id);
 let ownedTabChecker: ((tabId: number) => boolean) | undefined;
@@ -513,11 +515,11 @@ export function watchRequests(): void {
   const filter = { urls: ['http://*/*', 'https://*/*'] };
   web.onBeforeRequest.addListener(({ tabId, requestId, type }): undefined => {
     if (tabId < 0 || type === 'websocket') return;
-    if (ownedTabChecker && !ownedTabChecker(tabId) && !sessionsByTab.has(tabId) && !tempAttached.has(tabId) && !heldTabs.has(tabId)) return;
+    if (ownedTabChecker && !ownedTabChecker(tabId) && !isLive(tabId)) return;
     const t = now();
     let open = tabRequests.get(tabId);
     if (!open || (type === 'main_frame' && !open.has(requestId))) tabRequests.set(tabId, open = mp());
-    else if (open.size >= 32) {
+    else if (open.size >= 8) {
       pruneTabRequests(open, t);
       if (open.size >= MAX_TAB_REQUESTS) open.delete(open.keys().next().value!);
     }
@@ -525,11 +527,12 @@ export function watchRequests(): void {
   }, filter);
   const done = ({ tabId, requestId }: { tabId: number; requestId: string }): void => {
     const open = tabRequests.get(tabId);
-    if (open && open.delete(requestId) && !open.size) tabRequests.delete(tabId);
+    if (open?.delete(requestId) && !open.size) tabRequests.delete(tabId);
   };
+  const drop = (id: number) => { tabRequests.delete(id); };
   for (const ev of [web.onCompleted, web.onErrorOccurred]) ev.addListener(done, filter);
-  cTabs().onRemoved.addListener(tabId => { tabRequests.delete(tabId); });
-  cTabs().onReplaced?.addListener((_a, removed) => { tabRequests.delete(removed); });
+  cTabs().onRemoved.addListener(drop);
+  cTabs().onReplaced?.addListener((_a, id) => drop(id));
 }
 
 export function tabRequestStarts(tabId: number): Iterable<number> | undefined {
@@ -543,17 +546,11 @@ export function tabRequestStarts(tabId: number): Iterable<number> | undefined {
 
 const allTargets = (s: TabSession) => [s.root, ...[...openTab(s).values()].map(c => ({ tabId: s.tabId, sessionId: c.sessionId }))];
 
-export async function trackNetwork(session: TabSession): Promise<void> {
-  if (session.netOn) return;
-  session.netOn = true;
-  await all(allTargets(session).map(t => sendQ(t, NET_EN)));
-}
-
-export async function trackDialogs(session: TabSession): Promise<void> {
-  if (session.dlgOn) return;
-  session.dlgOn = true;
-  await all(allTargets(session).map(t => enablePage(session, t)));
-}
+const trackAll = async (s: TabSession, flag: 'netOn' | 'dlgOn', fn: (t: Target) => Promise<unknown>) => {
+  if (!s[flag]) { s[flag] = true; await all(allTargets(s).map(fn)); }
+};
+export const trackNetwork = (s: TabSession) => trackAll(s, 'netOn', t => sendQ(t, NET_EN));
+export const trackDialogs = (s: TabSession) => trackAll(s, 'dlgOn', t => enablePage(s, t));
 
 export async function trackLoading(session: TabSession): Promise<string> {
   const frameId = mainFrames.get(session.tabId);
@@ -585,7 +582,7 @@ export async function withTabLock<T>(tabId: number, ctx: Pick<LiveExecContext, '
   const result = bounded(previous, ctx).then(() => (checkContext(ctx), work()));
   const tail = Promise.allSettled([previous, result]);
   tabLocks.set(tabId, tail);
-  void tail.then(() => { if (tabLocks.get(tabId) === tail) tabLocks.delete(tabId); });
+  void tail.then(() => { delIf(tabLocks, tabId, tail); });
   return result;
 }
 const lockTab = <T>(tabId: number, work: () => Promise<T>) => withTabLock(tabId, {}, work);
@@ -606,7 +603,7 @@ async function attachOrReuse(tabId: number): Promise<boolean> {
 export async function holdForViewer(tabId: number): Promise<void> {
   listen();
   if (viewerHeld.has(tabId)) return;
-  if (sessionsByTab.has(tabId) || heldTabs.has(tabId) || tempAttached.has(tabId)) {
+  if (isLive(tabId)) {
     takeLinger(tabId); tempAttached.delete(tabId); viewerHeld.add(tabId); return;
   }
   await lockTab(tabId, async () => {
@@ -618,7 +615,7 @@ export async function holdForViewer(tabId: number): Promise<void> {
 
 export async function releaseViewer(tabId: number): Promise<void> {
   await lockTab(tabId, async () => {
-    if (viewerHeld.delete(tabId) && !heldTabs.has(tabId) && !tempAttached.has(tabId) && !sessionsByTab.has(tabId)) await quiet(detachTab(tabId));
+    if (viewerHeld.delete(tabId) && !isLive(tabId)) await quiet(detachTab(tabId));
   });
 }
 
@@ -702,11 +699,11 @@ export async function withTabSession<T>(
       if (isWrite) glowEnd(tabId);
       const cleanCtx = soon(1000);
       await quiet(bounded(settleDialog(session), cleanCtx));
-      if (sessionsByTab.get(tabId) === session) sessionsByTab.delete(tabId);
+      delIf(sessionsByTab, tabId, session);
       mainFrames.delete(tabId);
       pendingAttach.delete(tabId);
       const viewerActive = viewerHeld.has(tabId);
-      const keep = alreadyAttached || viewerActive || (lingerMs > 0 && tempAttached.has(tabId) && !tempDetaching.has(tabId));
+      const keep = alreadyAttached || viewerActive || (lingerMs > 0 && hasTemp(tabId));
       if (keep) {
         const cleanup = [quiet(autoAttach(root, false))];
         // While the debugger lingers the page stays awake: Chrome freezes the tabs of a collapsed group two seconds after losing focus emulation.
@@ -718,7 +715,7 @@ export async function withTabSession<T>(
       } else {
         await quiet(bounded(detachTemporary(tabId), { deadline: now() + 1000 }));
       }
-      if (childSessions.get(tabId) === children) childSessions.delete(tabId);
+      delIf(childSessions, tabId, children);
     }
   });
   const recover = async (error: unknown, tries: number): Promise<T> => {
@@ -743,11 +740,11 @@ export function debuggerLost(error: unknown): boolean {
 
 export async function foreignExtension(tabId: number): Promise<string | undefined> {
   const own = chrome.runtime.getURL(''), foreign = (u: string) => u.startsWith('chrome-extension://') && !u.startsWith(own);
-  const frames = await chrome.webNavigation.getAllFrames({ tabId }).catch(() => null);
+  const frames = await quiet(chrome.webNavigation.getAllFrames({ tabId }));
   let url = frames?.map(f => f.url).find(foreign);
   if (!url) {
     const origin = urlOrigin((await getTab(tabId))?.url) ?? '';
-    const targets = origin ? await cDbg().getTargets().catch(() => []) : [];
+    const targets = origin ? (await quiet(cDbg().getTargets())) ?? [] : [];
     url = targets.map(t => t.url).find(u => foreign(u) && u.includes(encUri(origin)));
   }
   return url?.slice(19).split('/')[0];

@@ -8,6 +8,7 @@ export function nativeTransport(platform = process.platform) {
 export const HOST_TO_BROWSER_LIMIT = MAX_FRAME_BYTES;
 export const BROWSER_TO_HOST_LIMIT = 16 * 1024 * 1024;
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+const NON_ASCII = /[^\x00-\x7f]/;
 
 interface PendingWrite {
   written: boolean;
@@ -29,11 +30,13 @@ class FrameWriter {
 
   private readonly cleanup = () => {
     this.output.off('close', this.onClose);
-    this.output.off('drain', this.onDrain);
-    this.output.off('finish', this.onDrain);
     this.output.off('error', this.fail);
+    if (this.waitingForDrain) {
+      this.output.off('drain', this.onDrain);
+      this.output.off('finish', this.onDrain);
+      this.waitingForDrain = false;
+    }
     this.listening = false;
-    this.waitingForDrain = false;
   };
 
   private readonly fail = (error: Error) => {
@@ -131,7 +134,8 @@ export async function* readFrames(
         }
         if (chunk.length - offset >= size) {
           const end = offset + size;
-          const message: unknown = JSON.parse(utf8.decode(chunk.subarray(offset, end)));
+          const view = offset === 0 && end === chunk.length ? chunk : chunk.subarray(offset, end);
+          const message: unknown = JSON.parse(utf8.decode(view));
           offset = end;
           headerOffset = 0;
           yield message;
@@ -160,11 +164,14 @@ export function writeFrame(output: Writable, message: unknown, limit = HOST_TO_B
   }
   const json = JSON.stringify(message);
   if (json === undefined) throw new TypeError('Expected a JSON message');
-  const size = Buffer.byteLength(json, 'utf8');
+  if (json.length > limit) throw new RangeError('Frame exceeds size limit');
+  // Small messages skip C++ byteLength via a cheap ASCII scan; large frames let Node's SIMD UTF-8 encoder do one pass.
+  const ascii = json.length <= 4096 && !NON_ASCII.test(json);
+  const size = ascii ? json.length : Buffer.byteLength(json, 'utf8');
   if (size > limit) throw new RangeError('Frame exceeds size limit');
   const frame = Buffer.allocUnsafe(4 + size);
-  frame.writeUInt32LE(size);
-  frame.write(json, 4, size, 'utf8');
+  frame.writeUInt32LE(size, 0);
+  frame.write(json, 4, size, ascii ? 'latin1' : 'utf8');
   let writer = writers.get(output);
   if (!writer) {
     writer = new FrameWriter(output);

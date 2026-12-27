@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { rolldown } from 'rolldown';
-import { agentCodeFailures, audit, auditArchives, geckoDataCollection, serializedSmoke } from './audit-stores.mjs';
+import { agentCodeFailures, audit, auditArchives, evalFailures, geckoDataCollection, serializedSmoke } from './audit-stores.mjs';
 import { readZip, zip } from './zip.mjs';
 import { writeReleaseFiles } from '../../packages/browser-extension/scripts/package-stores.mjs';
 import { buildPageScripts } from '../../packages/browser-extension/scripts/page-scripts.mjs';
@@ -40,12 +40,36 @@ test('only free-js.ts can dispatch agent expressions, including via CDP aliases'
     "import { evaluate as run } from './cdp-session.js'; run(tab, input)",
     "const method = 'Runtime.callFunctionOn'; send(tab, method, {functionDeclaration: input})",
     "dataEval(tab, {expression: '1', ...options})", 'callPage(tab, receiver, step.fn, [])',
-    'evaluate(tab, pageCall(step.script))', 'eval(input)',
+    'evaluate(tab, pageCall(step.script))', 'eval(input)', '(0,eval)(input)', '(0, eval)(input)',
+    '(void 0, globalThis.eval)(input)', 'globalThis.eval(input)', "globalThis['eval'](input)",
   ]) {
     const errors = agentCodeFailures(new Map([authorized, ['nested/free-js.ts', code]]));
     assert.match(errors.join(' '), /nested\/free-js\.ts:1: .*outside authorized/, code);
   }
   assert.ok(agentCodeFailures(new Map([['free-js.ts', 'eval(step.code)']])).length);
+});
+
+test('detects indirect eval aliases and allowlists only free-js.ts in the Chrome worker', async () => {
+  const authorized = 'const expression = "Promise.resolve((0,eval)(" + code + "))";';
+  assert.deepEqual(evalFailures('chrome', [['mv3/service-worker.js', Buffer.from(authorized)]]), []);
+  assert.deepEqual(evalFailures('firefox', [['mv3/service-worker.js', Buffer.from(authorized)]]), ['mv3/service-worker.js']);
+  assert.deepEqual(evalFailures('chrome', [['custom/worker.js', Buffer.from(authorized)]]), ['custom/worker.js']);
+  assert.deepEqual(evalFailures('chrome', [['mv3/service-worker.js', Buffer.from(authorized + ' (0, eval)(x);')]]), ['mv3/service-worker.js']);
+  for (const snippet of ['(0,eval)(x)', '(0, eval)(x)', '(void 0, globalThis.eval)(x)', 'globalThis.eval(x)', "globalThis['eval'](x)"]) {
+    const files = buildFiles();
+    files.set('custom/worker.js', Buffer.from(snippet));
+    const rows = await audit('chrome', 'fixture', async () => files);
+    assert.deepEqual(resultFor(rows, 'eval() or new Function()').slice(1), ['FAIL', 'eval() or new Function()', 'custom/worker.js'], snippet);
+  }
+});
+
+test('Chrome requires explicit reviewer justification rows for host_permissions', async () => {
+  const justified = buildFiles({ host_permissions: ['http://*/*', 'https://*/*'] });
+  assert.equal(resultFor(await audit('chrome', 'fixture', async () => justified), 'Permission justifications')[1], 'PASS');
+  const missing = buildFiles({ host_permissions: ['https://unlisted.example/*'] });
+  const row = resultFor(await audit('chrome', 'fixture', async () => missing), 'Permission justifications');
+  assert.equal(row[1], 'FAIL');
+  assert.equal(row[3], 'https://unlisted.example/*');
 });
 
 test('extension worker, popup and archive code reject eval, Function and remote loaders', async () => {

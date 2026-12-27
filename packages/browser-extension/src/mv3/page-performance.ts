@@ -1,8 +1,9 @@
-import { errMsg, all, clamp, E_DEADLINE, evaluate, fail, frameTree, fromEntries, interruptible, isErr, isFin, isolatedWorld, min, mp, nop, offDebugger, onDebugger, pageCall, pageFunction, PF_DIS, PF_EN, PF_MET, pr, quiet, send, sendQ, sleep, st, type TabSession } from './cdp-session.js';
+import { errMsg, all, assign, clamp, E_DEADLINE, evaluate, fail, frameTree, fromEntries, interruptible, isErr, isFin, isolatedWorld, min, mp, nop, offDebugger, onDebugger, pageCall, pageFunction, PF_DIS, PF_EN, PF_MET, pr, quiet, send, sendQ, sleep, st, type TabSession } from './cdp-session.js';
 import { pageScript } from './page-scripts.js';
 import { measureUsage } from './coverage.js';
 import { redactSensitiveText } from './redact-sensitive.js';
 import { redactUrl } from './urls.js';
+import { getSwRules } from './sw-rules.js';
 import type { auditAccessibility, readVitals } from '../page/performance.js';
 
 type Vitals = Awaited<ReturnType<typeof readVitals>>;
@@ -26,54 +27,53 @@ async function readInPage<T>(s: TabSession, op: 2 | 3 | 4, ...args: unknown[]): 
   return res as T;
 }
 
-const metricNames = st('JSHeapUsedSize,Nodes,LayoutCount,RecalcStyleCount,TaskDuration,ScriptDuration,LayoutDuration'.split(','));
 async function readTrace(s: TabSession, traceMs: number): Promise<TraceSummary> {
-  const { frame } = await within(s, () => frameTree(s.root));
+  const { root } = s, { frame: { id } } = await within(s, () => frameTree(root));
   const threads = mp<number, number>(), framePids = st<number>();
   const events: { s: number; e: number; n: string; u?: string; p: number; d: number }[] = [];
   let pid: number | undefined, seen = 0, urlChars = 0, truncated = false, finish!: () => void, closed = false, started = false, ending = false;
   const completed = pr<void>(r => { finish = r; });
   const TR = 'Tracing.', listener = (src: TabSession['root'], method: string, params?: object) => {
-    if (!started || src.tabId !== s.tabId || src.sessionId !== s.root.sessionId) return;
-    if (method === TR + 'tracingComplete') { truncated ||= (params as { dataLossOccurred?: boolean } | undefined)?.dataLossOccurred === true; finish(); return; }
-    if (method !== TR + 'dataCollected' || truncated) return;
-    for (const ev of (params as { value?: TraceEvent[] } | undefined)?.value ?? []) {
+    if (!started || src.tabId !== s.tabId || src.sessionId !== root.sessionId) return;
+    if (method === TR + 'tracingComplete') { truncated ||= (params as { dataLossOccurred?: boolean } | undefined)?.dataLossOccurred === true; finish(); }
+    else if (method === TR + 'dataCollected' && !truncated) for (const ev of (params as { value?: TraceEvent[] } | undefined)?.value ?? []) {
       if (++seen > 20_000 || events.length >= 5000 || urlChars >= 128_000) { truncated = true; break; }
-      const d = ev.args?.data;
-      if (ev.name === 'TracingStartedInBrowser') pid = d?.frames?.find(x => x.frame === frame.id)?.processId;
-      else if (ev.name === 'thread_name' && ev.args?.name === 'CrRendererMain') threads.set(ev.pid, ev.tid);
-      else if (d?.frame === frame.id) framePids.add(ev.pid);
-      if (ev.ph === 'X' && isFin(ev.ts) && isFin(ev.dur) && ev.dur! > 0) {
+      const { name, ph, pid: ep, tid, ts, dur, args } = ev, d = args?.data;
+      if (name === 'TracingStartedInBrowser') pid = d?.frames?.find(x => x.frame === id)?.processId;
+      else if (name === 'thread_name' && args?.name === 'CrRendererMain') threads.set(ep, tid);
+      else if (d?.frame === id) framePids.add(ep);
+      if (ph === 'X' && isFin(ts) && isFin(dur) && dur! > 0) {
         const raw = d?.url ?? d?.scriptName, u = raw && raw.length <= 2048 ? redactUrl(raw.split(/[?#]/, 1)[0]!) : '';
         urlChars += u.length;
-        events.push({ s: ev.ts, e: ev.ts + ev.dur!, n: ev.name, p: ev.pid, d: ev.tid, ...(u && { u }) });
+        events.push({ s: ts, e: ts + dur!, n: name, p: ep, d: tid, ...(u && { u }) });
       }
     }
   };
-  const end = () => send(s.root, TR + 'end'), failT = (code: string) => (e: unknown): never => { s.check(); throw new Error(code, { cause: e }); };
+  const end = () => send(root, TR + 'end'), failT = (code: string) => (e: unknown): never => { s.check(); throw new Error(code, { cause: e }); };
   onDebugger(listener);
   try {
-    await within(s, () => send(s.root, TR + 'start', {
-      transferMode: 'ReportEvents', traceConfig: { includedCategories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'toplevel'] },
-    }).then(() => { started = true; if (closed) void end().catch(nop); }), 2000).catch(failT('TRACE_START_FAILED'));
+    await within(s, () => send(root, TR + 'start', {
+      transferMode: 'ReportEvents', traceConfig: { includedCategories: getSwRules().traceCats },
+    }).then(() => { started = true; if (closed) quiet(end()); }), 2000).catch(failT('TRACE_START_FAILED'));
     await within(s, () => sleep(traceMs, s.signal));
     await within(s, () => (ending = true, end()), 2000);
     await within(s, () => completed, 3000).catch(failT('TRACE_TIMEOUT'));
     return await readInPage<TraceSummary | null>(s, 4, events, truncated, pid ?? null, [...threads], [...framePids]) ?? fail('TRACE_TARGET_UNAVAILABLE');
-  } finally { closed = true; offDebugger(listener); if (started && !ending) void end().catch(nop); }
+  } finally { closed = true; offDebugger(listener); if (started && !ending) quiet(end()); }
 }
 
 export async function readPerformance(s: TabSession, options: PerformanceOptions = {}): Promise<PerformanceResult> {
   s.check();
-  const res: PerformanceResult = {}, { listenMs = 350, traceMs } = options;
+  const { root } = s, res: PerformanceResult = {}, { listenMs = 350, traceMs, heap, cssCoverage, vitals: wantVitals, metrics: wantMetrics } = options;
   if (traceMs !== undefined && (!isFin(traceMs) || traceMs < 500 || traceMs > 10_000)) fail('INVALID_TRACE_DURATION');
-  const usage = options.heap || options.cssCoverage;
-  const selected = options.vitals === true || options.metrics === true || traceMs !== undefined || usage;
-  if (usage) Object.assign(res, await measureUsage(s, !!options.heap, !!options.cssCoverage, clamp(listenMs, 0, 10_000, 350)));
-  if (options.vitals ?? !selected) {
+  const usage = heap || cssCoverage, ms = clamp(listenMs, 0, 10_000, 350);
+  const selected = wantVitals === true || wantMetrics === true || traceMs !== undefined || usage;
+  if (usage) assign(res, await measureUsage(s, !!heap, !!cssCoverage, ms));
+  if (wantVitals ?? !selected) {
     try {
-      const vitals = await readInPage<Vitals>(s, 2, isFin(listenMs) ? clamp(listenMs, 0, 10_000, 350) : 350);
-      if (vitals.lcpElement) vitals.lcpElement.text = redactSensitiveText(vitals.lcpElement.text).slice(0, 40);
+      const vitals = await readInPage<Vitals>(s, 2, isFin(listenMs) ? ms : 350);
+      const lcp = vitals.lcpElement;
+      if (lcp) lcp.text = redactSensitiveText(lcp.text).slice(0, 40);
       res.vitals = vitals;
     } catch (e) {
       s.check();
@@ -81,13 +81,13 @@ export async function readPerformance(s: TabSession, options: PerformanceOptions
       res.vitalsError = 'VITALS_TIMEOUT';
     }
   }
-  if (options.metrics ?? !selected) {
+  if (wantMetrics ?? !selected) {
     let enabled = false, closed = false;
-    const disable = () => sendQ(s.root, PF_DIS);
+    const disable = () => sendQ(root, PF_DIS);
     try {
-      await within(s, () => send(s.root, PF_EN).then(() => { enabled = true; if (closed) void disable(); }), 2000);
-      const r = await within(s, () => send<{ metrics: { name: string; value: number }[] }>(s.root, PF_MET), 2000);
-      res.metrics = fromEntries(r.metrics.filter(m => metricNames.has(m.name)).map(m => [m.name, m.value]));
+      await within(s, () => send(root, PF_EN).then(() => { enabled = true; closed && disable(); }), 2000);
+      const r = await within(s, () => send<{ metrics: { name: string; value: number }[] }>(root, PF_MET), 2000);
+      res.metrics = fromEntries(r.metrics.filter(m => getSwRules().metricNames.has(m.name)).map(m => [m.name, m.value]));
     } finally { closed = true; if (enabled) await quiet(within(s, disable, 1000)); }
   }
   if (traceMs !== undefined) {

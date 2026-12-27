@@ -95,6 +95,8 @@ async function createMcpClient(mode, browser, requestBridge) {
     params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'token-bench', version: '1.0.0' } },
   }));
   assert(initReply && !initReply.error, `MCP initialize failed for ${mode}`);
+  const instructions = typeof initReply.result?.instructions === 'string' ? initReply.result.instructions : '';
+  const instructionsMetrics = estimateTextTokens(instructions);
 
   await server.handleLine(JSON.stringify({
     jsonrpc: '2.0',
@@ -122,6 +124,10 @@ async function createMcpClient(mode, browser, requestBridge) {
       bpeEst: total.bpeEst,
       naive: total.naive,
       utf8Bytes: total.utf8Bytes,
+      instructionsBpeEst: instructionsMetrics.bpeEst,
+      instructionsNaive: instructionsMetrics.naive,
+      instructionsBytes: instructionsMetrics.utf8Bytes,
+      bpeEstWithInstructions: total.bpeEst + instructionsMetrics.bpeEst,
       topTools: perTool.slice(0, 6),
     };
   }
@@ -450,6 +456,9 @@ function buildReport({ offline, browser, catalogs, live }) {
   const wireBloatRatio = totalResponseModelTokens > 0 ? +(totalWireTokens / totalResponseModelTokens).toFixed(2) : 1;
   const catalogReadTokens = catalogs.strict_read.bpeEst;
   const catalogInteractiveTokens = catalogs.interactive.bpeEst;
+  const catalogInstructionsTokens = catalogs.interactive.instructionsBpeEst ?? 0;
+  const catalogReadWithInstructionsTokens = catalogReadTokens + (catalogs.strict_read.instructionsBpeEst ?? 0);
+  const catalogInteractiveWithInstructionsTokens = catalogInteractiveTokens + catalogInstructionsTokens;
   const coldSessionTokens = catalogInteractiveTokens + avgTaskTokens;
   const warmSession5TasksTokens = catalogInteractiveTokens + avgTaskTokens * 5;
   const totalDurationMs = scenarios.reduce((s, sc) => s + sc.durationMs, 0);
@@ -479,6 +488,9 @@ function buildReport({ offline, browser, catalogs, live }) {
       catalogReadNaive: catalogs.strict_read.naive,
       catalogInteractiveTokens,
       catalogInteractiveNaive: catalogs.interactive.naive,
+      catalogInstructionsTokens,
+      catalogReadWithInstructionsTokens,
+      catalogInteractiveWithInstructionsTokens,
       avgTaskTokens,
       medianTaskTokens,
       totalSuiteTaskTokens,
@@ -502,9 +514,10 @@ function formatTextReport(report, comparison) {
     lines.push(`Failures: ${report.qualityGate.failedChecks.join(' | ')}`);
   }
   lines.push('');
-  lines.push('S0 · Fixed Catalog Overhead (tools/list):');
-  lines.push(`  strict_read  (${report.catalogs.strict_read.toolCount} tools): ${h.catalogReadTokens} bpeEst (${h.catalogReadNaive} naive, ${report.catalogs.strict_read.utf8Bytes} B)`);
-  lines.push(`  interactive  (${report.catalogs.interactive.toolCount} tools): ${h.catalogInteractiveTokens} bpeEst (${h.catalogInteractiveNaive} naive, ${report.catalogs.interactive.utf8Bytes} B)`);
+  lines.push('S0 · Fixed Catalog Overhead (tools/list + initialize.instructions):');
+  lines.push(`  strict_read  (${report.catalogs.strict_read.toolCount} tools): ${h.catalogReadTokens} bpeEst (${h.catalogReadNaive} naive, ${report.catalogs.strict_read.utf8Bytes} B) | +inst: ${h.catalogReadWithInstructionsTokens}`);
+  lines.push(`  interactive  (${report.catalogs.interactive.toolCount} tools): ${h.catalogInteractiveTokens} bpeEst (${h.catalogInteractiveNaive} naive, ${report.catalogs.interactive.utf8Bytes} B) | +inst: ${h.catalogInteractiveWithInstructionsTokens}`);
+  lines.push(`  instructions: ${h.catalogInstructionsTokens} bpeEst (${report.catalogs.interactive.instructionsBytes ?? 0} B)`);
   lines.push(`  Top interactive tools: ${report.catalogs.interactive.topTools.map(t => `${t.name}=${t.bpeEst}`).join(', ')}`);
 
   if (report.scenarios.length) {

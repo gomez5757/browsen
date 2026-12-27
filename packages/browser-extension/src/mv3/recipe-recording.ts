@@ -8,23 +8,24 @@ type Capture = { url: string; steps: object[]; recipeId?: unknown; description?:
 type Recording = { o: string; c: Capture; l: number; r: Promise<void>; k: () => Promise<void>; n: (url: string, how: string, same?: boolean) => void; x?: Promise<void> };
 const recordings = mp<number, Recording>(), WORLD = 'browsen-recipe';
 
-export const recordingActive = (tabId: number) => { const r = recordings.get(tabId); return !!r && !r.x; };
+const live = (tabId: number) => { const r = recordings.get(tabId); return r && !r.x ? r : undefined; };
+export const recordingActive = (tabId: number) => !!live(tabId);
 export const activeRecording = () => {
   for (const [tabId, r] of recordings) if (!r.x) return { tabId, origin: r.o, count: r.l };
   return null;
 };
 export const finishRecording = async (tabId: number): Promise<boolean> => {
-  const r = recordings.get(tabId);
-  if (!r || r.x) return false;
-  await seal(r);
-  return true;
+  const r = live(tabId);
+  if (r) await seal(r);
+  return !!r;
 };
-export const recordingNavigation = (tabId: number, url: string, how = '', same?: boolean) => { const r = recordings.get(tabId); if (r && !r.x) r.n(url, how, same); };
+export const recordingNavigation = (tabId: number, url: string, how = '', same?: boolean) => live(tabId)?.n(url, how, same);
 const seal = (r: Recording) => r.x ??= quiet(r.r).then(r.k);
+const drop = (tabId: number, r: Recording) => seal(r).finally(() => { if (recordings.get(tabId) === r) recordings.delete(tabId); });
 
 export function discardRecording(tabId: number): Promise<void> | undefined {
   const r = recordings.get(tabId);
-  return r && seal(r).finally(() => { if (recordings.get(tabId) === r) recordings.delete(tabId); });
+  return r && drop(tabId, r);
 }
 
 export const discardRecordings = () => all(Array.from(recordings.keys(), discardRecording));
@@ -57,13 +58,13 @@ export async function startRecording(tabId: number, rawUrl: string, args: Record
     if (t.tabId !== tabId || t.sessionId || rec.x) return;
     if (m === PG_DL) append({ do: 'download' });
     if (m !== RT_BIND) return;
-    const p = params as { name?: string; payload?: string; executionContextId?: number } | undefined;
-    if (p?.name !== binding || !p.payload) return;
-    if (p.payload === 'stop') { void seal(rec); return; }
-    if (p.payload === 'init') { if (rec.l) void sendQ(root, RT_EVAL, { expression: pageCall(`(n)=>globalThis.${binding}N?.(n)`, rec.l), contextId: p.executionContextId }); return; }
-    if (p.payload === 'restore') { void sendQ(root, RT_EVAL, { expression: source, contextId: p.executionContextId }); return; }
+    const p = params as { name?: string; payload?: string; executionContextId?: number } | undefined, pl = p?.payload;
+    if (p?.name !== binding || !pl) return;
+    if (pl === 'stop') { void seal(rec); return; }
+    if (pl === 'init') { if (rec.l) void sendQ(root, RT_EVAL, { expression: pageCall(`(n)=>globalThis.${binding}N?.(n)`, rec.l), contextId: p.executionContextId }); return; }
+    if (pl === 'restore') { void sendQ(root, RT_EVAL, { expression: source, contextId: p.executionContextId }); return; }
     try {
-      const { typed, ...ev } = jParse(p.payload);
+      const { typed, ...ev } = jParse(pl);
       if (typed) values[jStr(ev)] = typed;
       afterSecret ||= ev.secret === true;
       append(ev);
@@ -103,6 +104,6 @@ export async function startRecording(tabId: number, rawUrl: string, args: Record
 
 export async function stopRecording(tabId: number): Promise<Capture> {
   const r = recordings.get(tabId) ?? fail('RECORDING_NOT_FOUND');
-  try { await seal(r); } finally { if (recordings.get(tabId) === r) recordings.delete(tabId); }
+  await drop(tabId, r);
   return r.c;
 }

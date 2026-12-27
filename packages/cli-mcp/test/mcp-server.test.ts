@@ -387,7 +387,7 @@ describe('MCP', () => {
 
   it('advertises and accepts snapshot arguments with either a tab ID or a document target', async () => {
     const execute = vi.fn().mockResolvedValue({ text: 'Ready' });
-    const server = await ready(createMcpServer('strict_read', { execute }));
+    const server = await ready(createMcpServer('strict_read', { execute }, undefined, { catalogMode: 'normal' }));
     const name = 'browsen_snapshot';
     const target = { document: { tabId: 7, profileId: 'p', frameId: 0, documentId: 'd', generation: 1 },
       origin: 'https://portal.example.test' };
@@ -609,7 +609,7 @@ describe('MCP', () => {
 
   it('advertises exactly the read-only tools and rejects every other tool before dispatch', async () => {
     const execute = vi.fn();
-    const server = await ready(createMcpServer('strict_read', { execute }));
+    const server = await ready(createMcpServer('strict_read', { execute }, undefined, { catalogMode: 'normal' }));
     expect(await rpc(server, 'tools/list')).toMatchObject({ result: { tools: [...readTools, 'browsen_network'].map(name => ({
       name, annotations: { readOnlyHint: true }, inputSchema: { type: 'object' },
     })) } });
@@ -620,7 +620,7 @@ describe('MCP', () => {
   });
 
   it('publishes compact tool schemas without verbose outputSchema bloat and compacts all-ok runs', async () => {
-    const readServer = await ready(createMcpServer('strict_read'));
+    const readServer = await ready(createMcpServer('strict_read', undefined, undefined, { catalogMode: 'normal' }));
     const readList = await rpc(readServer, 'tools/list') as { result: { tools: Record<string, unknown>[] } };
     expect(readList.result.tools).toHaveLength(17);
     expect(readList.result.tools.find(tool => tool.name === 'browsen_extract_fields')).toMatchObject({
@@ -642,7 +642,7 @@ describe('MCP', () => {
       steps: [{ index: 0, id: 'btn', do: 'click', ok: true }, { index: 1, do: 'read', ok: true, value: 'hello' }],
     };
     const execute = vi.fn().mockResolvedValueOnce(runResult).mockResolvedValueOnce(idResult);
-    const server = await ready(createMcpServer('interactive', { execute }));
+    const server = await ready(createMcpServer('interactive', { execute }, undefined, { catalogMode: 'normal' }));
     const interList = await rpc(server, 'tools/list') as { result: { tools: Record<string, unknown>[] } };
     expect(interList.result.tools).toHaveLength(31);
     // E6 added plans and collections (16.000); the 2026-12-17 gaps (points, console, network, emulation...) get up to 20.000.
@@ -743,6 +743,49 @@ describe('MCP', () => {
       console: [{ level: 'error', text: 'APP_ERR', source: 'javascript' }],
       failedRequests: [{ url: 'https://portal.test/api', status: 500 }],
     });
+  });
+
+  it('defaults to the compact catalog and allows explicit verbose opt-out', async () => {
+    const defaultInter = await ready(createMcpServer('interactive'));
+    const interList = await rpc(defaultInter, 'tools/list') as { result: { tools: Record<string, unknown>[] } };
+    expect(interList.result.tools).toHaveLength(31);
+    expect(JSON.stringify(interList.result).length).toBeLessThan(4000);
+    const netTool = interList.result.tools.find(t => t.name === 'browsen_network') as { inputSchema: { properties: Record<string, unknown> } };
+    expect(netTool.inputSchema.properties).toHaveProperty('view', { const: 'waterfall' });
+    expect(netTool.inputSchema.properties).not.toHaveProperty('har');
+    const runTool = interList.result.tools.find(t => t.name === 'browsen_run') as { inputSchema: { properties: Record<string, unknown> } };
+    expect(runTool.inputSchema.properties.emulate).toEqual({ type: 'object' });
+    expect(runTool.inputSchema.properties.profile).toEqual({ type: 'object', properties: { coverage: { type: 'boolean' } } });
+
+    const defaultRead = await ready(createMcpServer('strict_read'));
+    const readList = await rpc(defaultRead, 'tools/list') as { result: { tools: Record<string, unknown>[] } };
+    expect(readList.result.tools).toHaveLength(17);
+    expect(JSON.stringify(readList.result).length).toBeLessThan(2000);
+
+    const compactExec = vi.fn()
+      .mockResolvedValueOnce({ url: 'https://portal.test/a', title: 'Doc', text: '# Doc\n\n\nLine   ', truncated: false, wordCount: 2, links: [{ href: 'https://portal.test/x', text: '' }, { href: 'https://portal.test/y', text: 'Next' }] })
+      .mockResolvedValueOnce({ url: 'https://portal.test/b', text: 'Ok   \n\n\nDone', frames: 1, truncated: false, hasLargeCanvas: false, frameStats: [] });
+    const compactServer = await ready(createMcpServer('strict_read', { execute: compactExec }));
+    const readReply = await rpc(compactServer, 'tools/call', { name: 'browsen_read', arguments: { tabId: 5 } }) as { result: { content: { text: string }[] } };
+    expect(JSON.parse(readReply.result.content[0]!.text)).toEqual({
+      url: 'https://portal.test/a', text: '# Doc\n\nLine',
+      links: [{ href: 'https://portal.test/x' }, { href: 'https://portal.test/y', text: 'Next' }],
+    });
+    const treeReply = await rpc(compactServer, 'tools/call', { name: 'browsen_tree', arguments: { tabId: 5 } }) as { result: { content: { text: string }[] } };
+    expect(JSON.parse(treeReply.result.content[0]!.text)).toEqual({ url: 'https://portal.test/b', text: 'Ok\n\nDone' });
+
+    vi.stubEnv('BROWSEN_MCP_VERBOSE', '1');
+    try {
+      const verboseServer = await ready(createMcpServer('strict_read'));
+      const verboseList = await rpc(verboseServer, 'tools/list') as { result: { tools: Record<string, unknown>[] } };
+      expect(verboseList.result.tools.find(t => t.name === 'browsen_snapshot')).toMatchObject({ annotations: { readOnlyHint: true } });
+    } finally { vi.unstubAllEnvs(); }
+
+    const initVerbose = createMcpServer('strict_read');
+    await rpc(initVerbose, 'initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'test', version: '1' }, catalogMode: 'normal' });
+    await initVerbose.handleLine('{"jsonrpc":"2.0","method":"notifications/initialized"}');
+    const initVerboseList = await rpc(initVerbose, 'tools/list') as { result: { tools: Record<string, unknown>[] } };
+    expect(initVerboseList.result.tools.find(t => t.name === 'browsen_snapshot')).toMatchObject({ annotations: { readOnlyHint: true } });
   });
 
   it('adds the allowlisted interactive tools and validates parameters before forwarding', async () => {

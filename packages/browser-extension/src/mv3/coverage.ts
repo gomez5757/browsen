@@ -7,7 +7,7 @@ type Usage = {
   cssCoverage?: { sheets: { styleSheetId: string; length?: number }[]; ranges: Range[]; truncated: boolean };
 };
 
-export const measureUsage = (s: TabSession, heap: boolean, css: boolean, ms: number): Promise<Usage> => captureUsage(s, heap, css, ms);
+export const measureUsage: (s: TabSession, heap: boolean, css: boolean, ms: number) => Promise<Usage> = captureUsage;
 
 export async function withCssCoverage<T extends object>(s: TabSession, work: () => Promise<T>) {
   let value: T | undefined;
@@ -20,24 +20,21 @@ export async function withCssCoverage<T extends object>(s: TabSession, work: () 
 }
 
 async function captureUsage(s: TabSession, heap: boolean, css: boolean, ms: number, work?: () => Promise<void>): Promise<Usage> {
-  const result: Usage = {}, ctrl = new AbortController(), { signal } = ctrl;
+  const { tabId, root } = s, result: Usage = {}, ctrl = new AbortController(), { signal } = ctrl;
   const abort = () => ctrl.abort(), off = onAbort(s.signal, abort);
   let lost = false, tracking = false, truncated = false, doingWork = false;
   const detach = (t: chrome.debugger.Debuggee) => {
-    if (t.tabId === s.tabId) { lost = true; abort(); }
+    if (t.tabId === tabId) { lost = true; abort(); }
   };
   const sheets = mp<string, { styleSheetId: string; length?: number }>();
   function include(styleSheetId: string, length?: number) {
-    if (!isStr(styleSheetId) || !/^[\w.-]{1,64}$/.test(styleSheetId) || (!sheets.has(styleSheetId) && sheets.size >= 64)) {
-      truncated = true;
-      return false;
-    }
+    if (!isStr(styleSheetId) || !/^[\w.-]{1,64}$/.test(styleSheetId) || (!sheets.has(styleSheetId) && sheets.size >= 64)) return !(truncated = true);
     if (!sheets.has(styleSheetId) || isFin(length)) sheets.set(styleSheetId, { styleSheetId, ...(isFin(length) && { length: length! }) });
     return true;
   }
   const CSS = 'CSS.', stop = CSS + 'stopRuleUsageTracking';
   const listener = (src: TabSession['root'], method: string, params?: object) => {
-    if (src.tabId !== s.tabId || src.sessionId !== s.root.sessionId || method !== CSS + 'styleSheetAdded') return;
+    if (src.tabId !== tabId || src.sessionId !== root.sessionId || method !== CSS + 'styleSheetAdded') return;
     const header = (params as { header?: { styleSheetId: string; length?: number } } | undefined)?.header;
     if (header) include(header.styleSheetId, header.length);
   };
@@ -46,17 +43,18 @@ async function captureUsage(s: TabSession, heap: boolean, css: boolean, ms: numb
     s.check();
     return interruptible(signal, fn, { left: () => min(s.left(), limit), stop: nop });
   };
-  const command = <T>(method: string) => run(() => send<T>(s.root, method));
+  const command = <T>(method: string) => run(() => send<T>(root, method));
   const sample = async () => {
     // Chrome refuses Runtime.getHeapUsage to extensions.
     await command(PF_EN);
-    const { metrics } = await command<{ metrics: { name: string; value: number }[] }>(PF_MET).finally(() => sendQ(s.root, PF_DIS));
-    const size = (name: string) => metrics.find(m => m.name === `JSHeap${name}Size`)?.value ?? NaN;
+    const { metrics } = await command<{ metrics: { name: string; value: number }[] }>(PF_MET).finally(() => sendQ(root, PF_DIS));
+    const size = (name: string) => metrics.find(m => m.name === `JSHeap${name}Size`)?.value;
     const usedSize = size('Used'), totalSize = size('Total');
     if (!isFin(usedSize) || !isFin(totalSize)) fail(E_UNSUP);
-    return { usedSize, totalSize };
+    return { usedSize: usedSize!, totalSize: totalSize! };
   };
-  cDbg().onDetach?.addListener(detach);
+  const onDetach = cDbg().onDetach;
+  onDetach?.addListener(detach);
   try {
     if (css) {
       onDebugger(listener);
@@ -98,12 +96,11 @@ async function captureUsage(s: TabSession, heap: boolean, css: boolean, ms: numb
   } finally {
     abort();
     off();
-    cDbg().onDetach?.removeListener(detach);
+    onDetach?.removeListener(detach);
     if (css) {
       offDebugger(listener);
       // Queue teardown in CDP order even when the caller's signal has already fired.
-      const cleanup = [tracking && sendQ(s.root, stop), sendQ(s.root, CSS + 'disable'), sendQ(s.root, 'DOM.disable')];
-      await quiet(interruptible(undefined, () => all(cleanup), { left: () => 1000, stop: nop }));
+      await quiet(interruptible(undefined, () => all([tracking && sendQ(root, stop), sendQ(root, CSS + 'disable'), sendQ(root, 'DOM.disable')]), { left: () => 1000, stop: nop }));
     }
   }
 }

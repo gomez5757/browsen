@@ -1,6 +1,7 @@
 // One line per frequent error code telling an agent what to do next. Agents retried blindly on bare codes.
 const HINTS: Record<string, string> = {
   EVAL_REQUIRES_NO_ASK: 'Eval requires no_ask on an agent-owned tab. Use ordinary steps instead. Do not retry or change permissions.',
+  RESULT_SAVE_FAILED: 'The large eval result could not be saved to ~/.browsen/results securely (symlink or permission check failed). Check folder permissions or return a smaller value.',
   HOST_MISSING: 'Instala o registra el host nativo de Browsen para tu usuario y repite browsen doctor. El comando setup solo configura la extensión y el cliente.',
   EXTENSION_NOT_LOADED: 'Abre el navegador elegido y activa o recarga la extensión Browsen.',
   ID_MISMATCH: 'Comprueba el ID en el gestor de extensiones y registra el host con ese ID exacto.',
@@ -151,6 +152,7 @@ const HINTS: Record<string, string> = {
   ACTION_NOT_ALLOWED: 'Browsen refused this and changed nothing: this connection is read-only, or the user chose "read only" under Permissions in the Browsen menu. Do not retry; ask the user if it is needed.',
   PAGE_SCRIPT_MISSING: 'The Browsen extension is missing one of its own files, so this tool could not run. Ask the user to reload or reinstall the extension; other tools still work.',
   PERMISSION_RULES_MISSING: 'The Browsen extension could not load its packaged permission rules, so actions are blocked for safety. Ask the user to reload or reinstall the extension.',
+  SW_RULES_MISSING: 'The Browsen extension could not load its packaged worker rules, so actions are blocked for safety. Ask the user to reload or reinstall the extension.',
   NO_EXTENSION_CONNECTED: 'No browser with the Browsen extension is connected. Ask the user to open Chrome or Brave with Browsen enabled, then retry. Nothing was done.',
   PROFILE_NOT_CONNECTED: 'No connected browser has that profile name (BROWSEN_PROFILE). Ask the user to open that profile with Browsen, or to type the same name under "Name of this profile" in the Browsen popup. browsen status lists connected profiles. Nothing was done.',
   INVALID_SCHEDULE: 'Fix the field named above. every takes once (with date), hourly, daily, weekdays, weekly (with weekday 1-7), monthly (with day 1-31) or cron (with cron instead of at); the others need at as HH:MM in local time. Nothing was saved.',

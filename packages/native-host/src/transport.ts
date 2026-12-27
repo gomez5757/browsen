@@ -69,9 +69,25 @@ async function settings(options: TransportOptions) {
     helper: options.helperPath ?? (process.platform === 'win32' ? await windowsHelperPath(root) : ''),
     path: join(root, 'bridge.lock'),
     sid: undefined as string | undefined,
+    verified: new Map<string, { fingerprint: string; at: number }>(),
   };
 }
 type Settings = Awaited<ReturnType<typeof settings>>;
+
+const ACL_CACHE_MS = 30_000;
+
+function statFingerprint(stat: { dev: number; ino: number; size: number; mtimeMs: number; ctimeMs: number; mode: number; uid: number }) {
+  return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.mode}:${stat.uid}`;
+}
+
+function recordVerified(config: Settings, target: string, stat: Parameters<typeof statFingerprint>[0]) {
+  config.verified.set(target, { fingerprint: statFingerprint(stat), at: Date.now() });
+}
+
+function isRecentlyVerified(config: Settings, target: string, stat: Parameters<typeof statFingerprint>[0]) {
+  const cached = config.verified.get(target);
+  return cached !== undefined && cached.fingerprint === statFingerprint(stat) && Date.now() - cached.at < ACL_CACHE_MS;
+}
 
 async function verifyProtected(path: string, helper: string, operation: 'create' | 'directory' | 'file') {
   if (process.platform === 'win32') {
@@ -86,24 +102,37 @@ async function verifyProtected(path: string, helper: string, operation: 'create'
   }
 }
 
-async function readLock(config: Settings, keyPath?: string) {
+async function readLock(config: Settings, keyPath?: string, reuseVerified = false) {
   // Missing locks do not need a helper process; no contents are read until every ACL is checked.
   const metadata = await lstat(config.path);
   if (metadata.size > 4096) throw new Error('Invalid bridge lock size');
-  const paths: Array<['directory' | 'file', string]> = [['directory', config.root], ['file', config.path]];
-  if (keyPath) paths.push(['file', keyPath]);
-  if (process.platform === 'win32') {
-    try {
-      config.sid = await runHelper(config.helper, 'acl-batch', ...paths.flat());
-      if (!/^S-1-(?:\d+-)+\d+$/.test(config.sid)) throw new Error('Invalid Windows user SID');
-    } catch (error) {
-      // Older installed helpers reject unknown commands with exit 1 and no diagnostic.
-      const failure = error as { code?: unknown; stderr?: string };
-      if (failure.code !== 1 || failure.stderr?.trim() !== '') throw error;
+  const rootStat = reuseVerified ? await lstat(config.root) : undefined;
+  const skipAcl = reuseVerified && !keyPath && rootStat !== undefined &&
+    rootStat.isDirectory() && !rootStat.isSymbolicLink() &&
+    metadata.isFile() && !metadata.isSymbolicLink() &&
+    isRecentlyVerified(config, config.root, rootStat) &&
+    isRecentlyVerified(config, config.path, metadata);
+  if (!skipAcl) {
+    const paths: Array<['directory' | 'file', string]> = [['directory', config.root], ['file', config.path]];
+    if (keyPath) paths.push(['file', keyPath]);
+    if (process.platform === 'win32') {
+      try {
+        config.sid = await runHelper(config.helper, 'acl-batch', ...paths.flat());
+        if (!/^S-1-(?:\d+-)+\d+$/.test(config.sid)) throw new Error('Invalid Windows user SID');
+      } catch (error) {
+        // Older installed helpers reject unknown commands with exit 1 and no diagnostic.
+        const failure = error as { code?: unknown; stderr?: string };
+        if (failure.code !== 1 || failure.stderr?.trim() !== '') throw error;
+        await Promise.all(paths.map(([operation, path]) => verifyProtected(path, config.helper, operation)));
+      }
+    } else {
       await Promise.all(paths.map(([operation, path]) => verifyProtected(path, config.helper, operation)));
     }
-  } else {
-    await Promise.all(paths.map(([operation, path]) => verifyProtected(path, config.helper, operation)));
+    if (reuseVerified && !keyPath) {
+      const [verifiedRoot, verifiedLock] = await Promise.all([lstat(config.root), lstat(config.path)]);
+      recordVerified(config, config.root, verifiedRoot);
+      recordVerified(config, config.path, verifiedLock);
+    }
   }
   return lockSchema.parse(JSON.parse(await readFile(config.path, 'utf8')));
 }
@@ -177,6 +206,7 @@ async function writeProtected(path: string, contents: string | (() => string), c
     } finally { await file.close(); }
     beforeRename?.();
     await rename(temporary, path);
+    if (path === config.path) recordVerified(config, path, await lstat(path));
   } finally { await rm(temporary, { force: true }); }
 }
 
@@ -429,6 +459,7 @@ export async function startBridge(
   if (mode === 'unix' && process.platform === 'win32') throw new Error('Unix sockets require POSIX');
   const path = mode === 'unix' ? socketPath(config.root) : undefined;
   await verifyProtected(config.root, config.helper, 'create');
+  recordVerified(config, config.root, await lstat(config.root));
   if (path && !config.helper) config.helper = await peerHelper(config.root);
   const sockets = new Set<Socket>();
   const secret = mode === 'pipe' ? randomBytes(32) : undefined;
@@ -463,7 +494,7 @@ export async function startBridge(
       if (published) {
         await withLockOperation(`${config.path}.op`, async () => {
           if (!await lstat(config.path).catch(missingFile) ||
-              (await readLock(config)).instanceId !== lock?.instanceId) return;
+              (await readLock(config, undefined, true)).instanceId !== lock?.instanceId) return;
           await unlink(config.path);
           for (const name of keyFiles) await rm(join(config.root, name), { force: true });
         });
@@ -477,7 +508,7 @@ export async function startBridge(
       const owned = await withLockOperation(`${config.path}.op`, async () => {
         if (closing) return true;
         if (!await lstat(config.path).catch(missingFile) ||
-            (await readLock(config)).instanceId !== current.instanceId) return false;
+            (await readLock(config, undefined, true)).instanceId !== current.instanceId) return false;
         const renewed = { ...current };
         try {
           await writeProtected(config.path, () => {

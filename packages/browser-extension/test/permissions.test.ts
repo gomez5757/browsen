@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { approvalSource, approveNavigation, carriesData, classifyAction, ensurePermissionRules, isDelicate, readLevel, riskyLink, updatePermission, type Level } from '../src/mv3/permissions.js';
+import { approvalSource, approveNavigation, carriesData, classifyAction, ensurePermissionRules, isDelicate, NO_ASK_ALLOWS_FORCED, readLevel, riskyLink, updatePermission, type Level } from '../src/mv3/permissions.js';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -136,13 +136,14 @@ it('enforces every permission level on a remote site and recognises schedule app
   expect(approvalSource('ask_all', 'http://localhost', true, true)).toBe('schedule');
 });
 
-it('asks the user for a forced approval in ask_sensitive/ask_all, but never asks in no_ask', () => {
-  for (const level of ['ask_sensitive', 'ask_all'] as const) {
+it('asks the user for a forced approval at every level by default, and exposes an opt-in no_ask toggle', () => {
+  expect(NO_ASK_ALLOWS_FORCED).toBe(false);
+  for (const level of ['no_ask', 'ask_sensitive', 'ask_all'] as const) {
     expect(approvalSource(level, 'https://other.example', true, true, true)).toBe('user');
     expect(approvalSource(level, 'http://localhost', true, false, true)).toBe('user');
   }
-  expect(approvalSource('no_ask', 'https://other.example', true, true, true)).toBe('schedule');
-  expect(approvalSource('no_ask', 'http://localhost', true, false, true)).toBe('level');
+  expect(approvalSource('no_ask', 'https://other.example', true, true, true, undefined, true)).toBe('schedule');
+  expect(approvalSource('no_ask', 'http://localhost', true, false, true, undefined, true)).toBe('level');
   expect(() => approvalSource('read_only', 'https://other.example', true, false, true)).toThrow('ACTION_NOT_ALLOWED');
 });
 

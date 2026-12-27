@@ -550,3 +550,22 @@ it('keeps groups strictly isolated between different ownerIds', async () => {
   expect(tabsById.has(10)).toBe(false);
   expect(tabsById.has(20)).toBe(true);
 });
+
+it('disambiguates colliding B· prefixes and never releases manual B· user groups', async () => {
+  const { groups, tabsById, tabs } = setUp();
+  groups.set(99, { id: 99, title: 'B·notas', color: 'blue' });
+  tabsById.set(99, { id: 99, groupId: 99, url: 'https://user.test/' });
+  tabsById.set(1, { id: 1, windowId: 1, groupId: -1, url: 'https://a.test/' });
+  tabsById.set(2, { id: 2, windowId: 1, groupId: -1, url: 'https://b.test/' });
+  const { addToSpace, releaseSpaces } = await import('../src/mv3/spaces.js');
+
+  await addToSpace(1, 'proyecto-alpha');
+  await addToSpace(2, 'proyecto-beta');
+  expect(groups.get(70)?.title).toBe('B·proyec');
+  expect(groups.get(71)?.title).not.toBe('B·proyec');
+  expect(groups.get(71)?.title?.startsWith('B·proy')).toBe(true);
+
+  await releaseSpaces(undefined, true);
+  expect(tabsById.has(99)).toBe(true);
+  expect(tabs.remove).not.toHaveBeenCalledWith([99]);
+});

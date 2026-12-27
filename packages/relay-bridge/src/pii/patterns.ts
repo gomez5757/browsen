@@ -17,9 +17,15 @@ function notPhone(value: string): boolean {
     || /^(?:(?:19|20)\d{2}(?: (?:19|20)\d{2})+|\d{1,4}\.\d{2}(?: \d{1,4}\.\d{2})+(?: \d{1,4})?|(?:19|20)\d{2}-[01]\d(?: (?:19|20)\d{2}-[01]\d)+|(?:\d{1,2}|1\d{2})\.\d{5,}|\d{1,2}\.\d\.\d+\.\d+)$/.test(value);
 }
 
-/** Invoices "2026-00001", bar codes and ISBNs (their check digit says so), Amazon orders and round amounts. */
-function notPersonal(value: string, after: string): boolean {
+const UNIX_MS_RE = /^1[5-9]\d{11}$/;
+const TIMESTAMP_PREFIX_RE = /(?:^|[^\p{L}\d])(?:changed|ts|timestamp|epoch|created(?:[_-]?at)?|updated(?:[_-]?at)?|modified(?:[_-]?at)?|time|date|at)[-_:= ]+$/iu;
+const PHONE_LABEL_BEFORE_RE = /(?:tel[eé]?f?(?:ono)?|tlfn?o?|tfno|m[oó]vil|phone|mobile|fax|whatsapp)\W{0,6}$/iu;
+
+/** Invoices "2026-00001", bar codes and ISBNs (their check digit says so), Amazon orders, Unix ms timestamps and round amounts. */
+function notPersonal(value: string, after: string, before = ''): boolean {
   if (/^\d{3}-\d{7}-\d{7}(?!\d)/.test(value + after) || /^(?:19|20)\d{2}-\d{3,8}$/.test(value) || /^\d{1,3}(?:[ .]000){2,}$/.test(value)) return true;
+  if (!before.endsWith('+') && !PHONE_LABEL_BEFORE_RE.test(before) &&
+      (UNIX_MS_RE.test(value) || (/^[12]\d{12}$/.test(value) && TIMESTAMP_PREFIX_RE.test(before)))) return true;
   if (/^\d{9,14}$|^\d{1,3}(?:[ .]\d{3})+$/.test(value) && /^\s?(?:€|\$|£|(?:eur|euros?|usd|pesetas|pts)(?![\p{L}\d]))/iu.test(after) && !/^[67]\d\d[ .]?\d{3}[ .]?\d{3}$/.test(value)) return true;
   const digits = value.replace(/\D/g, '');
   const sum = (odd: number, even: number) => [...digits].reverse().reduce((total, digit, index) => {
@@ -180,7 +186,7 @@ const luhn = (digits: string) => [...digits].reverse().reduce((total, digit, ind
 
 const RULES: readonly RegExp[] = [
   /(?:\b|_)(?:password|passwd|pwd|pw|contrase(?:ñ|n)a|secret|(?:api|access|refresh)[_-]?(?:key|token)|token|session[_-]?id|jsessionid|phpsessid|aspsessionid|(?:id|auth|private|client)[_-]?(?:key|token|secret|code)|authorization|credential|totp|user_?pass)["']?\s*[:=]\s*(?!(?<=":\s*)[[{]\s*["[{\]}]|(?:m[ií]nimo|m[aá]ximo|al menos|at least|minimum|maximum)(?!\p{L})|\d{1,2} \p{L})("[^"\r\n]*"|\x27[^\x27\r\n]*\x27|[^\s,;}]+)/giu,
-  /\bBearer[ \t]+([^\s"'<>;,]+)/gi,
+  /\bBearer(?:[ \t]+|(?:%(?:25){0,3}20|\+)+)([^\s"'<>;,&]+)/gi,
   // Found by the tester on 2026-12-23: a password, PIN or CVV written beside its label, as a JSON key or in the next cell.
   /["'](?:clave|otp|cvv2?|cvc2?|pin)\\?["']\s*:\s*("[^"\r\n]*"|\\"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;}\]"']+)/gi,
   // Found by the tester on 2026-12-24: JSON keys that only hold such a word, as "userPass", "clave_wifi" or "codigo_sms".
@@ -232,15 +238,106 @@ const RULES: readonly RegExp[] = [
   /(?<!\w)\d(?:[\p{Zs}-]*\d){12,18}(?!\d)/gu,
   /(?<!\w)(?:\+\d{1,3}[-. ]?)?(?:\(\d{2,3}\)[-. ]?\d(?:[-. ]?\d){5,13}|\d(?:[-. ]?\d){8,13})(?!\w)/g,
 ];
+const BEARER_RULE = RULES[1]!;
 const PHONE_RULE = RULES.at(-1)!;
 const CARD_RULE = RULES.at(-2)!;
 const IBAN_RULE = RULES.at(-3)!;
 const DNI_RULE = RULES.at(-4)!;
 const RULES_LEN = RULES.length;
+const MAX_DECODE_PASSES = 4;
+const PERCENT_SPAN_RE = /[^\s"'<>;,&]*%[0-9a-f]{2}[^\s"'<>;,&]*/gi;
+const PERCENT_BYTE_RE = /^%[0-9a-f]{2}/i;
+
+function decodeOnceWithOffsets(input: string, starts: number[], ends: number[]): { text: string; starts: number[]; ends: number[] } | undefined {
+  let changed = false;
+  let text = '';
+  const nextStarts: number[] = [];
+  const nextEnds: number[] = [];
+  for (let i = 0; i < input.length; ) {
+    if (input[i] === '%' && PERCENT_BYTE_RE.test(input.slice(i, i + 3))) {
+      let end = i;
+      while (PERCENT_BYTE_RE.test(input.slice(end, end + 3))) end += 3;
+      const slice = input.slice(i, end);
+      try {
+        const decoded = decodeURIComponent(slice);
+        if (decoded !== slice) {
+          changed = true;
+          const origStart = starts[i]!;
+          const origEnd = ends[end - 1]!;
+          for (let j = 0; j < decoded.length; j++) {
+            nextStarts.push(origStart);
+            nextEnds.push(origEnd);
+          }
+          text += decoded;
+          i = end;
+          continue;
+        }
+      } catch {
+        const code = parseInt(input.slice(i + 1, i + 3), 16);
+        if (code < 0x80) {
+          changed = true;
+          text += String.fromCharCode(code);
+          nextStarts.push(starts[i]!);
+          nextEnds.push(ends[i + 2]!);
+          i += 3;
+          continue;
+        }
+      }
+    }
+    text += input[i];
+    nextStarts.push(starts[i]!);
+    nextEnds.push(ends[i]!);
+    i++;
+  }
+  return changed ? { text, starts: nextStarts, ends: nextEnds } : undefined;
+}
+
+function matchDecodedPercentSpans(
+  text: string,
+  knownSecrets: readonly string[],
+  scopedSecrets: readonly string[],
+  includePatterns: boolean,
+  matches: Match[],
+): void {
+  if (!text.includes('%')) return;
+  const secrets = [...knownSecrets, ...scopedSecrets].filter(secret => secret.length >= 4);
+  for (const span of text.matchAll(PERCENT_SPAN_RE)) {
+    const raw = span[0];
+    if (raw.length > 4096) continue;
+    const base = span.index;
+    let layer = {
+      text: raw,
+      starts: Array.from({ length: raw.length }, (_, i) => i),
+      ends: Array.from({ length: raw.length }, (_, i) => i + 1),
+    };
+    for (let pass = 0; pass < MAX_DECODE_PASSES; pass++) {
+      const next = decodeOnceWithOffsets(layer.text, layer.starts, layer.ends);
+      if (!next) break;
+      layer = next;
+      const plusDecoded = layer.text.includes('+') ? layer.text.replaceAll('+', ' ') : layer.text;
+      for (const secret of secrets) {
+        for (const candidate of plusDecoded === layer.text ? [layer.text] : [layer.text, plusDecoded]) {
+          for (let index = candidate.indexOf(secret); index !== -1; index = candidate.indexOf(secret, index + 1)) {
+            matches.push({ start: base + layer.starts[index]!, end: base + layer.ends[index + secret.length - 1]! });
+          }
+        }
+      }
+      if (includePatterns && /bearer/i.test(layer.text)) {
+        for (const match of layer.text.matchAll(BEARER_RULE)) {
+          const value = match[1]!;
+          const start = match.index + match[0].length - value.length;
+          matches.push({ start: base + layer.starts[start]!, end: base + layer.ends[start + value.length - 1]! });
+        }
+      }
+    }
+  }
+}
+
 const UNDATED_RE = /(?<!\d)(?:19|20)\d{2}([-/.])(?:0[1-9]|1[0-2])\1(?:0[1-9]|[12]\d|3[01])(?!\d)|(?<!\d)(?:0[1-9]|[12]\d|3[01])([./-])(?:0[1-9]|1[0-2])\2(?:19|20)\d{2}(?!\d)|(?<!\d)20\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])[-_T]?(?:[01]\d|2[0-3])[0-5]\d(?:[0-5]\d)?(?!\d)/g;
 const UUID_RE = /(?<![0-9a-f])[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![0-9a-f])/gi;
-// Listing photos are named with long numbers: in the path of an image address they are not phones or cards.
-const IMAGE_PATH_RE = /https?:\/\/[^\s"'<>?#\\]+\.(?:jpe?g|png|webp|avif|gif)(?![\w.\/-])/gi;
+// Only the final filename segment of an image address is exempt from phone/card matching (listing photos use long numeric ids);
+// subdomains and earlier path segments can still hold real phone or card numbers.
+const IMAGE_PATH_RE = /https?:\/\/[^\s"'<>?#\\]*\/([^\s"'<>?#\\/]+\.(?:jpe?g|png|webp|avif|gif))(?![\w./-])/gi;
 const HASH32_RE = /\b[0-9a-f]{32}\b/g;
 const HTML_TAG_RE = /<\/(?:p|div|t[dh]|d[dt]|li|span|label)>/i;
 const PHONE_CELL_HINT = /tel|tlf|tfno|m[oó]vil|phone|mobile|fax|whatsapp/i;
@@ -272,6 +369,18 @@ export function redactSensitive(text: string, replace: (value: string) => string
     if (secret.length < 4) continue;
     for (let index = text.indexOf(secret); index !== -1; index = text.indexOf(secret, index + 1)) record(index, secret);
   }
+  if (knownSecrets.length > 0 || scopedSecrets.length > 0) {
+    if (text.includes('+')) {
+      const plusDecoded = text.replaceAll('+', ' ');
+      for (const secret of [...knownSecrets, ...scopedSecrets]) {
+        if (secret.length < 4 || !secret.includes(' ')) continue;
+        for (let index = plusDecoded.indexOf(secret); index !== -1; index = plusDecoded.indexOf(secret, index + 1)) record(index, secret);
+      }
+    }
+  }
+  if (text.includes('%') && (includePatterns || knownSecrets.length > 0 || scopedSecrets.length > 0)) {
+    matchDecodedPercentSpans(text, knownSecrets, scopedSecrets, includePatterns, matches);
+  }
   // Pages write numbers with no-break spaces and hyphens. One character for another keeps every position.
   const plain = text.replace(/\p{Zs}/gu, ' ').replace(/[\u2010-\u2015\u2212]/g, '-');
   // Found by a tester on 2026-12-23: "Factura 4 2026-01-05" lost its number and its date. The number rules read the text
@@ -283,7 +392,11 @@ export function redactSensitive(text: string, replace: (value: string) => string
   const unidentified = plain.replace(UUID_RE, id => '\0'.repeat(id.length))
     // So does a file hash, and no account number is 32 long with only these letters.
     .replace(HASH32_RE, hash => '\0'.repeat(32));
-  const images = [...plain.matchAll(IMAGE_PATH_RE)];
+  const images = [...plain.matchAll(IMAGE_PATH_RE)].map(match => {
+    const filename = match[1]!;
+    const start = match.index + match[0].length - filename.length;
+    return { start, end: start + filename.length };
+  });
   const html = includePatterns && HTML_TAG_RE.test(text) ? readableHtml(text) : undefined;
   const rows = html?.replace(/\p{Zs}/gu, ' ');
   for (let ruleIndex = 0; includePatterns && ruleIndex < RULES_LEN; ruleIndex++) {
@@ -301,8 +414,8 @@ export function redactSensitive(text: string, replace: (value: string) => string
       // "FY26 plan will grow fast": every account number is mostly digits.
       if (rule === IBAN_RULE && value.slice(4).replace(/\D/g, '').length < 6) continue;
       if ((rule === PHONE_RULE || rule === CARD_RULE) && match.input !== rows
-        && images.some(url => start >= url.index && start + value.length <= url.index + url[0].length)) continue;
-      if ((rule === PHONE_RULE || rule === CARD_RULE) && (notPhone(value) || notPersonal(value, plain.slice(start + value.length, start + value.length + 9)))) continue;
+        && images.some(span => start >= span.start && start + value.length <= span.end)) continue;
+      if ((rule === PHONE_RULE || rule === CARD_RULE) && (notPhone(value) || notPersonal(value, plain.slice(start + value.length, start + value.length + 9), plain.slice(Math.max(0, start - 24), start)))) continue;
       // "F-2026000123", "Referencia ABC-998877665": the letters before the hyphen say it is a reference.
       if (rule === PHONE_RULE && /(?<![\p{L}\d])(?!(?:tel|telf|tlf|tfno|tlfno|m[oó]v|m[oó]vil|fax|phone|mobile|n?u?ss|dni|t|m)-)\p{L}{1,5}-$/iu.test(plain.slice(Math.max(0, start - 7), start))) continue;
       // "Pedido 123456789", unless it reads as a phone.

@@ -1,6 +1,6 @@
 {
   "name": "browsen",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Browsen CLI and MCP stdio server",
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/gomez5757/browsen.git" },

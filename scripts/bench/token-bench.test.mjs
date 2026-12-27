@@ -159,6 +159,11 @@ test('token-bench --offline --json passes quality gate and reports catalog overh
   assert.equal(report.qualityGate.passed, true);
   assert.ok(report.headline.catalogInteractiveTokens > 0);
   assert.ok(report.headline.catalogReadTokens > 0);
+  assert.ok(report.headline.catalogInstructionsTokens > 0);
+  assert.ok(report.headline.catalogInteractiveTokens <= 2200, `Expected default interactive <= 2200, got ${report.headline.catalogInteractiveTokens}`);
+  assert.ok(report.headline.catalogReadTokens <= 950, `Expected default strict_read <= 950, got ${report.headline.catalogReadTokens}`);
+  assert.equal(report.headline.catalogInteractiveWithInstructionsTokens, report.headline.catalogInteractiveTokens + report.headline.catalogInstructionsTokens);
+  assert.equal(report.headline.catalogReadWithInstructionsTokens, report.headline.catalogReadTokens + report.headline.catalogInstructionsTokens);
   // Pin both authority boundaries from 50324da, including the names behind each count.
   const { listTools } = await import('../../packages/cli-mcp/dist/tools.js');
   const read = [

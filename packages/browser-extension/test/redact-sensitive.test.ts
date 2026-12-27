@@ -162,3 +162,30 @@ it.each([
   ['gb29nwbk60161331926819 clave', '[REDACTED] clave'],
   ['goto localhost:8303/perfil?email=a.b@example.org&ver=2', 'goto localhost:8303/perfil?email=[REDACTED]&ver=2'],
 ])('hides only the private part of %j', (text, clean) => { expect(redactSensitiveText(text)).toBe(clean); });
+
+it('redacts encoded Bearer session secrets while keeping innocent Basic phrases', () => {
+  const canary = 'CANARY_JWT_TOKEN_1234567890';
+  for (const input of [
+    `https://app.example.test/img/photo-Bearer%20${canary}.jpg`,
+    `https://app.example.test/img/photo-Bearer%2520${canary}.jpg`,
+    `https://app.example.test/img/photo-Bearer%252520${canary}.jpg`,
+    `https://app.example.test/img/photo-Bearer+${canary}.jpg`,
+    `https://app.example.test/img/photo-%42earer%20${canary}.jpg`,
+    `{"detail":"Bearer%20${canary}"}`,
+    `{"detail":"Bearer%2520${canary}"}`,
+  ]) {
+    expect(mayBeSensitive(input), input).toBe(true);
+    expect(redactSensitiveText(input), input).not.toContain(canary);
+  }
+  expect(redactSensitiveText('Basic%20Usage')).toBe('Basic%20Usage');
+  expect(redactSensitiveText('Basic%20dXNlcjpwYXNz')).toBe(REDACTED);
+});
+
+it('keeps 13-digit Unix millisecond timestamps while still redacting Luhn-valid cards', () => {
+  for (const text of ['changed-1766836249123', 'changed-1700000000004', 'ts=1700000000000', '1999999999999']) {
+    expect(redactSensitiveText(text), text).toBe(text);
+  }
+  for (const card of ['4111111111119', '4111111111111111']) {
+    expect(redactSensitiveText(card), card).toBe(REDACTED);
+  }
+});

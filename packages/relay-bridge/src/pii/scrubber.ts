@@ -7,19 +7,29 @@ import { redactSensitive } from './patterns.js';
 const sessionSecretValues = new Set<string>();
 const scopedValues = new Set<ReadonlySet<string>>();
 
+const MAX_URI_ENCODING_PASSES = 4;
+const MAX_SESSION_SECRETS = 10_000;
+
+function addEncodedForms(forms: Set<string>, value: string, maxPasses = MAX_URI_ENCODING_PASSES, limit = Infinity): void {
+  let current = value;
+  for (let pass = 0; pass < maxPasses && forms.size < limit; pass++) {
+    let encoded: string;
+    try { encoded = encodeURIComponent(current); } catch { break; /* An unpaired surrogate has no URI encoding. */ }
+    if (encoded === current) break;
+    forms.add(encoded);
+    const plusForm = encoded.replaceAll('%20', '+');
+    if (plusForm !== encoded && forms.size < limit) forms.add(plusForm);
+    current = encoded;
+  }
+}
+
 export function trackScopedSecrets(values: ReadonlySet<string>): () => void {
   if (scopedValues.size >= 64) throw new Error('RECIPE_SECRET_SCOPE_LIMIT');
   // A value under 4 characters, such as a row number "1", would wreck every address and title it happens to appear in
   // (found by the final tester on 2026-12-18), and says next to nothing about anyone.
   const kept = [...values].filter(value => value.length >= 4);
   const forms = new Set(kept);
-  for (const value of kept) {
-    try {
-      const encoded = encodeURIComponent(value);
-      forms.add(encoded);
-      forms.add(encoded.replaceAll('%20', '+'));
-    } catch { /* An unpaired surrogate has no URI encoding. */ }
-  }
+  for (const value of kept) addEncodedForms(forms, value);
   forms.delete('');
   scopedValues.add(forms);
   return () => { scopedValues.delete(forms); };
@@ -28,9 +38,17 @@ export function trackScopedSecrets(values: ReadonlySet<string>): () => void {
 export function scopedSecrets(): string[] { return [...scopedValues].flatMap(values => [...values]); }
 
 export function registerSessionSecret(value: string): void {
-  if (value.length >= 4 && sessionSecretValues.size < 10_000) sessionSecretValues.add(value);
+  if (value.length >= 4 && sessionSecretValues.size < MAX_SESSION_SECRETS) {
+    sessionSecretValues.add(value);
+    addEncodedForms(sessionSecretValues, value, MAX_URI_ENCODING_PASSES, MAX_SESSION_SECRETS);
+  }
   // A page may show it back in capitals.
-  if (value.length >= 8) for (const form of [value.toUpperCase(), value.toLowerCase()]) sessionSecretValues.add(form);
+  if (value.length >= 8) {
+    for (const form of [value.toUpperCase(), value.toLowerCase()]) {
+      if (sessionSecretValues.size >= MAX_SESSION_SECRETS) break;
+      sessionSecretValues.add(form);
+    }
+  }
 }
 
 export function sessionSecrets(): readonly string[] {

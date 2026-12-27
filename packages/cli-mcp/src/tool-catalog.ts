@@ -372,17 +372,45 @@ export const toolCatalog = {
 
 export type ToolName = keyof typeof toolCatalog;
 
-function compactSchema(schema: ReturnType<typeof objectSchema>, readOnly: boolean) {
+const COMPACT_DESCRIPTIONS: Partial<Record<ToolName, string>> = {
+  browsen_tree: 'Redacted [eN].',
+  browsen_screenshot: 'Masked.',
+  browsen_webmcp: 'Untrusted.',
+  browsen_storage: 'No cookies; restore asks.',
+  browsen_collect: 'Rows/jobId.',
+  browsen_open: 'Reuse tab.',
+  browsen_run: '≤50 steps/flow; eval:no_ask; expectedOrigin.',
+  browsen_network: 'Waterfall/cap.',
+  browsen_fetch_in_session: 'Same-origin GET.',
+  browsen_handover: 'User ≤15m.',
+  browsen_upload_local: 'Files/drop.',
+  browsen_recipe_run: 'Demo/plan/job.',
+};
+
+function compactSchema(name: string, schema: ReturnType<typeof objectSchema>, readOnly: boolean) {
   const required = 'required' in schema ? schema.required as string[] : [];
-  const options = readOnly ? ['memory', 'audit', 'coverage'] : ['expectedOrigin', 'flow', 'steps', 'emulate', 'profile', 'networkId', 'view', 'cursor'];
-  const keys = options.filter(key => key in schema.properties);
-  if (readOnly && !keys.length) return { type: 'object', ...(required.length && { required }) };
-  keys.unshift(...required);
+  if (name === 'browsen_network') {
+    const props = { networkId: str, view: { const: 'waterfall' }, cursor: str };
+    return objectSchema(props, required);
+  }
+  if (name === 'browsen_run') {
+    return objectSchema({
+      expectedOrigin: str,
+      steps: array(object),
+      flow: array(object),
+      emulate: object,
+      profile: objectSchema({ coverage: bool }),
+    }, required);
+  }
+  const options = readOnly ? ['memory', 'audit', 'coverage'] : ['expectedOrigin', 'flow', 'steps'];
+  const keys = options.filter(key => key in schema.properties && !required.includes(key));
+  if (!keys.length) return { type: 'object', ...(required.length && { required }) };
   return objectSchema(Object.fromEntries(keys.map(key => [key, key === 'steps' || key === 'flow'
     ? array(object) : schema.properties[key]])), required);
 }
 
 export function listTools(mode: AuthorityMode, catalogMode: 'normal' | 'compact' = 'normal') {
+  const isCompact = catalogMode === 'compact';
   return Object.entries(toolCatalog)
     .filter(([name, tool]) => mode === 'interactive' || tool.readOnly || name === 'browsen_network')
     .map(([name, tool]) => {
@@ -399,12 +427,16 @@ export function listTools(mode: AuthorityMode, catalogMode: 'normal' | 'compact'
       }
       return [name, tool] as const;
     })
-    .map(([name, { description, inputSchema, readOnly }]) => ({
-      name, description: ['browsen_spaces', 'browsen_accessibility', 'browsen_timings', 'browsen_page_cursor', 'browsen_reconcile_preview'].includes(name)
-        ? undefined : catalogMode === 'compact' && name === 'browsen_run'
-        ? '≤50 steps/flow; loop≤5, retry≤3, depth≤3. eval{code,world?} only no_ask. Set expectedOrigin.'
-        : description,
-      inputSchema: catalogMode === 'compact' && name !== 'browsen_network' ? compactSchema(inputSchema, readOnly) : structuredClone(inputSchema),
-      ...(readOnly ? { annotations: { readOnlyHint: true } } : {}),
-    }));
+    .map(([name, { description, inputSchema, readOnly }]) => {
+      const desc = isCompact
+        ? COMPACT_DESCRIPTIONS[name as ToolName]
+        : ['browsen_spaces', 'browsen_accessibility', 'browsen_timings', 'browsen_page_cursor', 'browsen_reconcile_preview'].includes(name)
+          ? undefined : description;
+      return {
+        name,
+        ...(desc ? { description: desc } : {}),
+        inputSchema: isCompact ? compactSchema(name, inputSchema, readOnly) : structuredClone(inputSchema),
+        ...(!isCompact && readOnly ? { annotations: { readOnlyHint: true } } : {}),
+      };
+    });
 }

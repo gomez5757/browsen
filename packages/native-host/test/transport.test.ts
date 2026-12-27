@@ -279,8 +279,8 @@ describe('local authenticated bridge', () => {
   it.each(transports)('renews a live %s lock beyond its initial expiry and stops after losing ownership', async transport => {
     const root = join(sandbox, `renew-${transport}`);
     const options = { root, transport, namespace: randomUUID(), helperPath,
-      lockLifetimeMs: 6000, renewIntervalMs: 1000 };
-    // A renewal writes a protected file: on a loaded machine it can take seconds, so the lease is not tight.
+      lockLifetimeMs: 2500, renewIntervalMs: 400 };
+    // A renewal verifies the protected temp file once; the lease leaves headroom for antivirus jitter without inflating the run.
     const bridge = await startBridge(echo, options);
     try {
       await delay(Math.max(0, bridge.lock.expiry - Date.now()) + 150);

@@ -271,6 +271,59 @@ describe('captureTabScreenshot', () => {
     expect(calls('Page.captureScreenshot')).toHaveLength(0);
   });
 
+  it('recovers from a transient DOM.getDocument failure and fails closed on persistent failure or navigation', async () => {
+    const host = node('div');
+    const recovered = setUp({ main: page([host]), closedHost: 42, refs: new Map([[42, host]]) });
+    const baseRec = recovered.sendCommand.getMockImplementation()!;
+    let docCalls = 0;
+    recovered.sendCommand.mockImplementation(async (target, method, params) => {
+      if (method === 'DOM.getDocument' && ++docCalls === 1) throw new Error('DOM_REBUILDING');
+      return baseRec(target, method, params);
+    });
+    await expect(captureTabScreenshot(recovered.session)).resolves.toMatchObject({ maskedCount: 1 });
+    expect(docCalls).toBe(2);
+    expect(recovered.calls('Page.captureScreenshot')).toHaveLength(1);
+
+    const persistent = setUp({ closedHost: 42 });
+    const basePers = persistent.sendCommand.getMockImplementation()!;
+    persistent.sendCommand.mockImplementation(async (target, method, params) => {
+      if (method === 'DOM.getDocument') throw new Error('DOM_UNAVAILABLE');
+      return basePers(target, method, params);
+    });
+    await expect(captureTabScreenshot(persistent.session)).rejects.toThrow('SCREENSHOT_MASK_FAILED');
+    expect(persistent.calls('DOM.getDocument')).toHaveLength(2);
+    expect(persistent.calls('Page.captureScreenshot')).toHaveLength(0);
+
+    const navigated = setUp();
+    const baseNav = navigated.sendCommand.getMockImplementation()!;
+    navigated.sendCommand.mockImplementation(async (target, method, params) => {
+      if (method === 'DOM.getDocument') { navigated.session.navs = 1; throw new Error('CONTEXT_GONE'); }
+      return baseNav(target, method, params);
+    });
+    await expect(captureTabScreenshot(navigated.session)).rejects.toThrow('DOCUMENT_CHANGED');
+    expect(navigated.calls('DOM.getDocument')).toHaveLength(1);
+    expect(navigated.calls('Page.captureScreenshot')).toHaveLength(0);
+  });
+
+  it('fails closed with SCREENSHOT_MASK_FAILED and cleans up when the mask script throws or returns malformed data', async () => {
+    for (const mode of ['throw', 'empty'] as const) {
+      const host = node('div');
+      const { session, calls, sendCommand } = setUp({ main: page([host]), closedHost: 42, refs: new Map([[42, host]]) });
+      const base = sendCommand.getMockImplementation()!;
+      sendCommand.mockImplementation(async (target, method, params) => {
+        if (method === 'Runtime.callFunctionOn') {
+          if (mode === 'throw') throw new Error('SCRIPT_CRASH');
+          return { result: { value: undefined } };
+        }
+        return base(target, method, params);
+      });
+      await expect(captureTabScreenshot(session)).rejects.toThrow('SCREENSHOT_MASK_FAILED');
+      expect(calls('Page.captureScreenshot')).toHaveLength(0);
+      expect(calls('Runtime.releaseObjectGroup')).toHaveLength(1);
+      expect(calls('Runtime.evaluate')).toHaveLength(1);
+    }
+  });
+
   it('limits the first full-page capture to sixteen million CSS pixels', async () => {
     const { session, calls } = setUp({ layout: { width: 4000, height: 20_000 }, capture: attempt => attempt ? DATA : LARGE });
     await expect(captureTabScreenshot(session, { fullPage: true })).resolves.toMatchObject({ clipped: true });

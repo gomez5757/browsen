@@ -202,3 +202,40 @@ it('hides every secret key in a whole body and keeps the words that only look li
   for (const indent of [undefined, 2]) expect(new Set(Object.values(body(secret, indent)))).toEqual(new Set(['[REDACTED]']));
   expect(body(plain)).toEqual(plain);
 });
+
+it('preserves innocent HAR headers and text bodies containing ?, &, or = while redacting secrets', async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'browsen-har-'));
+  try {
+    const store = new NetworkStore({ now: () => Date.UTC(2026, 11, 27), harDir: folder });
+    const { networkId } = store.add([{
+      ...request,
+      status: 200,
+      mime: 'text/plain',
+      headers: {
+        Link: '<https://example.test/next?page=2>; rel="next"',
+        Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+        'If-None-Match': '"v1=abc"',
+        'Cache-Control': 'max-age=3600',
+        'X-Api-Key': 'CANARY_HEADER_KEY',
+        Location: 'https://example.test/callback?page=2&token=CANARY_TOKEN&code=CANARY_CODE',
+      },
+      body: 'Q&A: ¿Qué? a = b&token=CANARY_BODY_TOKEN',
+    }]);
+    const { file } = await store.har(networkId);
+    const { log } = JSON.parse(await readFile(file, 'utf8'));
+    const headers = Object.fromEntries(log.entries[0].response.headers.map((h: { name: string; value: string }) => [h.name, h.value]));
+    expect(headers).toMatchObject({
+      Link: '<https://example.test/next?page=2>; rel="next"',
+      Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+      'If-None-Match': '"v1=abc"',
+      'Cache-Control': 'max-age=3600',
+      'X-Api-Key': '[REDACTED]',
+    });
+    expect(headers.Location).toContain('page=2');
+    expect(headers.Location).not.toMatch(/CANARY_TOKEN|CANARY_CODE/);
+    expect(log.entries[0].response.content.text).toContain('Q&A: ¿Qué? a = b');
+    expect(log.entries[0].response.content.text).not.toContain('CANARY_BODY_TOKEN');
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});
