@@ -1,6 +1,6 @@
 {
   "name": "@browsen/browser-extension",
-  "version": "0.14.5",
+  "version": "0.14.7",
   "type": "module",
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/gomez5757/browsen.git" },

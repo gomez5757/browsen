@@ -32,14 +32,14 @@ export function estimateTextTokens(text) {
     } else if (/^[ \t]?\p{L}+$/u.test(token)) {
       const word = token[0] === ' ' || token[0] === '\t' ? token.slice(1) : token;
       const nonAscii = (word.match(NON_ASCII_RE) || []).length;
-      sum += (word.length <= 4 ? 1 : Math.ceil(word.length / 4)) + Math.ceil(nonAscii * 0.35);
+      sum += (word.length <= 5 ? 1 : Math.ceil(word.length / 4.3)) + (nonAscii ? Math.floor(nonAscii * 0.25) : 0);
     } else if (/^[ \t]?\d+$/.test(token)) {
       const digits = token[0] === ' ' || token[0] === '\t' ? token.slice(1) : token;
       sum += Math.ceil(digits.length / 3);
     } else if (token === '\\') {
       sum += 1;
     } else if (/^[^\p{L}\d\s\\]+$/u.test(token)) {
-      sum += Math.ceil(token.length * 0.75);
+      sum += Math.max(1, Math.round(token.length * 0.4));
     } else {
       sum += 1;
     }

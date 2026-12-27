@@ -519,7 +519,7 @@ async function sampledAX(target: TabSession['root'], frameId: string): Promise<A
 }
 
 const E_LARGE = 'PAGE_TOO_LARGE';
-async function readAX(target: TabSession['root'], k: string, frame: FrameTree['frame'], cache?: TreeCache, within?: FindQuery['within'] & { role?: string }, sample?: boolean): Promise<FrameAX> {
+async function readAX(target: TabSession['root'], k: string, frame: FrameTree['frame'], cache?: TreeCache, within?: FindQuery['within'] & { role?: string }, sample?: boolean, sizeHint?: Promise<unknown>): Promise<FrameAX> {
   const key = `${target.sessionId ?? ''}:${frame.id}`;
   try {
     if (within) {
@@ -532,7 +532,7 @@ async function readAX(target: TabSession['root'], k: string, frame: FrameTree['f
     }
     let nodes = cache?.a.get(key);
     if (!nodes) {
-      const size = k || frame.parentId ? 0 : await quiet(evaluate(target, "document.getElementsByTagName('*').length")) as number;
+      const size = k || frame.parentId ? 0 : await (sizeHint ?? quiet(evaluate(target, "document.getElementsByTagName('*').length"))) as number;
       if (sample && size > 4e3) return { ...frame, k, n: await sampledAX(target, frame.id), b: true };
       if (size > 8e4) fail(E_LARGE);
       ({ nodes } = await send<{ nodes: AXNode[] }>(target, AX + 'getFullAXTree', { frameId: frame.id }));
@@ -565,8 +565,10 @@ function noFrameOwners({ n, e }: FrameAX): boolean {
 
 async function visitFrames(session: TabSession, visit: (frame: FrameAX, mainId: string) => boolean | void, debug = false, useCache = false, within?: FindQuery['within'], trimNoise = 0) {
   const { root, children } = session, cache = useCache ? await loadCache(session) : undefined;
-  const tree = await (cache?.f ?? readFrameTree(root)), main = tree.frame, url = frameUrl(main);
-  const ax = await readAX(root, '', main, cache, within, trimNoise > 1), stop = visit(ax, main.id) === true;
+  const ftP = cache?.f ?? readFrameTree(root);
+  const sizeP = !useCache && !within && trimNoise > 1 ? quiet(evaluate(root, "document.getElementsByTagName('*').length")) : undefined;
+  const tree = await ftP, main = tree.frame, url = frameUrl(main);
+  const ax = await readAX(root, '', main, cache, within, trimNoise > 1, sizeP), stop = visit(ax, main.id) === true;
   if (!tree.childFrames?.length && !children.size) return { url, frames: 1 };
   const roots = flatten(tree), targets = [...children.values()], ids = st(roots.map(f => f.id)), resFrames = () => ({ url, frames: ids.size });
   for (const c of targets) ids.add(c.targetId);
