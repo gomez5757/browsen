@@ -284,6 +284,34 @@ it('retains a successful upload copy for six hours and removes it on the schedul
   }
 });
 
+it('streams uploads larger than 1 MiB chunks and respects BROWSEN_UPLOAD_MAX_BYTES', async () => {
+  const ctx = await context();
+  await mkdir(ctx.uploadDir);
+  const src = join(ctx.uploadDir, 'video.bin');
+  const payload = Buffer.alloc(2 * 1024 * 1024 + 37, 0xab);
+  await writeFile(src, payload);
+  const call = vi.fn<CallExtension>().mockResolvedValue({ ok: true, result: {} });
+  const prev = process.env.BROWSEN_UPLOAD_MAX_BYTES;
+  try {
+    process.env.BROWSEN_UPLOAD_MAX_BYTES = String(payload.length - 1);
+    expect(await runAgentTool(ctx, 'browsen_upload_local', { tabId: 7, ref: 'e1', files: ['video.bin'] }, call))
+      .toEqual({ ok: false, error: 'UPLOAD_TOO_LARGE: video.bin' });
+    expect(call).not.toHaveBeenCalled();
+
+    delete process.env.BROWSEN_UPLOAD_MAX_BYTES;
+    const result = await runAgentTool(ctx, 'browsen_upload_local', { tabId: 7, ref: 'e1', files: ['video.bin'] }, call);
+    expect(result).toMatchObject({ ok: true });
+    const stagedPath = (call.mock.calls[0]?.[1] as { paths?: string[] } | undefined)?.paths?.[0];
+    expect(stagedPath).toBeTruthy();
+    const { readFile } = await import('node:fs/promises');
+    const copied = await readFile(stagedPath!);
+    expect(copied.equals(payload)).toBe(true);
+  } finally {
+    if (prev === undefined) delete process.env.BROWSEN_UPLOAD_MAX_BYTES;
+    else process.env.BROWSEN_UPLOAD_MAX_BYTES = prev;
+  }
+});
+
 it('hides sensitive state paths and outline keys in strict read mode', async () => {
   const ctx = await context();
   const call = vi.fn<CallExtension>().mockResolvedValue({ ok: true, result: [{

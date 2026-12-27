@@ -1,5 +1,5 @@
 import { isAbsolute, join, relative, resolve } from 'node:path';
-import { readVerifiedFile, VerifiedFileError, verifyRegularFile } from './verified-file.js';
+import { copyVerifiedFile, readVerifiedFile, VerifiedFileError, verifyRegularFile } from './verified-file.js';
 
 export class FileAccessError extends Error {
   constructor(readonly code: 'INVALID_PATH' | 'TOO_LARGE' | 'NOT_AUTHORIZED' | 'FILE_UNAVAILABLE') {
@@ -41,6 +41,27 @@ export async function uploadLocal(root: string, relativePath: string, maxBytes: 
     const data = await readVerifiedFile(join(root, ...parts), maxBytes);
     return { name: parts.at(-1)!, data };
   } catch (error) {
+    throw new FileAccessError(error instanceof VerifiedFileError ? error.code : 'FILE_UNAVAILABLE');
+  }
+}
+
+/** Streams a verified local upload directly into a private staging directory without buffering the whole file in RAM. */
+export async function stageUploadLocal(
+  root: string,
+  relativePath: string,
+  destDir: string,
+  maxBytes: number,
+  signal?: AbortSignal,
+) {
+  const parts = relativeParts(relativePath);
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw new RangeError('Invalid upload size limit');
+  const name = parts.at(-1)!;
+  const destPath = join(destDir, name);
+  try {
+    const size = await copyVerifiedFile(join(root, ...parts), destPath, maxBytes, signal);
+    return { name, path: destPath, size };
+  } catch (error) {
+    if (signal?.aborted) throw new Error('CANCELLED');
     throw new FileAccessError(error instanceof VerifiedFileError ? error.code : 'FILE_UNAVAILABLE');
   }
 }

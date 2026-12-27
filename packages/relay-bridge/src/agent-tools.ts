@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { lstatSync, rmSync } from 'node:fs';
-import { lstat, mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir } from 'node:fs/promises';
 import type { Stats } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -16,7 +16,7 @@ import { NetworkStore } from './data/network-store.js';
 import { aggregateMemory } from './diagnostics/memory.js';
 import { aggregateCoverage } from './diagnostics/coverage.js';
 import { buildAudit } from './diagnostics/audit.js';
-import { FileAccessError, uploadLocal } from './io/files.js';
+import { FileAccessError, stageUploadLocal } from './io/files.js';
 import { downloadsDirectory } from './io/pdf.js';
 import { inlineRecipe, isRecipeId, persistedRecipeSchema, recipeUpdateSchema, RecipeStore, usedParams, type Recipe } from './recipes/store.js';
 import { itemErrorPolicy, recipeItems, RecipeJobs, usualElementMs } from './recipes/jobs.js';
@@ -41,7 +41,13 @@ export type CallExtension = (action: string, args: Json, timeoutMs?: number,
   stream?: { onChunk: (chunk: CollectChunk) => void; signal: AbortSignal }) => Promise<Result>;
 
 export const LONG_EXEC_MS = 118_000;
-const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+const DEFAULT_MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024;
+function maxUploadBytes(): number {
+  const raw = process.env.BROWSEN_UPLOAD_MAX_BYTES;
+  if (!raw) return DEFAULT_MAX_UPLOAD_BYTES;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : DEFAULT_MAX_UPLOAD_BYTES;
+}
 
 /** Tools the daemon handles itself; the value says whether they need interactive mode. */
 export const agentTools: Record<string, 'read' | 'interactive'> = {
@@ -233,13 +239,12 @@ async function uploadFiles(ctx: AgentToolContext, call: CallExtension, args: Arg
     for (const [index, file] of files.entries()) {
       if (signal?.aborted) return fail('CANCELLED');
       try {
-        const { name, data } = await uploadLocal(ctx.uploadDir, file.replaceAll('\\', '/'), MAX_UPLOAD_BYTES);
         const folder = join(copyDir, String(index));
-        await mkdir(folder);
-        const path = join(folder, name);
-        await writeFile(path, data, { flag: 'wx', mode: 0o600 });
+        await mkdir(folder, { mode: 0o700 });
+        const { path } = await stageUploadLocal(ctx.uploadDir, file.replaceAll('\\', '/'), folder, maxUploadBytes(), signal);
         paths.push(path);
       } catch (error) {
+        if (signal?.aborted) return fail('CANCELLED');
         return fail(error instanceof FileAccessError ? `UPLOAD_${error.code}: ${file}` : `UPLOAD_FILE_UNAVAILABLE: ${file}`);
       }
     }

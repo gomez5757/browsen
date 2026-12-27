@@ -183,6 +183,57 @@ export async function readVerifiedFile(path: string, maxBytes: number): Promise<
   }
 }
 
+const STREAM_CHUNK_BYTES = 1024 * 1024;
+
+export async function copyVerifiedFile(
+  srcPath: string,
+  destPath: string,
+  maxBytes: number,
+  signal?: AbortSignal,
+): Promise<bigint> {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw new RangeError('Invalid size limit');
+  const { handle: src, info, before, path: canonical } = await openVerifiedFile(resolve(srcPath));
+  let dest: Awaited<ReturnType<typeof open>> | undefined;
+  let completed = false;
+  try {
+    if (info.size > BigInt(maxBytes)) throw new VerifiedFileError('TOO_LARGE');
+    dest = await open(destPath, 'wx', 0o600);
+    const chunkSize = info.size === 0n ? 0 : Number(info.size < BigInt(STREAM_CHUNK_BYTES) ? info.size : BigInt(STREAM_CHUNK_BYTES));
+    const buf = chunkSize > 0 ? Buffer.allocUnsafe(chunkSize) : Buffer.alloc(0);
+    let offset = 0;
+    while (BigInt(offset) < info.size) {
+      if (signal?.aborted) throw new Error('CANCELLED');
+      const remaining = info.size - BigInt(offset);
+      const toRead = Number(remaining < BigInt(buf.length) ? remaining : BigInt(buf.length));
+      const { bytesRead } = await src.read(buf, 0, toRead, offset);
+      if (!bytesRead) throw new VerifiedFileError('FILE_UNAVAILABLE');
+      let written = 0;
+      while (written < bytesRead) {
+        const result = await dest.write(buf, written, bytesRead - written, offset + written);
+        if (!result.bytesWritten) throw new VerifiedFileError('FILE_UNAVAILABLE');
+        written += result.bytesWritten;
+      }
+      offset += bytesRead;
+      if (BigInt(offset) > BigInt(maxBytes)) throw new VerifiedFileError('TOO_LARGE');
+    }
+    const final = await src.stat({ bigint: true });
+    const after = await inspectPath(canonical);
+    if (final.nlink !== 1n || !before.every((s, i) => sameFile(s, after[i]!))) throw new VerifiedFileError('INVALID_PATH');
+    if (final.size > BigInt(maxBytes)) throw new VerifiedFileError('TOO_LARGE');
+    if (final.size !== info.size || final.mtimeNs !== info.mtimeNs || final.ctimeNs !== info.ctimeNs || BigInt(offset) !== info.size) {
+      throw new VerifiedFileError('FILE_UNAVAILABLE');
+    }
+    completed = true;
+    return info.size;
+  } finally {
+    await src.close();
+    if (dest) {
+      await dest.close();
+      if (!completed) await unlink(destPath).catch(() => {});
+    }
+  }
+}
+
 export async function writeVerifiedFile(path: string, data: Buffer, maxBytes: number): Promise<void> {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw new RangeError('Invalid size limit');
   if (data.length > maxBytes) throw new VerifiedFileError('TOO_LARGE');
